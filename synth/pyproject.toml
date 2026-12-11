@@ -1,0 +1,16 @@
+[project]
+name = "silverhand-synth"
+version = "0.1.0"
+description = "Seeded synthetic silver data with planted anomalies and a ground-truth file."
+requires-python = ">=3.12"
+dependencies = ["silverhand", "pandas>=2.2", "numpy>=1.26", "pyarrow>=15", "scipy>=1.11"]
+
+[project.scripts]
+silverhand-synth = "silverhand_synth.generate:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/silverhand_synth"]

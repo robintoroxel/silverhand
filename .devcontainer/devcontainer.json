@@ -1,0 +1,77 @@
+{
+  "name": "databricks-terraform-devcontainer",
+  "remoteUser": "vscode",
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "EditorConfig.EditorConfig",
+        "ms-python.python",
+        "ms-python.vscode-pylance",
+        "ms-python.black-formatter",
+        "ms-python.isort",
+        "ms-python.debugpy",
+        "ms-toolsai.jupyter",
+        "ms-python.mypy-type-checker",
+        "astral-sh.uv",
+        "njpwerner.autodocstring",
+        "oderwat.indent-rainbow",
+        "ms-azuretools.azure-dev",
+        "ms-azuretools.vscode-azureresourcegroups",
+        "ms-azuretools.vscode-azureterraform",
+        "HashiCorp.terraform",
+        "databricks.databricks",
+        "github.vscode-github-actions",
+        "github.copilot",
+        "github.copilot-chat",
+        "Anthropic.claude-code",
+        "mhutchie.git-graph",
+        "yzhang.markdown-all-in-one",
+        "bierner.markdown-mermaid"
+      ],
+      "settings": {
+        "extensions.verifySignature": false,
+        "python.linting.enabled": true,
+        "python.formatting.provider": "black",
+        "editor.formatOnSave": true,
+        "python.defaultInterpreterPath": "${containerWorkspaceFolder}/.venv/bin/python",
+        "mypy.dmypyExecutable": "${containerWorkspaceFolder}/.venv/bin/dmypy",
+        "containerEnv": {
+          "PYTHONPATH": "${containerWorkspaceFolder}"
+        }
+      }
+    }
+  },
+  // feature list: https://containers.dev/features
+  "features": {
+    "ghcr.io/devcontainers/features/azure-cli:1": {},
+    "ghcr.io/azure/azure-dev/azd:0": {},
+    // pre-commit is installed via `uv tool` in the Dockerfile; the prulloac pipx-based
+    // feature fails with newer pipx ("Cannot save pipx metadata ... /usr/local/py-utils/venvs").
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
+  "mounts": [
+    //"type=bind,source=${localEnv:HOME}/.ssh,target=/home/vscode/.ssh,readonly"
+  ],
+  // Fix ownership of .local after features (azure-cli, gh, etc.) create it as root.
+  "onCreateCommand": "sudo chown -R vscode:vscode /home/vscode/.local || true",
+  // postCreateCommand: object form runs each entry in parallel in its own shell.
+  "postCreateCommand": {
+    // Python environment setup
+    "python-env": "uv venv .venv --seed --allow-existing && uv sync --all-packages && pre-commit install",
+    // Separate Python 3.11 venv for Databricks extension (matches DBR 15 serverless).
+    // Select .venv-databricks as the interpreter in the Databricks extension panel.
+    "databricks-venv": "uv python install 3.11 && uv venv .venv-databricks --python 3.11 --seed --allow-existing",
+    // gh CLI extensions: provides GitHub MCP server for Claude agent (issue read/write).
+    "gh-mcp": "gh extension install shuymn/gh-mcp",
+    // Databricks extension config: auth_type is set here; host must be added manually after
+    // terraform deploy. Run: databricks configure --host <workspace-url> --profile dev
+    // Auth uses azure-cli (run `az login` after rebuild).
+    "databricks-config": "printf '[dev]\\nauth_type=azure-cli\\n' > ~/.databrickscfg"
+  },
+  "runArgs": [
+    "--network=host"
+  ]
+}

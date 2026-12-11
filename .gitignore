@@ -1,0 +1,10 @@
+.venv/
+.venv-*/
+__pycache__/
+*.pyc
+.pytest_cache/
+data/
+node_modules/
+frontend/dist/
+*.egg-info/
+*.tsbuildinfo
