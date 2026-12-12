@@ -1,0 +1,286 @@
+<title>Daily rhythm landscape</title>
+<meta name="claude:search" content="A rotatable 3D landscape of three years of quarter-hour business data: hours of the day across, days into the depth, height showing activity or its deviation from the usual for that weekday. Switch between shop orders, support calls, API latency and factory power load, view it from above as a heat map, from the front as ridgelines or from the side as a timeline, click any day or time slot for exact charts, and check events and unexplained anomalies.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: an analysis instrument that still looks like a landscape
+   IDEA a load-profile carpet raised into terrain; normal days are a flat plain, surprises are peaks and pits
+   PICTURE the WebGL landscape (hours x days x value) with event flags and hour/month marks; detail charts on click
+   COLOUR black; deviation blue-grey-orange, volume magma; cyan for the selected time slot, orange for the selected day
+   TYPE Red Hat Display 800 + Red Hat Text
+   LAYOUT scene right of the control panel; detail card bottom right; phone: bottom sheet, detail on top */
+:root{--bg:#000;--acc:#ff8a3d}
+/*COMMON_CSS*/
+.panel{width:340px}
+#gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#labels{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+.lb{position:absolute;font:600 12px "Red Hat Text",sans-serif;color:rgba(255,255,255,.6);white-space:nowrap;transform:translate(-50%,-50%)}
+.lb.ev{transform:translate(-100%,-50%);padding-right:4px;color:#fff;font-weight:600}
+.lb.ev i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}
+.lb.mo{transform:translate(0,-50%);padding-left:4px}
+.lb.yr{font:800 14px "Red Hat Display",sans-serif;color:#fff}
+.views{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+.views .btn{padding:8px 2px;font-size:13px}
+.list{margin-top:6px;display:grid;gap:2px;max-height:190px;overflow:auto}
+.list button{display:flex;justify-content:space-between;gap:8px;text-align:left;font:500 13px "Red Hat Text",sans-serif;color:var(--ink);background:transparent;border:0;border-radius:6px;padding:6px 8px;cursor:pointer}
+.list button:hover{background:rgba(255,255,255,.08)}
+.list button span:last-child{color:var(--mute);white-space:nowrap}
+.list i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+#detail{position:fixed;right:max(16px,env(safe-area-inset-right,0px));bottom:max(16px,env(safe-area-inset-bottom,0px));width:380px;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+#detail h2{font:800 18px/1.15 "Red Hat Display",sans-serif;margin:0}
+#detail .dsub{font-size:13px;color:var(--mute);margin:2px 0 8px}
+#detail canvas{width:100%;height:120px;display:block}
+#detail .cap{font-size:12.5px;color:var(--mute);margin:8px 0 2px;display:flex;justify-content:space-between}
+#detail .x{position:absolute;top:8px;right:8px;padding:4px 9px}
+.dl{display:flex;gap:12px;font-size:12px;color:var(--mute);margin-top:4px}.dl span{white-space:nowrap}
+@media(max-width:600px){#detail{left:12px;right:12px;width:auto;top:calc(12px + env(safe-area-inset-top,0px));bottom:auto;padding:12px}#detail canvas{height:84px}}
+</style>
+<canvas id="gl" aria-label="3D landscape of hours by days"></canvas>
+<div id="labels"></div>
+<div id="load">Generating three years of quarter-hours…</div>
+<div id="tip" hidden></div>
+<aside class="panel" id="panel">
+  <button class="btn" id="toggle" type="button">Hide</button>
+  <h1>Daily rhythm landscape</h1>
+  <p class="sub">Hours of the day run across, days run into the depth, height is what happened in each quarter hour. Three years, 2023 to 2025.</p>
+  <div class="more">
+    <div class="lab">Metric</div>
+    <div class="seg" id="met"><button data-v="0" aria-pressed="true">Orders</button><button data-v="1" aria-pressed="false">Calls</button><button data-v="2" aria-pressed="false">Latency</button><button data-v="3" aria-pressed="false">Power</button></div>
+    <div class="lab">Height shows</div>
+    <div class="seg" id="mode"><button data-v="dev" aria-pressed="true">Deviation</button><button data-v="vol" aria-pressed="false">Volume</button><button data-v="shape" aria-pressed="false">Shape</button></div>
+    <p class="lede" id="ml"></p>
+    <div class="legend" id="leg"></div><div class="ends"><span id="l0"></span><span id="l1"></span></div>
+    <div class="lab">View</div>
+    <div class="views"><button class="btn" data-cam="iso" type="button">3D</button><button class="btn" data-cam="top" type="button">Top</button><button class="btn" data-cam="front" type="button">Front</button><button class="btn" data-cam="side" type="button">Side</button></div>
+    <div class="lab"><span class="rl"><span>Height</span><span id="hv"></span></span></div>
+    <input type="range" id="ht" min="1" max="14" step=".5" value="5">
+    <div class="lab">Known events</div>
+    <div class="list" id="evl"></div>
+    <div class="lab">Worth a look: strongest 2-hour surprises with no known event</div>
+    <div class="list" id="unx"></div>
+    <p class="hint">Drag to rotate, scroll or pinch to zoom, right-drag to pan. Click the landscape to pin a day and a time slot. Synthetic data with realistic quirks: the power meter logs in UTC, so its profile jumps an hour at each clock change.</p>
+  </div>
+</aside>
+<div id="detail" hidden>
+  <button class="btn x" id="dx" type="button" aria-label="Close">✕</button>
+  <h2 id="dt"></h2><div class="dsub" id="ds"></div>
+  <div class="cap"><span>This day vs the usual for this weekday</span><span id="c1"></span></div>
+  <canvas id="ch1" width="700" height="240"></canvas>
+  <div class="dl"><span style="color:#fff">— actual</span><span>- - usual (median of last 8 same weekdays)</span></div>
+  <div class="cap"><span id="c2t"></span><span id="c2"></span></div>
+  <canvas id="ch2" width="700" height="240"></canvas>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+/*UI_JS*/
+// ================= synthetic quarter-hour data =================
+const Y0=2023,T0=Date.UTC(Y0,0,1),MS=864e5,ND=Math.round((Date.UTC(Y0+3,0,1)-T0)/MS),Q=96;
+const dow=d=>(d+6)%7,MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'],DOW=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+const dayOf=(y,m,dd)=>Math.round((Date.UTC(y,m,dd)-T0)/MS);
+const dateTxt=d=>{const t=new Date(T0+d*MS);return DOW[dow(d)]+' '+t.getUTCDate()+' '+MON[t.getUTCMonth()]+' '+t.getUTCFullYear();};
+const slotTxt=q=>String(Math.floor(q/4)).padStart(2,'0')+':'+String(q%4*15).padStart(2,'0');
+const HOL=new Uint8Array(ND),DST=new Uint8Array(ND),HOLN={};
+function easter(Y){const a=Y%19,b=Math.floor(Y/100),c=Y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),h=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451),mo=Math.floor((h+l-7*m+114)/31),da=(h+l-7*m+114)%31+1;return dayOf(Y,mo-1,da);}
+const lastSun=(y,m)=>{let d=dayOf(y,m+1,0);while(dow(d)!==6)d--;return d;};
+for(let y=Y0;y<Y0+3;y++){[[0,1,'New Year'],[4,1,'Labour Day'],[9,3,'Unity Day'],[11,25,'Christmas'],[11,26,'Boxing Day']].forEach(([m,dd,n])=>{const d=dayOf(y,m,dd);HOL[d]=1;HOLN[d]=n;});
+  const e=easter(y);[[-2,'Good Friday'],[1,'Easter Monday'],[39,'Ascension'],[50,'Whit Monday']].forEach(([o,n])=>{HOL[e+o]=1;HOLN[e+o]=n;});
+  const a=lastSun(y,2),b=lastSun(y,9);for(let d=a;d<b;d++)DST[d]=1;}
+let sd=424242;const rnd=()=>(sd=sd*16807%2147483647)/2147483647,gau=()=>Math.sqrt(-2*Math.log(1-rnd()))*Math.cos(6.2832*rnd());
+const pois=l=>{if(l<40){let p=Math.exp(-l),F=p,k=0;const u=rnd();while(u>F&&k<500){k++;p*=l/k;F+=p;}return k;}return Math.max(0,Math.round(l+Math.sqrt(l)*gau()));};
+const bump=(h,c,w)=>{let x=Math.abs(h-c);x=Math.min(x,24-x);return Math.exp(-.5*(x/w)**2);};
+const EV=[];const ev=(d,type,label,col)=>EV.push({d,type,label,col});
+const EVC={campaign:'#ffcf5a',outage:'#ff4d6d',release:'#8fb3ff',ops:'#b48cff',holiday:'#ffffff',data:'#ff9f43',clock:'#6ee7d8',season:'#9be37a'};
+const pickDays=(n,f)=>{const r=[];let g=0;while(r.length<n&&g++<5000){const d=Math.floor(rnd()*ND);if(f(d)&&!r.some(x=>Math.abs(x-d)<5))r.push(d);}return r.sort((a,b)=>a-b);};
+const bf=y=>{let d=dayOf(y,10,1),th=0;while(true){if(dow(d)===3){th++;if(th===4)return d+1;}d++;}};
+// shared incidents
+const shopOut=pickDays(4,d=>dow(d)<5&&!HOL[d]).map(d=>({d,s:Math.floor(36+rnd()*40),len:4+Math.floor(rnd()*9)}));
+const campaigns=pickDays(46,d=>dow(d)<6&&!HOL[d]).map(d=>({d,s:rnd()<.65?76:40}));
+
+const release=dayOf(2024,4,14),fix=release+16,batchMove=dayOf(2025,1,3),newLine=dayOf(2024,8,2),phoneDown=pickDays(1,d=>dow(d)<5&&!HOL[d])[0];
+const gaps=pickDays(2,()=>true),stuck=pickDays(1,d=>dow(d)<5)[0];
+const shutdowns=[[dayOf(2023,7,7),14],[dayOf(2024,7,5),14],[dayOf(2025,7,4),14]];
+// events (the "release calendar" a team would keep)
+shopOut.forEach(o=>ev(o.d,'outage','Shop outage '+slotTxt(o.s)+', '+(o.len/4).toFixed(1).replace('.0','')+' h',EVC.outage));
+campaigns.forEach(c=>ev(c.d,'campaign','Newsletter at '+slotTxt(c.s),EVC.campaign));
+for(let y=Y0;y<Y0+3;y++){ev(bf(y),'campaign','Black Friday',EVC.campaign);ev(lastSun(y,2),'clock','Clocks forward',EVC.clock);ev(bf(y)+3,'campaign','Cyber Monday',EVC.campaign);ev(dayOf(y,11,23),'season','Christmas shutdown',EVC.season);ev(lastSun(y,9),'clock','Clocks back',EVC.clock);}
+ev(release,'release','Release 4.2: slower API',EVC.release);ev(fix,'release','Hotfix 4.2.1',EVC.release);ev(batchMove,'ops','Nightly batch moved to 04:00',EVC.ops);
+ev(newLine,'ops','New production line',EVC.ops);ev(phoneDown,'outage','Phone system down',EVC.outage);gaps.forEach(d=>ev(d,'data','Data load failed',EVC.data));
+shutdowns.forEach(([d])=>ev(d,'season','Summer shutdown (2 weeks)',EVC.season));
+Object.keys(HOLN).forEach(d=>ev(+d,'holiday',HOLN[d],EVC.holiday));
+EV.sort((a,b)=>a.d-b.d);
+const known=new Uint8Array(ND);EV.forEach(e=>{for(let k=-1;k<=1;k++)if(e.d+k>=0&&e.d+k<ND)known[e.d+k]=1;});
+shutdowns.forEach(([d,l])=>{for(let k=0;k<l;k++)known[d+k]=1;});for(let y=Y0;y<Y0+3;y++)for(let k=dayOf(y,11,23);k<=dayOf(y+1,0,8)&&k<ND;k++)known[k]=1;
+// incidents nobody logged: only on days without a known event
+const ghostDip=pickDays(3,d=>dow(d)<5&&!known[d]&&d>70),ghostSpike=pickDays(2,d=>!known[d]&&d>70);
+const M=[{name:'Shop orders',unit:'orders / 15 min',a:3},{name:'Support calls',unit:'calls / 15 min',a:2},{name:'API latency p95',unit:'ms',a:0},{name:'Factory power load',unit:'kW',a:40}];
+const X=M.map(()=>new Float32Array(ND*Q));
+{ // orders
+  const o=X[0];
+  for(let d=0;d<ND;d++){const t=d/365.25,w=dow(d),hol=HOL[d],doy=d-dayOf(Y0+Math.floor(t),0,1),mon=new Date(T0+d*MS).getUTCMonth();
+    const ssn=Math.min(1,Math.max(0,(doy-280)/55)),lvl=14*Math.exp(.22*t)*(1+.28*ssn*ssn*(3-2*ssn)-.1*Math.exp(-.5*((doy-12)/9)**2)-.08*Math.exp(-.5*((doy-212)/22)**2))*[1.05,1,1,.98,.95,.92,1.08][w]*(hol?1.1:1);
+    const pk=20+t/3+(w>=5||hol?.5:0);
+    for(let q=0;q<Q;q++){const h=(q+.5)/4;let p=.06+.5*bump(h,12.5,2.3)+1*bump(h,pk,1.9)+.25*bump(h,9,1.5)*(w<5&&!hol?1:.3)+(w===6||hol?.35*bump(h,15,2.5):0);
+      let m=1;for(const c of campaigns)if(c.d===d&&q>=c.s)m+=2.4*Math.exp(-(q-c.s)/5);
+      if(d===bf(Y0+Math.floor(t)))m*=2.3+(h<2?1.5:0);if(d===bf(Y0+Math.floor(t))+3)m*=1.6;
+      for(const g of ghostSpike)if(g===d&&q>=8&&q<20)m*=4;for(const g of ghostDip)if(g===d&&q>=50&&q<60)m*=.25;
+      let v=pois(lvl*p*m);for(const s of shopOut)if(s.d===d&&q>=s.s&&q<s.s+s.len)v=Math.round(v*.02);
+      o[d*Q+q]=v;}}
+}
+{ // calls
+  const c=X[1];
+  for(let d=0;d<ND;d++){const t=d/365.25,w=dow(d),hol=HOL[d],mon=new Date(T0+d*MS).getUTCMonth(),lvl=9*Math.exp(.1*t)*(mon===11?.8:1)*[1.35,1.05,1,.98,.9,.6,0][w];
+    for(let q=0;q<Q;q++){const h=(q+.5)/4,open=hol?0:w<5?(h>=8&&h<18):w===5?(h>=9&&h<13):0;let v=0;
+      if(open){let p=.6+.9*bump(h,10,1.3)-.35*bump(h,12.75,.4)+.5*bump(h,15,1.6);let m=1;
+        for(const s of shopOut)if(s.d===d&&q>=s.s&&q<s.s+s.len+12)m+=2.2*Math.exp(-Math.max(0,q-s.s-s.len)/6);
+        for(const cc of campaigns)if((cc.d===d&&q>=cc.s)||(cc.d===d-1&&cc.s>60&&h<12))m+=.25;
+        v=pois(lvl*p*m);if(d===phoneDown&&h>=9.5&&h<15)v=0;}
+      c[d*Q+q]=v;}}
+}
+{ // latency p95
+  const l=X[2],o=X[0];let mx=0;for(let i=0;i<o.length;i++)mx=Math.max(mx,o[i]);
+  for(let d=0;d<ND;d++)for(let q=0;q<Q;q++){const h=(q+.5)/4,i=d*Q+q;let v=105+70*Math.pow(o[i]/mx,1.3);
+    const bs=d>=batchMove?4:2;if(h>=bs&&h<bs+1.25)v+=55*bump(h,bs+.6,.4)/.9+20;
+    if(d>=release&&d<fix)v+=42;
+    for(const s of shopOut)if(s.d===d&&q>=s.s-1&&q<s.s+s.len)v=1400+400*rnd();
+    if(rnd()<.0016)v+=250+300*rnd();
+    l[i]=v*Math.exp(.06*gau());}
+}
+{ // power load (logged in UTC: local profile shifted by 1 h in winter, 2 h in summer)
+  const p=X[3];
+  for(let d=0;d<ND;d++){const w=dow(d),hol=HOL[d],off=DST[d]?2:1;let shut=false;for(const [s,l] of shutdowns)if(d>=s&&d<s+l)shut=true;const xmas=new Date(T0+d*MS).getUTCMonth()===11&&new Date(T0+d*MS).getUTCDate()>=23;
+    for(let q=0;q<Q;q++){const h=((q+.5)/4+off)%24;let shift=0;
+      if(!hol&&!shut&&!xmas){if(w<5)shift=(h>=6&&h<22)?1:0;else if(w===5)shift=(h>=6&&h<14)?.7:0;}
+      let v=520+1650*shift-90*bump(h,12,.4)*shift+(d>=newLine?320*shift:0);
+      p[d*Q+q]=v*(1+.03*gau());}
+    if(d===stuck)for(let q=0;q<Q;q++)p[d*Q+q]=p[d*Q+20];}
+}
+gaps.forEach(d=>{for(const A of X)for(let q=0;q<Q;q++)A[d*Q+q]=NaN;});
+// ================= expected values and deviations =================
+// usual value = median of the last 8 same weekdays; spread = robust MAD of those 8 (with a floor)
+const SPR=X.map(()=>new Float32Array(ND*Q));
+const E=X.map((A,m)=>{const e=new Float32Array(ND*Q),sp=SPR[m];for(let d=0;d<ND;d++)for(let q=0;q<Q;q++){const v=[];for(let k=1;k<=8;k++){const dd=d-7*k;if(dd<0)break;const x=A[dd*Q+q];if(x===x)v.push(x);}
+  v.sort((a,b)=>a-b);if(v.length<3){e[d*Q+q]=NaN;continue;}const md=v[v.length>>1],ad=v.map(x=>Math.abs(x-md)).sort((a,b)=>a-b),mad=1.4826*ad[ad.length>>1];
+  e[d*Q+q]=md;sp[d*Q+q]=Math.max(mad,m<2?.6*Math.sqrt(md+1):.025*md+1);}return e;});
+// deviation in units of the usual spread, smoothed over 75 minutes, with a dead zone of 2.5 so ordinary noise stays flat
+const ZR=X.map((A,m)=>{const z=new Float32Array(ND*Q);for(let i=0;i<ND*Q;i++){const x=A[i],y=E[m][i];z[i]=x===x&&y===y?(x-y)/SPR[m][i]:NaN;}return z;});
+const DEV=ZR.map(z=>{const o=new Float32Array(ND*Q);for(let d=0;d<ND;d++)for(let q=0;q<Q;q++){let s=0,n=0;for(let k=-2;k<=2;k++){const qq=q+k;if(qq<0||qq>=Q)continue;const v=z[d*Q+qq];if(v===v){s+=v;n++;}}
+  if(z[d*Q+q]!==z[d*Q+q]){o[d*Q+q]=NaN;continue;}const zs=n?s/Math.sqrt(n):0,a=Math.max(0,Math.abs(zs)-2.5);o[d*Q+q]=Math.sign(zs)*1.6*Math.tanh(a/7);}return o;});
+const P99=X.map(A=>{const v=[];for(let i=0;i<A.length;i+=7)if(A[i]===A[i])v.push(A[i]);v.sort((a,b)=>a-b);return v[Math.floor(v.length*.995)];});
+const SHAPE=X.map(A=>{const o=new Float32Array(ND*Q);for(let d=0;d<ND;d++){let s=0;for(let q=0;q<Q;q++){const x=A[d*Q+q];if(x===x)s+=x;}for(let q=0;q<Q;q++)o[d*Q+q]=s>0?A[d*Q+q]/s*Q:NaN;}return o;});
+const SP99=SHAPE.map(A=>{const v=[];for(let i=0;i<A.length;i+=7)if(A[i]===A[i])v.push(A[i]);v.sort((a,b)=>a-b);return v[Math.floor(v.length*.995)];});
+// short surprises: smoothed deviation minus the day's own overall shift, so slow seasonal drifts don't crowd the list
+const UNX=ZR.map(Z=>{const sc=[];for(let d=56;d<ND;d++){if(known[d]||HOL[d])continue;const zs=[];
+    for(let q=0;q<Q;q++){let s=0,n=0;for(let k=-2;k<=2;k++){const qq=q+k;if(qq<0||qq>=Q)continue;const v=Z[d*Q+qq];if(v===v){s+=v;n++;}}if(n)zs.push(s/Math.sqrt(n));}
+    if(zs.length<24)continue;const md=[...zs].sort((a,b)=>a-b)[zs.length>>1],r=zs.map(z=>Math.abs(z-md)).sort((a,b)=>b-a);let t=0;for(let k=0;k<6;k++)t+=r[k];sc.push([d,t/6]);}
+  sc.sort((a,b)=>b[1]-a[1]);const out=[];for(const x of sc){if(out.length>=6)break;if(!out.some(o=>Math.abs(o[0]-x[0])<3))out.push(x);}return out;});
+// ================= scene =================
+let met=0,mode='dev',AMP=5,selD=-1,selQ=-1;const XW=24,DEPTH=64;
+const cv=$('gl'),renderer=new THREE.WebGLRenderer({canvas:cv,antialias:true});renderer.setClearColor(0x000000);
+const scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(38,1,.1,2000),ctl=new THREE.OrbitControls(cam,cv);ctl.enableDamping=true;ctl.dampingFactor=.08;ctl.screenSpacePanning=true;
+scene.add(new THREE.HemisphereLight(0xdfe6ff,0x1a1016,.75));const sun=new THREE.DirectionalLight(0xffffff,.75);sun.position.set(-30,50,20);scene.add(sun);
+const Xof=q=>-XW/2+(q+.5)/Q*XW,Zof=d=>-DEPTH/2+(d+.5)/ND*DEPTH;
+const pos=new Float32Array(ND*Q*3),col=new Float32Array(ND*Q*3),idx=new Uint32Array((ND-1)*(Q-1)*6);
+{let k=0;for(let d=0;d<ND-1;d++)for(let q=0;q<Q-1;q++){const a=d*Q+q,b=a+Q;idx[k++]=a;idx[k++]=b;idx[k++]=a+1;idx[k++]=a+1;idx[k++]=b;idx[k++]=b+1;}}
+for(let d=0;d<ND;d++)for(let q=0;q<Q;q++){const o=(d*Q+q)*3;pos[o]=Xof(q);pos[o+2]=Zof(d);}
+const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(pos,3));geo.setAttribute('color',new THREE.BufferAttribute(col,3));geo.setIndex(new THREE.BufferAttribute(idx,1));
+const mesh=new THREE.Mesh(geo,new THREE.MeshPhongMaterial({vertexColors:true,side:THREE.DoubleSide,shininess:18,specular:0x111111}));scene.add(mesh);
+const zero=new THREE.Mesh(new THREE.PlaneGeometry(XW,DEPTH),new THREE.MeshBasicMaterial({color:0x222630,transparent:true,opacity:.35,side:THREE.DoubleSide,depthWrite:false}));zero.rotation.x=-Math.PI/2;scene.add(zero);
+const MAG=[[10,6,20],[43,15,76],[107,29,110],[179,50,95],[232,97,58],[249,162,63],[253,231,160]];
+const lerp=(S,t)=>{const x=Math.max(0,Math.min(1,t))*(S.length-1),j=Math.min(S.length-2,Math.floor(x)),f=x-j;return S[j].map((v,k)=>(v+(S[j+1][k]-v)*f)/255);};
+const DIV=[[40,110,255],[70,120,200],[52,56,68],[230,120,50],[255,214,90]];
+const stops=S=>'linear-gradient(90deg,'+S.map(c=>'rgb('+c.join(',')+')').join(',')+')';
+function fill(){
+  const A=mode==='dev'?DEV[met]:mode==='vol'?X[met]:SHAPE[met],sc=mode==='dev'?1/1.6:1/(mode==='vol'?P99[met]:SP99[met]);
+  for(let i=0;i<ND*Q;i++){const v=A[i],o=i*3;let y,c;
+    if(v!==v){y=0;c=[.45,.07,.2];}
+    else if(mode==='dev'){const t=v*sc;y=t*AMP;c=lerp(DIV,.5+t/2);}
+    else{const t=Math.min(1.25,v*sc);y=t*AMP;c=lerp(MAG,.08+.92*Math.min(1,t));}
+    pos[o+1]=y;col[o]=c[0];col[o+1]=c[1];col[o+2]=c[2];}
+  geo.attributes.position.needsUpdate=true;geo.attributes.color.needsUpdate=true;geo.computeVertexNormals();
+  zero.visible=mode==='dev';
+  $('leg').style.background=mode==='dev'?stops(DIV):stops(MAG);
+  $('l0').textContent=mode==='dev'?'far below usual':'low';$('l1').textContent=mode==='dev'?'far above usual':'high';
+  $('ml').textContent=mode==='dev'?'Height is how far each quarter hour is from the usual for that weekday and time (median of the last 8 same weekdays), measured in usual spreads. Ordinary noise up to 2.5 spreads is flattened, so normal days are a plain and real surprises are peaks and pits.':mode==='vol'?'Height is the raw value: '+M[met].unit+'.':'Each day scaled to the same total, so only the timing shows: when in the day things happen.';
+  $('hv').textContent=AMP;drawHL();
+}
+// highlights
+let hlD=null,hlQ=null;
+function drawHL(){[hlD,hlQ].forEach(o=>{if(o){scene.remove(o);o.geometry.dispose();}});hlD=hlQ=null;
+  if(selD>=0){const pts=[];for(let q=0;q<Q;q++)pts.push(new THREE.Vector3(Xof(q),pos[(selD*Q+q)*3+1]+.05,Zof(selD)));hlD=new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),new THREE.LineBasicMaterial({color:0xff8a3d}));scene.add(hlD);}
+  if(selQ>=0){const pts=[];for(let d=0;d<ND;d++)pts.push(new THREE.Vector3(Xof(selQ),pos[(d*Q+selQ)*3+1]+.05,Zof(d)));hlQ=new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),new THREE.LineBasicMaterial({color:0x5ee0ff}));scene.add(hlQ);}}
+// labels
+const LBL=[],box=$('labels');
+function lab(cls,html,p,col){const el=document.createElement('div');el.className='lb '+cls;if(col){const i=document.createElement('i');i.style.background=col;el.appendChild(i);}el.appendChild(document.createTextNode(html));box.appendChild(el);LBL.push([el,new THREE.Vector3(...p),cls]);}
+for(let h=0;h<=24;h+=3)lab('hr',String(h).padStart(2,'0')+':00',[-XW/2+h/24*XW,0,DEPTH/2+1.2]);
+for(let m=0;m<36;m++){const d=dayOf(Y0,m,1);lab(m%12===0?'mo yr':'mo',m%12===0?String(Y0+m/12):MON[m%12],[XW/2+.5,0,Zof(d)]);}
+EV.filter(e=>e.type!=='holiday'&&e.type!=='clock'||e.type==='clock'&&met===3).forEach(e=>lab('ev',e.label,[-XW/2-.4,0,Zof(e.d)],e.col));
+function placeLabels(){const w=innerWidth,h=innerHeight,v=new THREE.Vector3(),taken=[];
+  for(const [el,p,cls] of LBL){v.copy(p).project(cam);const x=(v.x+1)/2*w,y=(1-v.y)/2*h;let vis=v.z<1&&x>-50&&x<w+50&&y>-20&&y<h+20;
+    if(vis&&cls!=='hr'){const side=cls.startsWith('mo')?1:0;if(taken.some(t=>t[2]===side&&Math.abs(t[1]-y)<15&&Math.abs(t[0]-x)<160))vis=false;else taken.push([x,y,side]);}
+    el.hidden=!vis;if(vis){el.style.left=x+'px';el.style.top=y+'px';}}}
+// picking
+const ray=new THREE.Raycaster(),mv=new THREE.Vector2();
+function pick(px,py){mv.set(px/innerWidth*2-1,-(py/innerHeight)*2+1);ray.setFromCamera(mv,cam);const p=new THREE.Vector3();
+  if(!ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0),0),p))return null;if(Math.abs(p.x)>XW/2||Math.abs(p.z)>DEPTH/2)return null;
+  return [Math.max(0,Math.min(ND-1,Math.floor((p.z+DEPTH/2)/DEPTH*ND))),Math.max(0,Math.min(Q-1,Math.floor((p.x+XW/2)/XW*Q)))];}
+const fmtV=v=>v!==v?'no data':met===2?Math.round(v)+' ms':met===3?Math.round(v).toLocaleString('en')+' kW':String(Math.round(v));
+const evOn=d=>EV.filter(e=>e.d===d).map(e=>e.label);
+function tipFor(px,py){const r=pick(px,py);if(!r){hideTip();return;}const [d,q]=r,i=d*Q+q,x=X[met][i],e=E[met][i],dv=DEV[met][i];
+  showTip(px,py,dateTxt(d)+', '+slotTxt(q),[...evOn(d),...(known[d]&&!evOn(d).length?['near a known event']:[])].join(' · ')||M[met].name,
+    [['Actual',fmtV(x)],['Usual for '+DOW[dow(d)]+' '+slotTxt(q),fmtV(e)],['Deviation',x===x&&e===e&&e>0?(x>=e?'+':'')+Math.round((x/e-1)*100)+'%':'–'],['In usual spreads',ZR[met][i]===ZR[met][i]?(ZR[met][i]>=0?'+':'')+ZR[met][i].toFixed(1):'–']]);}
+let down=null;
+cv.addEventListener('pointerdown',e=>{down=[e.clientX,e.clientY];hideTip();});
+cv.addEventListener('pointermove',e=>{if(e.buttons||e.pointerType!=='mouse')return;tipFor(e.clientX,e.clientY);});
+cv.addEventListener('pointerup',e=>{if(down&&Math.hypot(e.clientX-down[0],e.clientY-down[1])<6){const r=pick(e.clientX,e.clientY);if(r){select(r[0],r[1]);if(e.pointerType!=='mouse')tipFor(e.clientX,e.clientY);}}down=null;});
+cv.addEventListener('pointerleave',hideTip);
+// detail charts
+function chart(cvs,xs,series,opt){const g=cvs.getContext('2d'),W=cvs.width,H=cvs.height,pl=70,pr=26,pt=10,pb=34;g.clearRect(0,0,W,H);
+  let lo=Infinity,hi=-Infinity;for(const s of series)for(const v of s.v)if(v===v){lo=Math.min(lo,v);hi=Math.max(hi,v);}if(!isFinite(lo)){lo=0;hi=1;}if(opt.zero)lo=Math.min(0,lo);if(hi===lo)hi=lo+1;
+  const X_=i=>pl+i/(xs-1)*(W-pl-pr),Y_=v=>pt+(1-(v-lo)/(hi-lo))*(H-pt-pb);
+  g.strokeStyle='rgba(255,255,255,.12)';g.lineWidth=1;g.font='20px "Red Hat Text",sans-serif';g.fillStyle='rgba(255,255,255,.55)';g.textAlign='right';g.textBaseline='middle';
+  [lo,(lo+hi)/2,hi].forEach(v=>{const y=Y_(v);g.beginPath();g.moveTo(pl,y);g.lineTo(W-pr,y);g.stroke();g.fillText(opt.fmt(v),pl-8,y);});
+  g.textAlign='center';g.textBaseline='top';opt.ticks.forEach(([i,t])=>g.fillText(t,X_(i),H-pb+8));
+  if(opt.fillBetween){const [a,b]=series;g.fillStyle='rgba(255,138,61,.18)';for(let i=0;i<xs-1;i++){const p=[a.v[i],b.v[i],a.v[i+1],b.v[i+1]];if(p.some(v=>v!==v))continue;g.beginPath();g.moveTo(X_(i),Y_(p[0]));g.lineTo(X_(i+1),Y_(p[2]));g.lineTo(X_(i+1),Y_(p[3]));g.lineTo(X_(i),Y_(p[1]));g.fill();}}
+  for(const s of series){g.strokeStyle=s.c;g.lineWidth=s.w||2.5;g.setLineDash(s.dash?[8,6]:[]);g.beginPath();let pen=false;s.v.forEach((v,i)=>{if(v!==v){pen=false;return;}pen?g.lineTo(X_(i),Y_(v)):g.moveTo(X_(i),Y_(v));pen=true;});g.stroke();}
+  g.setLineDash([]);if(opt.mark>=0){g.strokeStyle='#ff8a3d';g.lineWidth=2;g.beginPath();g.moveTo(X_(opt.mark),pt);g.lineTo(X_(opt.mark),H-pb);g.stroke();}
+  if(opt.markQ>=0){g.strokeStyle='#5ee0ff';g.lineWidth=2;g.beginPath();g.moveTo(X_(opt.markQ),pt);g.lineTo(X_(opt.markQ),H-pb);g.stroke();}}
+function select(d,q){selD=d;selQ=q;drawHL();detail();}
+function detail(){if(selD<0){$('detail').hidden=true;return;}$('detail').hidden=false;const d=selD,q=selQ,A=X[met],Ee=E[met];
+  $('dt').textContent=dateTxt(d);const evs=evOn(d);$('ds').textContent=M[met].name+(evs.length?' · '+evs.join(' · '):known[d]?' · near a known event':'');
+  let s=0,se=0;for(let k=0;k<Q;k++){const x=A[d*Q+k],y=Ee[d*Q+k];if(x===x&&y===y){s+=x;se+=y;}}
+  $('c1').textContent=met<2&&se>0?'day total '+Math.round(s)+' vs usual '+Math.round(se)+' ('+(s>=se?'+':'')+Math.round((s/se-1)*100)+'%)':'';
+  const day=Array.from({length:Q},(_,k)=>A[d*Q+k]),usual=Array.from({length:Q},(_,k)=>Ee[d*Q+k]);
+  chart($('ch1'),Q,[{v:usual,c:'rgba(255,255,255,.55)',dash:1,w:2},{v:day,c:'#ffffff'}],{fillBetween:true,zero:met!==2,fmt:v=>met===3?Math.round(v/100)/10+'k':String(Math.round(v)),ticks:[0,24,48,72,95].map(i=>[i,slotTxt(i===95?0:i).replace(':00','')+(i===95?'':'h')]).map(([i,t],k)=>[i,k===4?'24h':t]),mark:-1,markQ:q});
+  $('c2t').textContent=slotTxt(q)+' on every day, three years';$('c2').textContent='this day '+fmtV(A[d*Q+q]);
+  const col=Array.from({length:ND},(_,k)=>A[k*Q+q]),cu=Array.from({length:ND},(_,k)=>Ee[k*Q+q]);
+  chart($('ch2'),ND,[{v:cu,c:'rgba(255,255,255,.4)',w:1.5},{v:col,c:'#5ee0ff',w:1.2}],{zero:met!==2,fmt:v=>met===3?Math.round(v/100)/10+'k':String(Math.round(v)),ticks:[[0,'2023'],[dayOf(2024,0,1),'2024'],[dayOf(2025,0,1),'2025']],mark:d,markQ:-1});}
+$('dx').onclick=()=>{selD=selQ=-1;drawHL();detail();};
+// lists
+function focusDay(d){const z=Zof(d);const tgt=new THREE.Vector3(0,0,z),off=cam.position.clone().sub(ctl.target);const from=ctl.target.clone(),fp=cam.position.clone(),t0=performance.now();
+  const st=now=>{const u=Math.min(1,(now-t0)/600),e=u<.5?4*u*u*u:1-(-2*u+2)**3/2;ctl.target.lerpVectors(from,tgt,e);cam.position.lerpVectors(fp,tgt.clone().add(off),e);if(u<1)requestAnimationFrame(st);};requestAnimationFrame(st);
+  let best=0,bq=0;for(let q=0;q<Q;q++){const v=Math.abs(DEV[met][d*Q+q]);if(v===v&&v>best){best=v;bq=q;}}select(d,bq);}
+function lists(){
+  const evl=$('evl');evl.replaceChildren();const rel={0:['campaign','outage','holiday'],1:['outage','campaign','holiday'],2:['release','ops','outage'],3:['ops','season','clock','holiday','data']}[met];
+  EV.filter(e=>rel.includes(e.type)||e.type==='data').forEach(e=>{const b=document.createElement('button'),a=document.createElement('span'),i=document.createElement('i'),c=document.createElement('span');i.style.background=e.col;a.append(i,document.createTextNode(e.label));c.textContent=dateTxt(e.d).replace(/^\w+ /,'');b.append(a,c);b.onclick=()=>focusDay(e.d);evl.appendChild(b);});
+  const ux=$('unx');ux.replaceChildren();UNX[met].forEach(([d,sc])=>{const b=document.createElement('button'),a=document.createElement('span'),c=document.createElement('span');a.textContent=dateTxt(d);c.textContent=sc.toFixed(1)+' spreads off';b.append(a,c);b.onclick=()=>focusDay(d);ux.appendChild(b);});
+  if(!UNX[met].length){const p=document.createElement('div');p.className='hint';p.textContent='Nothing unexplained stands out.';ux.appendChild(p);}
+  // event labels on the scene depend on the metric
+  for(let k=LBL.length-1;k>=0;k--)if(LBL[k][2]==='ev'){LBL[k][0].remove();LBL.splice(k,1);}
+  EV.filter(e=>rel.includes(e.type)&&e.type!=='holiday'||e.type==='data').forEach(e=>lab('ev',e.label,[-XW/2-.4,0,Zof(e.d)],e.col));}
+// camera
+function camTo(k){const P={iso:[XW*1.05,AMP*2.6+10,DEPTH*.62],top:[0,DEPTH*1.25,.01],front:[0,AMP*1.4+5,DEPTH*.5+XW*1.25],side:[-(DEPTH*1.05),AMP*1.6+6,0]}[k];
+  const from=cam.position.clone(),to=new THREE.Vector3(...P),tf=ctl.target.clone(),tt=new THREE.Vector3(0,0,0),t0=performance.now();
+  const st=now=>{const u=Math.min(1,(now-t0)/700),e=u<.5?4*u*u*u:1-(-2*u+2)**3/2;cam.position.lerpVectors(from,to,e);ctl.target.lerpVectors(tf,tt,e);if(u<1)requestAnimationFrame(st);};requestAnimationFrame(st);}
+document.querySelectorAll('[data-cam]').forEach(b=>b.onclick=()=>camTo(b.dataset.cam));
+function resize(){const w=innerWidth,h=innerHeight;renderer.setPixelRatio(Math.min(2,devicePixelRatio||1));renderer.setSize(w,h,false);cam.aspect=w/h;cam.setViewOffset(w,h,w>900?-186:0,0,w,h);cam.updateProjectionMatrix();}
+addEventListener('resize',resize);
+segButtons('met',v=>{met=+v;fill();lists();detail();});segButtons('mode',v=>{mode=v;fill();});
+let ht=0;$('ht').oninput=e=>{AMP=+e.target.value;$('hv').textContent=AMP;clearTimeout(ht);ht=setTimeout(fill,40);};
+$('toggle').onclick=()=>{const m=$('panel').classList.toggle('min');$('toggle').textContent=m?'Show':'Hide';};
+(function loop(){requestAnimationFrame(loop);ctl.update();renderer.render(scene,cam);placeLabels();})();
+resize();fill();lists();cam.position.set(XW*1.05,AMP*2.6+10,DEPTH*.62);ctl.target.set(0,0,0);$('load').hidden=true;
+}
+</script>

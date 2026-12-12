@@ -1,0 +1,119 @@
+<title>Galaxy of load days</title>
+<meta name="claude:search" content="A rotating 3D galaxy of 7,305 days of warehouse loads: every day is a star placed by how its 30 tables deviated from their usual load, using the three main directions of that 30-dimensional space. Ordinary days form a dense glowing core inside shells for 50, 90 and 99 percent of days; outages, double loads and migrations fly out as lone, labelled stars. Colour by year, weekday or problem type, draw the time trail, and hover a star to read the day.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE occasion: a star map of a pipeline's twenty years
+   IDEA a galaxy: normal days are the dense core, incidents are lone stars far out, shells mark how rare each distance is
+   PICTURE the glowing point cloud with faint shells, labelled outliers and axis lines
+   COLOUR deep space #03040a; stars by year (violet to red), weekday or problem colour; additive glow
+   TYPE Red Hat Display 800 + Red Hat Text
+   LAYOUT galaxy right of the panel; bottom sheet on phone */
+:root{--bg:#03040a;--acc:#ff8a3d}
+/*COMMON_CSS*/
+#gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#labels{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+.lb{position:absolute;font:600 12px "Red Hat Text",sans-serif;color:rgba(255,255,255,.85);white-space:nowrap;transform:translate(8px,-50%)}
+.lb.sh{color:rgba(160,180,255,.6);font-size:11.5px}
+.lb.ax{font:800 13px "Red Hat Display",sans-serif}
+.chips{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12.5px;color:var(--mute);margin-top:8px}.chips span{white-space:nowrap}.chips i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.axes{font-size:13px;color:var(--mute);margin-top:6px;display:grid;gap:4px}.axes b{font-weight:700}
+</style>
+<canvas id="gl" aria-label="Galaxy of days arranged by how their loads deviated"></canvas>
+<div id="labels"></div>
+<div id="load">Charting 7,305 days…</div>
+<div id="tip" hidden></div>
+<aside class="panel" id="panel">
+  <button class="btn" id="toggle" type="button">Hide</button>
+  <h1>Galaxy of load days</h1>
+  <p class="sub">Every day from 2006 to 2025 is a star. Its position comes from how all 30 tables deviated from their usual load that day, folded down to the three directions in which days differ most. Ordinary days crowd into the core; the further out a star, the stranger the day.</p>
+  <div class="more">
+    <div class="lab">Stars coloured by</div>
+    <div class="seg" id="mode"><button data-v="prob" aria-pressed="true">Problem</button><button data-v="year" aria-pressed="false">Year</button><button data-v="wd" aria-pressed="false">Weekday</button></div>
+    <div class="chips" id="chips"></div>
+    <div class="lab">What the three axes mean</div>
+    <div class="axes" id="axes"></div>
+    <div class="lab">Extras</div>
+    <div class="seg" id="trail"><button data-v="off" aria-pressed="true">No trail</button><button data-v="on" aria-pressed="false">Time trail</button></div>
+    <div class="seg" id="spin" style="margin-top:6px"><button data-v="on" aria-pressed="true">Rotate</button><button data-v="off" aria-pressed="false">Still</button></div>
+    <p class="hint">Distances are compressed towards the edge (inverse hyperbolic sine) so the core and the far outliers fit together. Shells contain 50, 90 and 99% of days. Drag to orbit, scroll to zoom, hover a star. Synthetic data.</p>
+  </div>
+</aside>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+/*UI_JS*/
+/*ROWS_JS*/
+/*BARS_JS*/
+/*SCULPT_JS*/
+const {R,NT}=SC,N=R.ND;
+// day vectors: each table's deviation from its usual load in usual spreads, clipped; missing counts as usual
+const Vd=new Float32Array(N*NT);for(let d=0;d<N;d++)for(let t=0;t<NT;t++){const z=R.Z[t][d];Vd[d*NT+t]=z===z?Math.max(-6,Math.min(6,z)):0;}
+const mean=new Float64Array(NT);for(let d=0;d<N;d++)for(let t=0;t<NT;t++)mean[t]+=Vd[d*NT+t]/N;
+const Cv=new Float64Array(NT*NT);for(let d=0;d<N;d++)for(let a=0;a<NT;a++){const x=Vd[d*NT+a]-mean[a];for(let b=a;b<NT;b++)Cv[a*NT+b]+=x*(Vd[d*NT+b]-mean[b]);}for(let a=0;a<NT;a++)for(let b=0;b<a;b++)Cv[a*NT+b]=Cv[b*NT+a];
+const PCs=[];for(let k=0;k<3;k++){let v=new Float64Array(NT).map((_,i)=>1+.3*Math.sin(i*(k+1)*1.7+k));
+  for(let it=0;it<100;it++){const w=new Float64Array(NT);for(let i=0;i<NT;i++){let s=0;for(let j=0;j<NT;j++)s+=Cv[i*NT+j]*v[j];w[i]=s;}
+    for(const u of PCs){let q=0;for(let i=0;i<NT;i++)q+=w[i]*u[i];for(let i=0;i<NT;i++)w[i]-=q*u[i];}let nn=0;for(let i=0;i<NT;i++)nn+=w[i]*w[i];nn=Math.sqrt(nn)||1;for(let i=0;i<NT;i++)w[i]/=nn;v=w;}
+  let s=0;for(let i=0;i<NT;i++)s+=v[i];if(s<0)for(let i=0;i<NT;i++)v[i]=-v[i];PCs.push(v);}
+const SCO=new Float32Array(N*3);for(let d=0;d<N;d++)for(let k=0;k<3;k++){let s=0;for(let t=0;t<NT;t++)s+=PCs[k][t]*(Vd[d*NT+t]-mean[t]);SCO[d*3+k]=s;}
+const sig=[0,1,2].map(k=>{const a=[];for(let d=0;d<N;d++)a.push(Math.abs(SCO[d*3+k]));a.sort((x,y)=>x-y);return a[a.length>>1]*1.4826||1;});
+const P=new Float32Array(N*3);for(let d=0;d<N;d++)for(let k=0;k<3;k++)P[d*3+k]=14*Math.asinh(SCO[d*3+k]/(2*sig[k]));
+// per-day severity and worst problem
+const SEV=new Float32Array(N),WORST=new Uint8Array(N),NF=new Uint8Array(N);
+for(let d=0;d<N;d++)for(let t=0;t<NT;t++){const s=SC.sevTD(t,d);if(s>0){SEV[d]+=s;NF[d]++;const p=R.PAT[t][d];if(SC.PRI[p]>SC.PRI[WORST[d]])WORST[d]=p;}}
+// scene
+const S=SC.setup($('gl'),{bg:0x03040a});const {scene,cam,ctl}=S;ctl.autoRotate=true;ctl.autoRotateSpeed=.35;
+const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(P,3));
+const col=new Float32Array(N*3),size=new Float32Array(N);geo.setAttribute('color',new THREE.BufferAttribute(col,3));geo.setAttribute('size',new THREE.BufferAttribute(size,1));
+const mat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
+  vertexShader:'attribute float size;varying vec3 vC;void main(){vC=color;vec4 mv=modelViewMatrix*vec4(position,1.);gl_PointSize=size*(420./-mv.z);gl_Position=projectionMatrix*mv;}',
+  fragmentShader:'varying vec3 vC;void main(){vec2 p=gl_PointCoord-.5;float r=length(p);if(r>.5)discard;float a=exp(-r*r*14.)+.35*exp(-r*r*60.);gl_FragColor=vec4(vC*a,a);}',vertexColors:true});
+const pts=new THREE.Points(geo,mat);scene.add(pts);
+const YRC=[[107,76,255],[79,109,255],[47,149,240],[34,184,201],[63,207,142],[155,220,76],[231,212,59],[246,166,50],[242,115,58],[232,69,90]].map(c=>c.map(v=>v/255));
+const WDC=['#5fb8ff','#4f8dff','#7a6cff','#a46cff','#d06cf0','#ffb347','#ff6b5b'].map(hex3);
+let mode='prob';
+function paint(){for(let d=0;d<N;d++){let c;const yr=(d/N)*(YRC.length-1),j=Math.min(YRC.length-2,Math.floor(yr)),f=yr-j;
+    if(mode==='year')c=YRC[j].map((v,i)=>v+(YRC[j+1][i]-v)*f);else if(mode==='wd')c=WDC[R.dow(d)];
+    else c=SEV[d]>0?hex3(R.PC[WORST[d]]):R.HOL[d]?[.5,.5,.55]:[.32,.4,.7];
+    const k=SEV[d]>0?1:.55;col[d*3]=c[0]*k;col[d*3+1]=c[1]*k;col[d*3+2]=c[2]*k;size[d]=1.1+Math.min(5,Math.sqrt(SEV[d])*1.1);}
+  geo.attributes.color.needsUpdate=true;geo.attributes.size.needsUpdate=true;
+  const ch=$('chips');ch.replaceChildren();const add=(c,t)=>{const s=document.createElement('span'),i=document.createElement('i');i.style.background=c;s.append(i,document.createTextNode(t));ch.appendChild(s);};
+  if(mode==='prob'){add('#5266b3','ordinary day');add('#80808c','public holiday');[1,3,2,4,5,7].forEach(p=>add(R.PC[p],R.PN[p]));}
+  else if(mode==='year'){add('#6b4cff','2006');add('#3fcf8e','2014');add('#e8455a','2025');}
+  else R.DOW.forEach((n,i)=>add('rgb('+WDC[i].map(v=>Math.round(v*255)).join(',')+')',n));}
+// shells at the 50/90/99 % distance
+const dist=[];for(let d=0;d<N;d++)dist.push(Math.hypot(P[d*3],P[d*3+1],P[d*3+2]));dist.sort((a,b)=>a-b);
+const LB=makeLabeler($('labels'),cam);
+[[.5,'half of all days'],[.9,'90% of days'],[.99,'99% of days']].forEach(([q,t],i)=>{const r=dist[Math.floor(q*(N-1))];
+  const sh=new THREE.LineSegments(new THREE.WireframeGeometry(new THREE.IcosahedronGeometry(r,2)),new THREE.LineBasicMaterial({color:0x3a4a8a,transparent:true,opacity:[.22,.14,.09][i]}));scene.add(sh);LB.add('sh free',t,[r*.72,r*.7,0]);});
+// axes and what they mean
+const AXC=['#ff7a8a','#7ee0a0','#7ab8ff'],lim=dist[N-1]*1.05;
+PCs.forEach((v,k)=>{const a=new THREE.Vector3(),b=new THREE.Vector3();a.setComponent(k,-lim);b.setComponent(k,lim);
+  scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([a,b]),new THREE.LineBasicMaterial({color:new THREE.Color(AXC[k]),transparent:true,opacity:.35})));LB.add('ax free','Axis '+(k+1),[b.x,b.y,b.z]).style.color=AXC[k];});
+{const box=$('axes');PCs.forEach((v,k)=>{const o=[...v].map((x,t)=>[t,x]).sort((p,q)=>Math.abs(q[1])-Math.abs(p[1])).slice(0,3);const el=document.createElement('div'),b=document.createElement('b');b.style.color=AXC[k];b.textContent='Axis '+(k+1)+': ';el.append(b,document.createTextNode(o.map(([t,x])=>R.T[t].n+(x<0?' (−)':'')).join(', ')));box.appendChild(el);});}
+// label the strangest days
+const far=[...Array(N).keys()].sort((a,b)=>dist[0]===0?0:Math.hypot(P[b*3],P[b*3+1],P[b*3+2])-Math.hypot(P[a*3],P[a*3+1],P[a*3+2]));
+const used=[];for(const d of far){if(used.length>=12)break;if(used.some(u=>Math.abs(u-d)<4))continue;used.push(d);
+  const inc=R.INC.find(c=>d>=c.start&&d<=c.end),what=inc?inc.title+(inc.what&&inc.what!=='system-wide'?' · '+inc.what:''):R.HOL[d]?R.HOLN[d]:'unusual day';
+  LB.add('ol',what+' · '+R.dateTxt(d).replace(/^\w+ /,''),[P[d*3],P[d*3+1],P[d*3+2]]);}
+// time trail
+let trail=null;function setTrail(on){if(trail){scene.remove(trail);trail.geometry.dispose();trail=null;}if(!on)return;const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(P,3));
+  const c=new Float32Array(N*3);for(let d=0;d<N;d++){const yr=(d/N)*(YRC.length-1),j=Math.min(YRC.length-2,Math.floor(yr)),f=yr-j;for(let i=0;i<3;i++)c[d*3+i]=(YRC[j][i]+(YRC[j+1][i]-YRC[j][i])*f)*.35;}
+  g.setAttribute('color',new THREE.BufferAttribute(c,3));trail=new THREE.Line(g,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.35,blending:THREE.AdditiveBlending,depthWrite:false}));scene.add(trail);}
+S.onFrame(()=>LB.place());
+// hover
+const ray=new THREE.Raycaster(),mv=new THREE.Vector2();ray.params.Points.threshold=.7;let lastT=0;
+$('gl').addEventListener('pointermove',e=>{if(e.buttons||e.pointerType!=='mouse')return;const now=performance.now();if(now-lastT<50)return;lastT=now;
+  mv.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);ray.setFromCamera(mv,cam);const hits=ray.intersectObject(pts);if(!hits.length){hideTip();return;}
+  hits.sort((a,b)=>a.distanceToRay-b.distanceToRay);const d=hits[0].index,rows=[];
+  for(let t=0;t<NT;t++){const p=R.PAT[t][d];if(p&&p!==6)rows.push([R.T[t].n,R.PN[p],R.PC[p]]);}
+  const r=Math.hypot(P[d*3],P[d*3+1],P[d*3+2]);let q=0;while(q<N-1&&dist[q]<r)q++;
+  showTip(e.clientX,e.clientY,R.dateTxt(d),(NF[d]?NF[d]+' tables flagged':R.HOL[d]?R.HOLN[d]:'no flagged tables')+' · stranger than '+Math.round(q/N*100)+'% of days',rows.slice(0,6));});
+$('gl').addEventListener('pointerleave',hideTip);
+segButtons('mode',v=>{mode=v;paint();});segButtons('trail',v=>setTrail(v==='on'));segButtons('spin',v=>{ctl.autoRotate=v==='on';});
+$('toggle').onclick=()=>{const m=$('panel').classList.toggle('min');$('toggle').textContent=m?'Show':'Hide';};
+paint();cam.position.set(lim*1.45,lim*.85,lim*2.4);ctl.target.set(0,0,0);$('load').hidden=true;
+}
+</script>

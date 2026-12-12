@@ -1,0 +1,190 @@
+<title>Pipeline load map</title>
+<meta name="claude:search" content="A zoomable, map-like nested heat map of twenty years of daily new-row counts for 30 warehouse tables: years in a grid, months as blocks, days as a calendar, and inside every day a small block of 30 table cells in pipeline order. Zoomed out, each block glows with its worst load problem; zoom in to single tables and days, read failed, partial, double and catch-up loads, and follow incidents to their root table.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work with the look of the first heat map: a slippy map of a pipeline's history
+   IDEA years > months > days > tables, like map zoom levels; problems glow like city lights
+   PICTURE the full-screen nested heat map, labels and watermarks appearing per level
+   COLOUR near-black ground; quiet blue-grey for normal days (brightness = volume), signal colours for problems; magma and diverging modes
+   TYPE Red Hat Display 800 + Red Hat Text
+   LAYOUT map fills the screen; floating panel top-left; detail card bottom right; phone: bottom sheet */
+:root{--bg:#07080c;--acc:#ff8a3d}
+/*COMMON_CSS*/
+.panel{width:340px}
+.chips{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12.5px;color:var(--mute);margin-top:8px}.chips span{white-space:nowrap}
+.chips i,.list i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.lanes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;margin-top:6px;font-size:12px;color:var(--mute)}.lanes div{border-top:3px solid;padding-top:3px}
+.list{margin-top:6px;display:grid;gap:2px;max-height:240px;overflow:auto}
+.list button{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 8px;text-align:left;font:500 13px "Red Hat Text",sans-serif;color:var(--ink);background:transparent;border:0;border-radius:6px;padding:6px 8px;cursor:pointer}
+.list button:hover{background:rgba(255,255,255,.08)}.list small{color:var(--mute);font-size:12px;grid-column:1/-1}.list .r{color:var(--mute);white-space:nowrap}
+#crumb{position:fixed;top:calc(16px + env(safe-area-inset-top,0px));right:max(16px,env(safe-area-inset-right,0px));background:var(--glass);border:1px solid var(--line);border-radius:999px;padding:8px 16px;font:700 15px "Red Hat Display",sans-serif;white-space:nowrap;pointer-events:none}
+#crumb small{font:500 13px "Red Hat Text";color:var(--mute);margin-left:8px}
+#detail{position:fixed;right:max(16px,env(safe-area-inset-right,0px));bottom:max(16px,env(safe-area-inset-bottom,0px));width:390px;max-height:calc(100% - 80px);overflow:auto;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+#detail h2{font:800 18px/1.15 "Red Hat Display",sans-serif;margin:0;padding-right:30px}
+#detail .dsub{font-size:13px;color:var(--mute);margin:2px 0 8px}
+#detail canvas{width:100%;height:110px;display:block}
+#detail .x{position:absolute;top:8px;right:8px;padding:4px 9px}
+.kv{display:grid;grid-template-columns:auto auto;gap:2px 14px;font-size:13px;margin-bottom:8px}.kv span:nth-child(odd){color:var(--mute)}
+.ups{font-size:12.5px;margin-top:8px;display:grid;gap:2px}.ups div{display:flex;justify-content:space-between;gap:8px}.ups span:last-child{white-space:nowrap;color:var(--mute)}
+.cause{background:rgba(255,59,92,.1);border:1px solid rgba(255,59,92,.35);border-radius:8px;padding:8px 10px;font-size:13px;margin-bottom:8px}
+@media(max-width:600px){#crumb{left:12px;right:12px;text-align:center;font-size:14px;overflow:hidden;text-overflow:ellipsis}#detail{left:12px;right:12px;width:auto;top:calc(60px + env(safe-area-inset-top,0px));bottom:auto;max-height:42%;padding:12px}#detail canvas{height:80px}}
+</style>
+<canvas class="stage" id="cv" aria-label="Zoomable nested heat map of pipeline loads"></canvas>
+<div id="load">Loading twenty years of loads…</div>
+<div id="crumb">2006 – 2025</div>
+<div id="tip" hidden></div>
+<aside class="panel" id="panel">
+  <button class="btn" id="toggle" type="button">Hide</button>
+  <h1>Pipeline load map</h1>
+  <p class="sub">Twenty years of daily loads for 30 tables, nested like a map: years, months, days, and inside every day the 30 tables in pipeline order. Zoom in from the whole span to a single table on a single day.</p>
+  <div class="more">
+    <div class="lanes"><div style="border-color:#6f86b8">Sources, rows 1–2</div><div style="border-color:#8aa36a">Staging, rows 3–4</div><div style="border-color:#b9895a">Marts, rows 5–6</div></div>
+    <div class="lab">Colour shows</div>
+    <div class="seg" id="mode"><button data-v="prob" aria-pressed="true">Problems</button><button data-v="vol" aria-pressed="false">Volume</button><button data-v="dev" aria-pressed="false">Deviation</button></div>
+    <p class="lede" id="ml"></p>
+    <div class="legend" id="leg"></div><div class="ends"><span id="l0"></span><span id="l1"></span></div>
+    <div class="chips" id="chips"></div>
+    <div class="lab">Incidents, worst first</div>
+    <div class="seg" id="flt"><button data-v="all" aria-pressed="true">All</button><button data-v="unlogged" aria-pressed="false">Not in the log</button></div>
+    <div class="list" id="inc"></div>
+    <div class="bar"><button class="btn" id="zin" type="button">Zoom in</button><button class="btn" id="zout" type="button">Zoom out</button><button class="btn" id="reset" type="button">All years</button></div>
+    <p class="hint">Scroll or pinch to zoom, drag to pan, double-click to dive. Each zoom level ranks its blocks against its own quantiles, so years, months and days all use the full colour range. Click a table cell for its chart and lineage. Synthetic data.</p>
+  </div>
+</aside>
+<div id="detail" hidden>
+  <button class="btn x" id="dx" type="button" aria-label="Close">✕</button>
+  <h2 id="dt"></h2><div class="dsub" id="ds"></div>
+  <div id="cause"></div>
+  <div class="kv" id="kv"></div>
+  <canvas id="ch" width="720" height="220"></canvas>
+  <div class="ups" id="ups"></div>
+</div>
+<script>
+{
+/*UI_JS*/
+/*ROWS_JS*/
+/*BARS_JS*/
+const R=ROWS,NT=R.NT,NM=R.NY*12;
+// ---------- aggregates per table-day, day, month, year ----------
+const RNG=R.X.map(A=>{const v=[];for(let i=0;i<A.length;i++)if(A[i]===A[i]&&A[i]>0)v.push(A[i]);v.sort((a,b)=>a-b);return v.length?[Math.log1p(v[Math.floor(v.length*.02)]),Math.log1p(v[Math.floor(v.length*.995)])]:[0,1];});
+const volT=(t,x)=>{const [lo,hi]=RNG[t];return Math.max(0,Math.min(1,(Math.log1p(x)-lo)/(hi-lo||1)));};
+const PRI=[0,6,3,4,2,1,0,5,0];// higher = worse: zero>double>partial>catch-up>spike>unusual
+const sevTD=(t,d)=>{const p=R.PAT[t][d];return p&&p!==6?Math.min(8,Math.max(.5,Math.abs(R.Z[t][d])-2.5)):0;};
+const MS0=new Int32Array(NM+1);for(let m=0;m<=NM;m++)MS0[m]=R.dayOf(R.Y0,m,1);
+const MOF=new Int16Array(R.ND);for(let m=0;m<NM;m++)for(let d=MS0[m];d<MS0[m+1];d++)MOF[d]=m;
+function agg(n){return {sev:new Float32Array(n),nf:new Int32Array(n),worst:new Uint8Array(n),vol:new Float32Array(n),dev:new Float32Array(n),nv:new Int32Array(n),cnt:Array.from({length:n},()=>null)};}
+const A=[agg(R.NY),agg(NM),agg(R.ND)];
+for(let d=0;d<R.ND;d++){const m=MOF[d],y=Math.floor(m/12),idx=[y,m,d];
+  for(let t=0;t<NT;t++){const x=R.X[t][d];if(x!==x)continue;const s=sevTD(t,d),p=R.PAT[t][d],v=volT(t,x),dv=R.DEV[t][d];
+    for(let L=0;L<3;L++){const a=A[L],i=idx[L];a.vol[i]+=v;a.nv[i]++;if(dv===dv)a.dev[i]+=dv;if(s>0){a.sev[i]+=s;a.nf[i]++;if(PRI[p]>PRI[a.worst[i]])a.worst[i]=p;if(L<2){a.cnt[i]=a.cnt[i]||new Map();a.cnt[i].set(t,(a.cnt[i].get(t)||0)+1);}}}}}
+A.forEach(a=>{for(let i=0;i<a.vol.length;i++)if(a.nv[i]){a.vol[i]/=a.nv[i];a.dev[i]/=a.nv[i];}});
+// per-level quantile knots -> ranks
+const K=65;
+function knots(arr){const v=Float32Array.from(arr).sort(),o=new Float32Array(K);if(!v.length)return o;for(let i=0;i<K;i++){const p=i/(K-1)*(v.length-1),lo=Math.floor(p),f=p-lo;o[i]=v[lo]+(lo+1<v.length?(v[lo+1]-v[lo])*f:0);}return o;}
+function rank(kn,x){if(x<=kn[0])return 0;if(x>=kn[K-1])return 1;let lo=0,hi=K-1;while(hi-lo>1){const m=(lo+hi)>>1;if(kn[m]<=x)lo=m;else hi=m;}const a=kn[lo],b=kn[hi];return (lo+(b>a?(x-a)/(b-a):.5))/(K-1);}
+const KS=A.map(a=>knots([...a.sev].filter(v=>v>0))),KV=A.map(a=>knots([...a.vol])),KD=A.map(a=>knots([...a.dev]));
+const incM=new Int16Array(NM);R.INC.forEach(c=>incM[MOF[c.start]]++);
+// ---------- colours ----------
+const rgbS=c=>'rgb('+c.map(v=>Math.round(v*255)).join(',')+')';
+const MAGL=Array.from({length:256},(_,i)=>rgbS(lerpC(MAGS,i/255))),DIVL=Array.from({length:256},(_,i)=>rgbS(lerpC(DIVS,i/255)));
+const PCOL=R.PC.map(h=>h?hex3(h):[1,1,1]);
+const QUIET=Array.from({length:256},(_,i)=>{const t=i/255;return rgbS([.1+.16*t,.11+.18*t,.15+.24*t]);});
+const probCache=new Map();
+function probCol(p,t){const k=p*64+Math.round(t*63);let s=probCache.get(k);if(!s){const c=PCOL[p],b=[.16,.17,.22],f=.35+.65*t;s=rgbS(b.map((v,i)=>v+(c[i]-v)*f));probCache.set(k,s);}return s;}
+let mode='prob';
+function colAgg(L,i){const a=A[L];if(!a.nv[i])return '#0d0e13';
+  if(mode==='vol')return MAGL[Math.round(rank(KV[L],a.vol[i])*255)];
+  if(mode==='dev')return DIVL[Math.round(rank(KD[L],a.dev[i])*255)];
+  if(a.sev[i]>0)return probCol(a.worst[i],rank(KS[L],a.sev[i]));return QUIET[Math.round(rank(KV[L],a.vol[i])*255)];}
+function colCell(t,d){const x=R.X[t][d];if(x!==x)return '#0d0e13';const p=R.PAT[t][d];
+  if(mode==='vol')return MAGL[Math.round(volT(t,x)*255)];
+  if(mode==='dev'){const v=R.DEV[t][d];return DIVL[Math.round((.5+(v===v?v:0)/3.2)*255)];}
+  if(p===6)return '#3a3d49';if(p)return probCol(p,Math.min(1,sevTD(t,d)/6));return QUIET[Math.round(volT(t,x)*255)];}
+// ---------- layout: years 5x4 > months 4x3 > days 7x6 calendar > tables 5x6 ----------
+const LV=[{cols:5,rows:4,gap:10},{cols:4,rows:3,gap:3},{cols:7,rows:6,gap:.6},{cols:5,rows:6,gap:0}];
+const CW=[],CH=[];CW[3]=CH[3]=1;for(let L=2;L>=0;L--){const c=LV[L+1];CW[L]=c.cols*CW[L+1]+(c.cols-1)*c.gap;CH[L]=c.rows*CH[L+1]+(c.rows-1)*c.gap;}
+const WW=5*CW[0]+4*LV[0].gap,WH=4*CH[0]+3*LV[0].gap;
+const slotT=new Int8Array(30);R.T.forEach(t=>{const k=R.T.filter(u=>u.l===t.l).indexOf(t);slotT[t.l*10+k]=t.i;});// slot s = row*5+col, rows 0-1 sources, 2-3 staging, 4-5 marts
+const mDow=m=>R.dow(MS0[m]);
+// ---------- view ----------
+const cv=$('cv');let selT=-1,selD=-1;
+const V=makeView(cv,{world:()=>[0,0,WW,WH],maxS:160,draw,hover});const ctx=V.ctx;
+let Lr=0,vx0,vy0,vx1,vy1;const labels=[];
+function draw(V){
+  ctx.fillStyle='#07080c';ctx.fillRect(0,0,V.vw,V.vh);
+  const thr=V.busy?6:3.4;Lr=0;for(let L=3;L>=0;L--)if(Math.min(CW[L],CH[L])*V.s>=thr*(L===3?1.4:1)){Lr=L;break;}
+  [vx0,vy0]=V.toW(0,0);[vx1,vy1]=V.toW(V.vw,V.vh);labels.length=0;walk(0,0,0,{});
+  ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineJoin='round';
+  for(const [t,x,y,fs,a,w] of labels){ctx.font=(a<.5?'800 ':'700 ')+fs+'px "Red Hat Display",sans-serif';if(a>.5){ctx.lineWidth=3;ctx.strokeStyle='rgba(0,0,0,.6)';ctx.strokeText(t,x,y);}ctx.fillStyle=a>.5?'rgba(255,255,255,'+a+')':'rgba(255,255,255,'+a+')';ctx.fillText(t,x,y);}
+  crumb();
+}
+const X=wx=>(wx-vx0)*V.s,Yy=wy=>(wy-vy0)*V.s;
+function walk(L,ox,oy,P){const lv=LV[L],sx=CW[L]+lv.gap,sy=CH[L]+lv.gap;
+  const c0=Math.max(0,Math.floor((vx0-ox)/sx)),c1=Math.min(lv.cols-1,Math.floor((vx1-ox)/sx)),r0=Math.max(0,Math.floor((vy0-oy)/sy)),r1=Math.min(lv.rows-1,Math.floor((vy1-oy)/sy));
+  for(let r=r0;r<=r1;r++)for(let c=c0;c<=c1;c++){const i=r*lv.cols+c,bx=ox+c*sx,by=oy+r*sy;const Q={...P};
+    if(L===0){if(i>=R.NY)continue;Q.y=i;}
+    else if(L===1)Q.m=P.y*12+i;
+    else if(L===2){const dd=i-mDow(P.m);if(dd<0||dd>=MS0[P.m+1]-MS0[P.m])continue;Q.d=MS0[P.m]+dd;}
+    else{Q.t=slotT[i];}
+    const x0=Math.floor(X(bx)),y0=Math.floor(Yy(by)),x1=Math.floor(X(bx+CW[L])),y1=Math.floor(Yy(by+CH[L])),w=x1-x0,h=y1-y0;
+    if(L===Lr){ctx.fillStyle=L===3?colCell(Q.t,P.d):colAgg(L,L===0?Q.y:L===1?Q.m:Q.d);ctx.fillRect(x0,y0,Math.max(1,w-(L===3&&w>8?1:0)),Math.max(1,h-(L===3&&h>8?1:0)));
+      if(L===3&&Q.t===selT){ctx.strokeStyle='#ff8a3d';ctx.lineWidth=Math.max(1.5,w*.08);ctx.strokeRect(x0+1,y0+1,w-2,h-2);}
+      if(L===3&&Q.t===selT&&P.d===selD){ctx.strokeStyle='#fff';ctx.lineWidth=2.5;ctx.strokeRect(x0-1,y0-1,w+2,h+2);}
+      if(w>=44&&h>=20)labels.push([cellLabel(L,Q),x0+w/2,y0+h/2,Math.max(10,Math.min(22,w*.13,h*.32)),.95]);}
+    else{walk(L+1,bx,by,Q);if(L===Lr-1&&w>=70)labels.push([bigLabel(L,Q),x0+w/2,y0+h/2,Math.min(w*.15,h*.3,160),.2]);
+      if(L===2&&Lr===3&&w>=30){ctx.fillStyle='rgba(255,255,255,.75)';ctx.font='700 '+Math.min(14,w*.12)+'px "Red Hat Text",sans-serif';ctx.textAlign='left';ctx.textBaseline='bottom';ctx.fillText(String(Q.d-MS0[P.m]+1),x0,y0-2);}}}}
+const abbr=n=>n.replace(/^(stg_|fct_|dim_|mart_|snapshot_)/,'').replace(/_/g,' ');
+function cellLabel(L,Q){if(L===0)return String(R.Y0+Q.y);if(L===1)return R.MON[Q.m%12]+(incM[Q.m]?' · '+incM[Q.m]:'');if(L===2)return String(Q.d-MS0[MOF[Q.d]]+1);return abbr(R.T[Q.t].n);}
+function bigLabel(L,Q){if(L===0)return String(R.Y0+Q.y);if(L===1)return R.MON[Q.m%12]+' '+(R.Y0+Math.floor(Q.m/12));return R.dateTxt(Q.d).replace(/ \d{4}$/,'');}
+// ---------- picking ----------
+function pick(wx,wy){const out=[];let ox=0,oy=0;const Q={};
+  for(let L=0;L<4;L++){const lv=LV[L],sx=CW[L]+lv.gap,sy=CH[L]+lv.gap,lx=wx-ox,ly=wy-oy,c=Math.floor(lx/sx),r=Math.floor(ly/sy);
+    if(c<0||r<0||c>=lv.cols||r>=lv.rows||lx-c*sx>=CW[L]||ly-r*sy>=CH[L])break;const i=r*lv.cols+c;
+    if(L===0){if(i>=R.NY)break;Q.y=i;}else if(L===1)Q.m=Q.y*12+i;else if(L===2){const dd=i-mDow(Q.m);if(dd<0||dd>=MS0[Q.m+1]-MS0[Q.m])break;Q.d=MS0[Q.m]+dd;}else Q.t=slotT[i];
+    ox+=c*sx;oy+=r*sy;out.push({L,x:ox,y:oy,w:CW[L],h:CH[L],Q:{...Q}});}return out;}
+function crumb(){const pk=pick(V.cx,V.cy),el=$('crumb');const parts=pk.filter(p=>p.L<=Math.max(0,Lr)).map(p=>p.L===0?String(R.Y0+p.Q.y):p.L===1?R.MON[p.Q.m%12]:p.L===2?R.DOW[R.dow(p.Q.d)]+' '+(p.Q.d-MS0[p.Q.m]+1):R.T[p.Q.t].n);
+  el.textContent=parts.length?parts.join(' › '):'2006 – 2025';const sm=document.createElement('small');sm.textContent='cells are '+['years','months','days','tables on a day'][Lr];el.appendChild(sm);}
+function topTables(map,n){return map?[...map.entries()].sort((a,b)=>b[1]-a[1]).slice(0,n).map(([t,c])=>[R.T[t].n,c+' flagged day'+(c>1?'s':'')]):[];}
+function hover(px,py){const [wx,wy]=V.toW(px,py),pk=pick(wx,wy),cell=pk.find(p=>p.L===Lr);if(!cell){hideTip();return;}const Q=cell.Q;
+  if(Lr===3){const t=Q.t,d=Q.d,x=R.X[t][d],e=R.E[t][d],p=R.PAT[t][d];showTip(px,py,R.T[t].n,R.dateTxt(d)+(p?' · '+R.PN[p]:''),[['New rows',x===x?x.toLocaleString('en'):'not live yet'],['Usual',e===e?Math.round(e).toLocaleString('en'):'–'],['Click','chart and lineage']]);return;}
+  const L=Lr,i=L===0?Q.y:L===1?Q.m:Q.d,a=A[L],title=L===0?String(R.Y0+Q.y):L===1?R.MON[Q.m%12]+' '+(R.Y0+Math.floor(Q.m/12)):R.dateTxt(Q.d);
+  let rows;if(L===2){rows=[];for(let t=0;t<NT;t++){const p=R.PAT[Q.d]===undefined?R.PAT[t][Q.d]:R.PAT[t][Q.d];if(p&&p!==6)rows.push([R.T[t].n,R.PN[p],R.PC[p]]);}rows=rows.slice(0,6);if(!rows.length)rows=[['No flagged tables',R.HOL[Q.d]?R.HOLN[Q.d]:'']];}
+  else rows=topTables(a.cnt[i],4);
+  const sub=a.nf[i]?a.nf[i]+' flagged table-day'+(a.nf[i]>1?'s':'')+' · worst: '+R.PN[a.worst[i]]+(L===1&&incM[Q.m]?' · '+incM[Q.m]+' incident'+(incM[Q.m]>1?'s':'')+' began':''):'no flagged loads';
+  showTip(px,py,title,sub,rows);}
+cv.addEventListener('click',e=>{if(Lr!==3)return;const pk=pick(...V.toW(e.clientX,e.clientY)),c=pk.find(p=>p.L===3);if(!c)return;selT=c.Q.t;selD=c.Q.d;detail();V.ask();});
+// ---------- detail card (same logic as the 3D monitor) ----------
+function detail(){if(selT<0){$('detail').hidden=true;return;}$('detail').hidden=false;const t=selT,d=selD,T=R.T[t],x=R.X[t][d],e=R.E[t][d],p=R.PAT[t][d];
+  $('dt').textContent=T.n;$('ds').textContent=R.dateTxt(d)+' · '+['source','staging','mart'][T.l]+' table'+(T.cad!=='daily'?', loaded '+T.cad:'')+' · '+(p?R.PN[p]:'within the usual range');
+  const inc=R.INC.find(c=>d>=c.start&&d<=c.end&&c.tables.has(t)),cz=$('cause');cz.replaceChildren();
+  if(inc){const dv=document.createElement('div');dv.className='cause';const isRoot=inc.roots.includes(t);
+    dv.textContent=(isRoot?'Root of this incident':'Likely caused upstream by '+inc.roots.map(r=>R.T[r].n+' ('+(R.PN[R.PAT[r][inc.start]]||'flagged')+')').join(', '))+'. '+inc.tables.size+' tables flagged, '+inc.down+' of them downstream. '+(inc.logged?'A matching entry is in the log.':'Nothing in the log.');cz.appendChild(dv);}
+  const kv=$('kv');kv.replaceChildren();[['New rows',x===x?x.toLocaleString('en'):'–'],['Usual',e===e?Math.round(e).toLocaleString('en'):'–'],['Difference',x===x&&e>0?(x>=e?'+':'')+Math.round((x/e-1)*100)+'%':'–'],['Usual spreads',R.Z[t][d]===R.Z[t][d]?R.Z[t][d].toFixed(1):'–']].forEach(([a,b])=>{const s1=document.createElement('span'),s2=document.createElement('span');s1.textContent=a;s2.textContent=b;kv.append(s1,s2);});
+  const a=Math.max(0,d-60),b=Math.min(R.ND,d+61),n=b-a,act=[],usu=[],dots=[];for(let k=a;k<b;k++){act.push(R.X[t][k]);usu.push(R.E[t][k]);const pp=R.PAT[t][k];if(pp&&pp!==6)dots.push([k-a,R.X[t][k],R.PC[pp]]);}
+  lineChart($('ch'),n,[{v:usu,c:'rgba(255,255,255,.5)',dash:1,w:2},{v:act,c:'#fff',w:2}],{fmt:fmtN,mark:d-a,dots,ticks:[[0,R.dateTxt(a).split(' ').slice(1,3).join(' ')],[d-a,'this day'],[n-1,R.dateTxt(b-1).split(' ').slice(1,3).join(' ')]]});
+  const ups=$('ups');ups.replaceChildren();
+  const sec=(title,list,col)=>{if(!list.length)return;const h=document.createElement('div');h.style.color=col;h.style.marginTop='4px';h.textContent=title;ups.appendChild(h);
+    list.sort((p,q)=>R.T[p].l-R.T[q].l).forEach(u=>{const r=document.createElement('div'),s1=document.createElement('span'),s2=document.createElement('span'),pp=R.PAT[u][d];s1.textContent=R.T[u].n;s2.textContent=R.X[u][d]!==R.X[u][d]?'not live':pp?R.PN[pp]:'normal';if(pp&&pp!==6)s2.style.color=R.PC[pp];r.append(s1,s2);ups.appendChild(r);});};
+  sec('↑ Upstream',[...R.ANC[t]],'#ff8a3d');sec('↓ Downstream',[...R.DESC[t]],'#5ee0ff');}
+$('dx').onclick=()=>{selT=selD=-1;detail();V.ask();};
+// ---------- panel ----------
+function dayCenter(d){const m=MOF[d],y=Math.floor(m/12),mo=m%12,i=d-MS0[m]+mDow(m);
+  return [(y%5)*(CW[0]+LV[0].gap)+(mo%4)*(CW[1]+LV[1].gap)+(i%7)*(CW[2]+LV[2].gap)+CW[2]/2,Math.floor(y/5)*(CH[0]+LV[0].gap)+Math.floor(mo/4)*(CH[1]+LV[1].gap)+Math.floor(i/7)*(CH[2]+LV[2].gap)+CH[2]/2];}
+function incidents(){const box=$('inc');box.replaceChildren();
+  R.INC.filter(c=>flt==='all'||!c.logged).slice(0,60).forEach(c=>{const b=document.createElement('button'),a=document.createElement('span'),r=document.createElement('span'),sm=document.createElement('small'),i=document.createElement('i');
+    i.style.background=c.what==='system-wide'?'#ff3b5c':R.PC[R.PAT[c.roots[0]][c.start]]||'#fff';a.append(i,document.createTextNode(c.title));r.className='r';r.textContent=c.down?'→ '+c.down+' downstream':'no downstream';
+    sm.textContent=R.dateTxt(c.start)+(c.end>c.start?' + '+(c.end-c.start)+' d':'')+' · '+c.what+(c.logged?' · in the log':' · not in the log');b.append(a,r,sm);
+    b.onclick=()=>{selT=c.roots[0];selD=c.start;detail();const [x,y]=dayCenter(c.start);V.fly(x+(V.vw>900?-176/40:0),y,40);};box.appendChild(b);});}
+let flt='all';
+const ML={prob:'Quiet blue-grey is a normal block, brighter with more rows. Problem blocks take the colour of their worst load problem and glow brighter the more severe they are, ranked within each zoom level.',vol:'Average load size, each table on its own log scale, ranked within each zoom level. Shows growth, weekly rhythm and holidays.',dev:'Average deviation from the usual load, ranked within each zoom level: blue blocks loaded less than usual, orange more.'};
+function legend(){$('ml').textContent=ML[mode];$('leg').style.background=mode==='vol'?grad(MAGS):mode==='dev'?grad(DIVS):'linear-gradient(90deg,#1a1c25,#3f4a66)';
+  $('l0').textContent=mode==='prob'?'normal, few rows':mode==='vol'?'small loads':'less than usual';$('l1').textContent=mode==='prob'?'normal, many rows':mode==='vol'?'large loads':'more than usual';
+  const ch=$('chips');ch.replaceChildren();if(mode!=='prob')return;[1,3,2,4,5,7].forEach(p=>{const s=document.createElement('span'),i=document.createElement('i');i.style.background=R.PC[p];s.append(i,document.createTextNode(R.PN[p]));ch.appendChild(s);});}
+segButtons('mode',v=>{mode=v;legend();V.ask();});segButtons('flt',v=>{flt=v;incidents();});
+$('zin').onclick=()=>V.fly(V.cx,V.cy,V.s*2.5);$('zout').onclick=()=>V.fly(V.cx,V.cy,V.s/2.5);$('reset').onclick=V.reset;
+$('toggle').onclick=()=>{const m=$('panel').classList.toggle('min');$('toggle').textContent=m?'Show':'Hide';};
+V.resize();[V.cx,V.cy,V.s]=V.home();legend();incidents();V.ask();$('load').hidden=true;
+}
+</script>

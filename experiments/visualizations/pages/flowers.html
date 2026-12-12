@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>A field of days</title>
+<meta name="claude:search" content="Ten years of synthetic business days drawn as a zoomable meadow of 3,653 flowers laid out like a contribution calendar, one row per weekday and one column per week. Each flower has 30 petals, one per table, whose length is that table's quantile; missing tables leave gaps and data problems glow red. Zoom from the whole decade down to a single flower and hover to read it.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE occasion: a botanical plate / Dear Data postcard at decade scale
+   IDEA a meadow planted as a calendar: weekdays in rows, weeks in columns, one flower per day
+   PICTURE the zoomable field of 3,653 flowers with year and month labels
+   COLOUR night meadow #0a120d, 30 petal hues around the OKLab wheel, day colour in each centre, red for data problems
+   TYPE Red Hat Display 800 + Red Hat Text
+   LAYOUT field right of the floating panel with a petal key; bottom sheet on phone */
+:root{--bg:#0a120d;--acc:#9fe07a}
+:root{color-scheme:dark;--ink:#eef0f6;--mute:#9aa1b4;--line:rgba(255,255,255,.12);--glass:rgba(12,14,22,.8)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 "Red Hat Text",system-ui,sans-serif;overflow:hidden}
+canvas.stage{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;display:block}
+canvas.stage.drag{cursor:grabbing}
+.panel{position:fixed;top:calc(16px + env(safe-area-inset-top,0px));left:max(16px,env(safe-area-inset-left,0px));width:320px;max-height:calc(100% - 32px - env(safe-area-inset-top,0px));overflow:auto;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:14px;padding:18px 18px 14px}
+h1{font:800 30px/1.05 "Red Hat Display",sans-serif;letter-spacing:-.02em;margin:0 0 6px}
+.sub{color:var(--mute);font-size:14px;margin:0 0 12px}
+.lab{font-size:13px;color:var(--mute);margin:14px 0 6px}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;background:rgba(255,255,255,.06);border-radius:10px;padding:4px}
+.seg button,.btn{font:600 14px "Red Hat Text",sans-serif;color:var(--ink);background:transparent;border:0;border-radius:7px;padding:9px 4px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:#0a0b10}
+.seg button:not([aria-pressed=true]):hover{background:rgba(255,255,255,.1)}
+.btn{background:rgba(255,255,255,.08);padding:9px 12px}
+.btn:hover{background:rgba(255,255,255,.16)}
+.bar{display:flex;gap:6px;margin-top:14px}.bar .btn{flex:1}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.rl{display:flex;justify-content:space-between;font-size:13px;color:var(--mute)}
+.legend{height:10px;border-radius:5px;margin-top:8px}
+.ends{display:flex;justify-content:space-between;font-size:13px;color:var(--mute);margin-top:4px}
+.hint{font-size:13px;color:var(--mute);margin:12px 0 0}
+.lede{font-size:14px;margin:10px 0 0}
+#tip{position:fixed;pointer-events:none;background:rgba(8,9,14,.93);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px;width:270px;z-index:5}
+#tip b{font:700 15px "Red Hat Display",sans-serif}
+.tsub{color:var(--mute);margin:2px 0 8px}
+.row{display:flex;justify-content:space-between;gap:10px}
+.row span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--mute)}
+.sw{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;vertical-align:0}
+#load{position:fixed;inset:0;display:grid;place-items:center;font:700 20px "Red Hat Display",sans-serif;color:var(--mute);pointer-events:none}
+#toggle{display:none}
+@media(max-width:600px){
+.panel{top:auto;bottom:max(12px,env(safe-area-inset-bottom,0px));left:12px;right:12px;width:auto;max-height:44%;padding:14px}
+.panel.min .more{display:none}
+h1{font-size:24px;padding-right:64px}
+#toggle{display:block;position:absolute;top:10px;right:10px;padding:6px 10px}
+#tip{width:auto;right:12px}
+}
+
+.pk{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 10px;font-size:12.5px;color:var(--mute);margin-top:6px}
+.pk span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+</style>
+<canvas class="stage" id="cv" aria-label="Meadow of flowers, one per day"></canvas>
+<div id="load">Planting 3,653 flowers…</div>
+<div id="tip" hidden></div>
+<aside class="panel" id="panel">
+  <button class="btn" id="toggle" type="button">Hide</button>
+  <h1>A field of days</h1>
+  <p class="sub">One flower per day, planted like a calendar: weekdays in rows, weeks in columns, two years per row. Each of the 30 petals is a table, and its length is that table's quantile that day. Missing tables leave gaps.</p>
+  <div class="more">
+    <div class="lab">Show</div>
+    <div class="seg" id="show"><button data-v="flowers" aria-pressed="true">Flowers</button><button data-v="prob" aria-pressed="false">Data problems</button><button data-v="centre" aria-pressed="false">Day colour</button></div>
+    <p class="lede" id="sl"></p>
+    <div class="lab">Petals, clockwise from the top</div>
+    <div class="pk" id="pk"></div>
+    <div class="bar"><button class="btn" id="zin" type="button">Zoom in</button><button class="btn" id="zout" type="button">Zoom out</button><button class="btn" id="reset" type="button">Whole field</button></div>
+    <p class="hint">Scroll or pinch to zoom, drag to pan, double-click to dive. Zoomed out, each day is a square in its day colour; zoom in and the squares open into flowers. Synthetic data, 2016 to 2025.</p>
+  </div>
+</aside>
+<script>
+{
+// ===== shared synthetic data core: 10 years, 30 tables, daily grain =====
+const CORE=(()=>{
+const Y0=2016,NY=10,NM=NY*12,MS=864e5,T0=Date.UTC(Y0,0,1);
+const ND=Math.round((Date.UTC(Y0+NY,0,1)-T0)/MS);
+const mStart=new Int32Array(NM),mLen=new Int8Array(NM),dMon=new Int32Array(ND);
+for(let i=0;i<NM;i++){const y=Y0+Math.floor(i/12),m=i%12,d0=Math.round((Date.UTC(y,m,1)-T0)/MS);mStart[i]=d0;mLen[i]=Math.round((Date.UTC(y,m+1,1)-Date.UTC(y,m,1))/MS);for(let d=0;d<mLen[i];d++)dMon[d0+d]=i;}
+const yStart=i=>mStart[i*12];
+const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'],DOW=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+const dow=d=>(d+4)%7; // 2016-01-01 was a Friday
+const TABLES=[
+['orders','web',[['orders','n',2800],['revenue_eur','n',175000],['basket_eur','a',62]]],
+['payments','web',[['amount_eur','n',190000],['fee_eur','n',3800],['failed','n',45]]],
+['refunds','office',[['refunds','n',38],['refund_eur','n',2400]]],
+['shipments','industry',[['parcels','n',2600],['weight_kg','n',6100],['transit_h','a',38]]],
+['returns','retail',[['returns','n',140],['return_value_eur','n',8800]]],
+['inventory','industry',[['stock_units','a',52000],['reorders','n',9]]],
+['web_sessions','web',[['sessions','n',85000],['pageviews','n',390000],['bounce_pct','a',41]]],
+['app_events','web',[['events','n',1.6e6],['crashes','n',70]]],
+['signups','web',[['signups','n',260],['conversion_pct','a',2.6]]],
+['support_tickets','office',[['opened','n',120],['resolved','n',115],['wait_min','a',14]]],
+['call_center','office',[['calls','n',640],['handle_s','a',310]]],
+['email_campaigns','office',[['sent','n',41000],['opens','n',9000],['clicks','n',1100]]],
+['ad_spend','web',[['spend_eur','n',4200],['impressions','n',1.1e6],['cpc_eur','a',.46]]],
+['warehouse_picks','industry',[['picks','n',21000],['pick_errors','n',14]]],
+['production_line','industry',[['units','n',9500],['scrap_pct','a',1.8],['uptime_pct','a',93]]],
+['energy','industry',[['kwh','n',88000],['peak_kw','a',4100]]],
+['fleet','industry',[['km','n',18000],['fuel_l','n',5600]]],
+['payroll_hours','office',[['hours','n',3100],['overtime_h','n',210]]],
+['hr_absences','office',[['absent_staff','a',23]]],
+['invoices','office',[['issued','n',160],['outstanding_eur','a',2.1e6]]],
+['suppliers','industry',[['deliveries','n',22],['delay_h','a',5.5]]],
+['store_footfall','store',[['visitors','n',5200],['dwell_min','a',21]]],
+['pos_transactions','store',[['tx','n',1900],['items','n',5600]]],
+['loyalty','retail',[['points_issued','n',310000],['redemptions','n',420]]],
+['cloud_infra','infra',[['cpu_pct','a',47],['requests','n',7.4e7],['latency_ms','a',120]]],
+['security','infra',[['alerts','n',6],['blocked','n',44000]]],
+['reviews','web',[['reviews','n',19],['stars_avg','a',4.2]]],
+['social','web',[['mentions','n',380],['sentiment','a',.31]]],
+['treasury','office',[['cash_eur','a',8.4e6],['inflow_eur','n',610000]]],
+['web_orders_b2b','office',[['quotes','n',4],['b2b_revenue_eur','n',52000]]]];
+const COLS=[];TABLES.forEach(([t,ty,cs],ti)=>cs.forEach(([n,k,b])=>COLS.push({t,ti,ty,n,k,b})));
+const NC=COLS.length,NT=TABLES.length;
+let seed=20261211;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;
+const gR=()=>Math.sqrt(-2*Math.log(1-rnd()))*Math.cos(6.2832*rnd());
+const hash=(a,b)=>{let h=Math.imul(a^0x9e3779b9,0x85ebca6b)^b;h=Math.imul(h^(h>>>16),0x7feb352d);h=Math.imul(h^(h>>>15),0x846ca68b);return (h^(h>>>16))>>>0};
+const gau=h=>((h&255)+(h>>>8&255)+(h>>>16&255)+(h>>>24))/255*1.732-3.464;
+const g=(t,c,w)=>Math.exp(-.5*((t-c)/w)**2),sig=x=>1/(1+Math.exp(-x));
+const cb=(x,c,w,P)=>{let d=Math.abs(x-c)%P;d=Math.min(d,P-d);return Math.exp(-.5*(d/w)**2)};
+const TR={web:t=>2.2*Math.log(1+t/4)+.35*sig((t-24.2)/.15),infra:t=>2.6*Math.log(1+t/5)+.25*sig((t-24.2)/.15),office:t=>.035*t-.25*g(t,24.3,.3),
+retail:t=>.6*Math.log(1+t/6)+.3*sig((t-24.2)/.15),store:t=>.02*t-.05*Math.max(0,t-19)-1.6*g(t,24.25,.12)-.5*g(t,25,.3),industry:t=>.03*t-.35*g(t,24.3,.2)};
+const SE={web:d=>.5*cb(d,348,14,365)+.1*Math.cos(2*Math.PI*(d-15)/365),infra:d=>.3*cb(d,348,15,365),office:d=>-.35*cb(d,222,14,365)-.9*cb(d,360,5,365),
+retail:d=>.9*cb(d,350,12,365)+.25*cb(d,330,3,365),store:d=>.7*cb(d,352,10,365)-.2*cb(d,40,20,365),industry:d=>-.6*cb(d,215,10,365)-.8*cb(d,360,5,365)};
+const WD={office:[.05,.04,.03,.02,-.05,-1.6,-2],retail:[-.1,-.12,-.08,-.02,.12,.3,-.5],store:[-.15,-.15,-.1,0,.2,.45,-3],web:[0,-.03,-.03,-.05,-.1,.08,.15],industry:[.05,.05,.05,.05,0,-.6,-.9],infra:[0,0,0,-.02,-.05,.02,.05]};
+const HOL=new Uint8Array(ND);
+function easter(Y){const a=Y%19,b=Math.floor(Y/100),c=Y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),q=Math.floor((b-f+1)/3),h=(19*a+b-d-q+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451),mo=Math.floor((h+l-7*m+114)/31),da=(h+l-7*m+114)%31+1;return Math.round((Date.UTC(Y,mo-1,da)-T0)/MS);}
+for(let y=0;y<NY;y++){const Y=Y0+y,dd=(m,d)=>Math.round((Date.UTC(Y,m,d)-T0)/MS);[dd(0,1),dd(4,1),dd(9,3),dd(11,25),dd(11,26)].forEach(d=>HOL[d]=1);const e=easter(Y);[-2,1,39,50].forEach(o=>{if(e+o>=0&&e+o<ND)HOL[e+o]=1});[dd(11,24),dd(11,31)].forEach(d=>HOL[d]=2);}
+const LAUNCH={social:.9,reviews:1.4,security:2.1,app_events:2.6,cloud_infra:3.4,loyalty:4.2};
+const tGap=new Uint8Array(NT*ND),tDup=new Uint8Array(NT*ND),tPart=new Uint8Array(NT*ND);
+const V=new Float32Array(ND*NC),stuck=new Uint8Array(ND*NC),flag=new Uint8Array(ND*NC); // flag: 1 gap/not live, 2 dup, 3 partial, 4 stuck, 5 spike
+for(let t=0;t<NT;t++){
+  for(let i=0,n=1+Math.floor(rnd()*6);i<n;i++){const st=Math.floor(rnd()*ND),len=Math.ceil(Math.exp(rnd()*3.6));for(let d=st;d<Math.min(ND,st+len);d++)tGap[t*ND+d]=1;}
+  for(let i=0,n=Math.floor(rnd()*7);i<n;i++)tDup[t*ND+Math.floor(rnd()*ND)]=1;
+  for(let i=0,n=2+Math.floor(rnd()*10);i<n;i++)tPart[t*ND+Math.floor(rnd()*ND)]=1;
+}
+const med=new Float32Array(NC);
+for(let c=0;c<NC;c++){
+  const C=COLS[c],ty=C.ty,avg=C.k==='a',amp=avg?.3*(rnd()<.35?-1:1):1,gm=.5+rnd(),wp=2+7*rnd(),wph=6.3*rnd(),sp=6.3*rnd();
+  const sdD=avg?.06:.18,sdMo=avg?.04:.09,launch=Math.max(0,Math.round(((LAUNCH[C.t]??0)+(rnd()<.12?rnd()*6:0))*365.2425));
+  const lvl=new Float32Array(ND);
+  for(let i=0,n=1+Math.floor(rnd()*5);i<n;i++){const st=Math.floor(rnd()*ND),j=(avg?.15:.4)*gR();for(let d=st;d<ND;d++)lvl[d]+=j;}
+  for(let i=0,n=10+Math.floor(rnd()*40);i<n;i++){const st=Math.floor(rnd()*ND),dur=1+(-Math.log(1-rnd())*5),mag=(avg?.35:1)*(rnd()<.78?1:-1)*(.25-Math.log(1-rnd())*.55);for(let k=0;k<dur*4&&st+k<ND;k++)lvl[st+k]+=mag*Math.exp(-k/dur);}
+  const stuckIv=[];if(avg&&(ty==='industry'||ty==='infra'))for(let i=0,n=1+Math.floor(rnd()*4);i<n;i++){const st=Math.floor(rnd()*ND);stuckIv.push([st,st+3+Math.floor(rnd()*70)]);}
+  let rw=0,vv=0;
+  for(let d=0;d<ND;d++){
+    const mi=dMon[d],t=(d+.5)/365.2425,doy=d-mStart[mi-mi%12];
+    rw=.993*rw+(avg?.025:.05)*gR();vv=.96*vv+.28*gR();const vol=Math.exp(.7*vv);
+    let wd=WD[ty][dow(d)];const ho=HOL[d];
+    if(ho===1)wd=(ty==='web'||ty==='infra')?.12:WD[ty][6];else if(ho===2&&(ty==='office'||ty==='store'||ty==='industry'))wd-=.7;
+    let x=amp*(gm*TR[ty](t+20)+.15*Math.sin(2*Math.PI*t/wp+wph)+SE[ty](doy)+.1*Math.sin(2*Math.PI*doy/365+sp)+wd)+lvl[d]+rw+sdD*vol*gau(hash(c*131+3,d))+sdMo*gau(hash(c*131+5,mi));
+    let f=0;
+    if(!avg&&tDup[C.ti*ND+d]){x+=Math.LN2;f=2;}
+    if(tPart[C.ti*ND+d]){x+=avg?.3*gau(hash(c,d)):Math.log(.08+.7*((hash(C.ti,d)&255)/255));f=3;}
+    const spk=hash(c*131+13,d);if((spk&1023)<5){x+=((spk>>>10)&1?1:-1)*(avg?.4:1)*(1+((spk>>>11)&7)*.35);f=5;}
+    if(d<launch||tGap[C.ti*ND+d]){x=NaN;f=1;}
+    V[d*NC+c]=x;flag[d*NC+c]=f;
+  }
+  for(const [a,b] of stuckIv){const s0=V[a*NC+c];if(s0!==s0)continue;for(let d=a+1;d<Math.min(ND,b);d++)if(V[d*NC+c]===V[d*NC+c]){V[d*NC+c]=s0;stuck[d*NC+c]=1;flag[d*NC+c]=4;}}
+  const a=[];for(let d=0;d<ND;d++){const x=V[d*NC+c];if(x===x)a.push(x);}a.sort((p,q)=>p-q);med[c]=a[a.length>>1];
+  if(!avg)for(let d=0;d<ND;d++){const x=V[d*NC+c];if(x!==x||stuck[d*NC+c])continue;const lam=C.b*Math.exp(x-med[c]),u=hash(c*131+23,d)/4294967296;let k=0;
+    if(lam<30){let p=Math.exp(-lam),F=p;while(u>F&&k<400){k++;p*=lam/k;F+=p;}}else k=Math.max(0,Math.round(lam+Math.sqrt(lam)*gau(hash(c*7+1,d))));
+    V[d*NC+c]=Math.log((k+.1)/C.b)+med[c];}
+}
+const value=(d,c)=>{const x=V[d*NC+c];if(x!==x)return NaN;const C=COLS[c];let y=C.b*Math.exp(x-med[c]);if(C.k==='n')y=Math.max(0,y-.1);return y;};
+// ---- global quantiles per column -> rank R in [0,1], normal score Z ----
+const K=65;
+function knots(arr){arr.sort();const n=arr.length,o=new Float32Array(K);if(!n)return o;for(let i=0;i<K;i++){const p=i/(K-1)*(n-1),lo=Math.floor(p),f=p-lo;o[i]=arr[lo]+(lo+1<n?(arr[lo+1]-arr[lo])*f:0);}return o;}
+function rank(kn,x){if(x!==x)return NaN;if(x<=kn[0])return 0;if(x>=kn[K-1])return 1;let lo=0,hi=K-1;while(hi-lo>1){const m=(lo+hi)>>1;if(kn[m]<=x)lo=m;else hi=m;}const a=kn[lo],b=kn[hi];return (lo+(b>a?(x-a)/(b-a):.5))/(K-1);}
+function ninv(p){const a=[-39.69683028665376,220.9460984245205,-275.9285104469687,138.357751867269,-30.66479806614716,2.506628277459239],b=[-54.47609879822406,161.5858368580409,-155.6989798598866,66.80131188771972,-13.28068155288572],c=[-.007784894002430293,-.3223964580411365,-2.400758277161838,-2.549732539343734,4.374664141464968,2.938163982698783],d=[.007784695709041462,.3224671290700398,2.445134137142996,3.754408661907416],pl=.02425;let q,r;
+  if(p<pl){q=Math.sqrt(-2*Math.log(p));return (((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q+c[5])/((((d[0]*q+d[1])*q+d[2])*q+d[3])*q+1);}
+  if(p>1-pl){q=Math.sqrt(-2*Math.log(1-p));return -(((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q+c[5])/((((d[0]*q+d[1])*q+d[2])*q+d[3])*q+1);}
+  q=p-.5;r=q*q;return (((((a[0]*r+a[1])*r+a[2])*r+a[3])*r+a[4])*r+a[5])*q/(((((b[0]*r+b[1])*r+b[2])*r+b[3])*r+b[4])*r+1);}
+const R=new Float32Array(ND*NC),Z=new Float32Array(ND*NC);
+for(let c=0;c<NC;c++){const ok=[];for(let d=0;d<ND;d++){const x=V[d*NC+c];if(x===x)ok.push(x);}const kn=knots(Float32Array.from(ok));
+  for(let d=0;d<ND;d++){const r=rank(kn,V[d*NC+c]);R[d*NC+c]=r;Z[d*NC+c]=r===r?ninv(Math.min(.996,Math.max(.004,r))):NaN;}}
+// ---- correlation + principal components (pairwise complete) ----
+const CR=new Float32Array(NC*NC);
+for(let a=0;a<NC;a++)for(let b=a;b<NC;b++){let s=0,sa=0,sb=0;for(let d=0;d<ND;d++){const x=Z[d*NC+a],y=Z[d*NC+b];if(x===x&&y===y){s+=x*y;sa+=x*x;sb+=y*y;}}const v=sa>0&&sb>0?s/Math.sqrt(sa*sb):+(a===b);CR[a*NC+b]=CR[b*NC+a]=v;}
+const NPC=8,PCV=[],EIG=[];
+for(let k=0;k<NPC;k++){let v=new Float64Array(NC).map((_,i)=>1+.3*Math.sin(i*(k+1)*1.7+k)),lam=0;
+  for(let it=0;it<80;it++){const w=new Float64Array(NC);for(let i=0;i<NC;i++){let s=0;for(let j=0;j<NC;j++)s+=CR[i*NC+j]*v[j];w[i]=s;}
+    for(const u of PCV){let q=0;for(let i=0;i<NC;i++)q+=w[i]*u[i];for(let i=0;i<NC;i++)w[i]-=q*u[i];}
+    let nn=0;for(let i=0;i<NC;i++)nn+=w[i]*w[i];lam=Math.sqrt(nn);for(let i=0;i<NC;i++)w[i]/=lam||1;v=w;}
+  let s=0,bi=0;for(let i=0;i<NC;i++){s+=v[i];if(Math.abs(v[i])>Math.abs(v[bi]))bi=i;}if(k===0?s<0:v[bi]<0)for(let i=0;i<NC;i++)v[i]=-v[i];
+  PCV.push(v);EIG.push(lam);}
+const PROJ=new Float32Array(ND*NPC),RES=new Float32Array(ND),MISS=new Uint8Array(ND);
+for(let d=0;d<ND;d++){let tot=0,n=0;const p=new Float64Array(NPC);for(let c=0;c<NC;c++){const z=Z[d*NC+c];if(z!==z){MISS[d]++;continue;}n++;tot+=z*z;for(let k=0;k<NPC;k++)p[k]+=PCV[k][c]*z;}
+  let cap=0;for(let k=0;k<NPC;k++){PROJ[d*NPC+k]=p[k];cap+=p[k]*p[k];}RES[d]=n?Math.max(0,tot-cap)/n:NaN;}
+const U=new Float32Array(ND*3);for(let k=0;k<3;k++){const kn=knots(Float32Array.from(Array.from({length:ND},(_,d)=>PROJ[d*NPC+k])));for(let d=0;d<ND;d++)U[d*3+k]=rank(kn,PROJ[d*NPC+k]);}
+const ANOM=new Float32Array(ND);{const ok=[];for(let d=0;d<ND;d++)if(RES[d]===RES[d])ok.push(RES[d]);const kn=knots(Float32Array.from(ok));for(let d=0;d<ND;d++)ANOM[d]=RES[d]===RES[d]?rank(kn,RES[d]):1;}
+// ---- colour ----
+function oklab(L,a,b){const l=(L+.3963377774*a+.2158037573*b)**3,m=(L-.1055613458*a-.0638541728*b)**3,s=(L-.0894841775*a-1.291485548*b)**3;
+  const f=x=>{x=Math.max(0,Math.min(1,x));return Math.round(255*(x<=.0031308?12.92*x:1.055*x**(1/2.4)-.055));};
+  return [f(4.0767416621*l-3.3077115913*m+.2309699292*s),f(-1.2684380046*l+2.6097574011*m-.3413193965*s),f(-.0041960863*l-.7034186147*m+1.707614701*s)];}
+const rgb=a=>'rgb('+a.join(',')+')';
+const DAYRGB=[],DAYCOL=[];for(let d=0;d<ND;d++){const c=oklab(.24+.68*U[d*3],.16*(U[d*3+1]*2-1),.16*(U[d*3+2]*2-1));DAYRGB.push(c);DAYCOL.push(rgb(c));}
+const MAG=['#0a0614','#2b0f4c','#6b1d6e','#b3325f','#e8613a','#f9a23f','#fde7a0'].map(h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16)));
+const ramp=t=>{if(t!==t)return 'rgb(25,27,37)';const x=Math.max(0,Math.min(1,t))*(MAG.length-1),j=Math.min(MAG.length-2,Math.floor(x)),f=x-j;return 'rgb('+MAG[j].map((v,k)=>Math.round(v+(MAG[j+1][k]-v)*f)).join(',')+')';};
+const RAMP=Array.from({length:256},(_,i)=>ramp(i/255));
+const dateText=d=>{const mi=dMon[d];return DOW[dow(d)]+' '+(d-mStart[mi]+1)+' '+MON[mi%12]+' '+(Y0+Math.floor(mi/12));};
+const nf=new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1}),nf2=new Intl.NumberFormat('en',{maximumFractionDigits:2});
+const fmt=x=>x!==x?'–':x<10?nf2.format(x):nf.format(x);
+const FLAGTXT=['','no data','loaded twice','partial load','stuck sensor','spike'];
+const name=c=>COLS[c].t+'.'+COLS[c].n;
+// table-level mean rank per day
+const TR_=new Float32Array(ND*NT);for(let d=0;d<ND;d++){const s=new Float32Array(NT),n=new Uint8Array(NT);for(let c=0;c<NC;c++){const r=R[d*NC+c];if(r===r){s[COLS[c].ti]+=r;n[COLS[c].ti]++;}}for(let t=0;t<NT;t++)TR_[d*NT+t]=n[t]?s[t]/n[t]:NaN;}
+return {Y0,NY,ND,NM,mStart,mLen,dMon,yStart,MON,DOW,dow,HOL,TABLES,COLS,NC,NT,V,R,Z,flag,value,PCV,EIG,PROJ,NPC,U,ANOM,MISS,DAYRGB,DAYCOL,RAMP,ramp,oklab,rgb,dateText,fmt,FLAGTXT,name,TRK:TR_,hash};
+})();
+
+// ===== shared UI: zoomable canvas view + tooltip =====
+const $=id=>document.getElementById(id);
+function makeView(cv,opt){
+  const V={cx:0,cy:0,s:1,vw:0,vh:0,dpr:1,busy:false,minS:.01},ctx=cv.getContext('2d');V.ctx=ctx;
+  let need=false,bt=0,anim=0;
+  V.ask=()=>{if(!need){need=true;requestAnimationFrame(t=>{need=false;ctx.setTransform(V.dpr,0,0,V.dpr,0,0);opt.draw(V,t);});}};
+  V.toW=(px,py)=>[V.cx+(px-V.vw/2)/V.s,V.cy+(py-V.vh/2)/V.s];
+  V.toS=(x,y)=>[(x-V.cx)*V.s+V.vw/2,(y-V.cy)*V.s+V.vh/2];
+  V.padL=()=>V.vw>900?352:0;
+  V.home=()=>{const [x0,y0,x1,y1]=opt.world(),s=Math.min((V.vw-V.padL()-48)/(x1-x0),(V.vh-64)/(y1-y0));return [(x0+x1)/2-V.padL()/2/s,(y0+y1)/2,s];};
+  const clamp=()=>{V.s=Math.max(V.minS,Math.min(opt.maxS,V.s));};
+  V.resize=()=>{V.dpr=Math.min(2,devicePixelRatio||1);V.vw=innerWidth;V.vh=innerHeight;cv.width=V.vw*V.dpr;cv.height=V.vh*V.dpr;V.minS=V.home()[2]*.4;V.ask();};
+  V.poke=()=>{V.busy=true;clearTimeout(bt);bt=setTimeout(()=>{V.busy=false;V.ask();},180);V.ask();};
+  V.zoomAt=(px,py,f)=>{const [wx,wy]=V.toW(px,py);V.s*=f;clamp();V.cx=wx-(px-V.vw/2)/V.s;V.cy=wy-(py-V.vh/2)/V.s;V.poke();};
+  V.fly=(tx,ty,ts)=>{cancelAnimationFrame(anim);const sx=V.cx,sy=V.cy,ss=V.s,t0=performance.now();
+    const step=now=>{const k=Math.min(1,(now-t0)/600),e=k<.5?4*k*k*k:1-(-2*k+2)**3/2;V.s=Math.exp(Math.log(ss)+(Math.log(ts)-Math.log(ss))*e);V.cx=sx+(tx-sx)*e;V.cy=sy+(ty-sy)*e;clamp();V.poke();if(k<1)anim=requestAnimationFrame(step);};anim=requestAnimationFrame(step);};
+  V.reset=()=>V.fly(...V.home());
+  const pts=new Map();let pinch=null,moved=0,lastTap=0;
+  cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);moved=0;cv.classList.add('drag');if(pts.size===2){const [a,b]=[...pts.values()];pinch=Math.hypot(a[0]-b[0],a[1]-b[1]);}});
+  cv.addEventListener('pointermove',e=>{
+    if(!pts.has(e.pointerId)){if(e.pointerType==='mouse')opt.hover(e.clientX,e.clientY);return;}
+    const p=pts.get(e.pointerId),dx=e.clientX-p[0],dy=e.clientY-p[1];pts.set(e.pointerId,[e.clientX,e.clientY]);moved+=Math.abs(dx)+Math.abs(dy);
+    if(pts.size===1){V.cx-=dx/V.s;V.cy-=dy/V.s;V.poke();hideTip();}
+    else if(pts.size===2&&pinch){const [a,b]=[...pts.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);V.zoomAt((a[0]+b[0])/2,(a[1]+b[1])/2,d/pinch);pinch=d;}});
+  const up=e=>{pts.delete(e.pointerId);if(pts.size<2)pinch=null;if(!pts.size)cv.classList.remove('drag');
+    if(e.type==='pointerup'&&moved<6&&e.pointerType!=='mouse'){const now=performance.now();if(now-lastTap<320)V.fly(...V.toW(e.clientX,e.clientY),V.s*2.5);else opt.hover(e.clientX,e.clientY);lastTap=now;}};
+  cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);cv.addEventListener('pointerleave',hideTip);
+  cv.addEventListener('dblclick',e=>{const [x,y]=V.toW(e.clientX,e.clientY);V.fly(x,y,V.s*2.5);});
+  cv.addEventListener('wheel',e=>{e.preventDefault();const k=e.deltaMode===1?40:e.deltaMode===2?400:1;V.zoomAt(e.clientX,e.clientY,Math.exp(-e.deltaY*k*.0016));},{passive:false});
+  addEventListener('keydown',e=>{if(/INPUT|SELECT/.test(e.target.tagName))return;const m={'+':1.6,'=':1.6,'-':1/1.6}[e.key];if(m)V.zoomAt(V.vw/2,V.vh/2,m);if(e.key==='0')V.reset();});
+  addEventListener('resize',V.resize);
+  return V;
+}
+function showTip(px,py,title,sub,rows){
+  const t=$('tip');if(!t)return;const w=document.createElement('div'),h=document.createElement('b');h.textContent=title;w.appendChild(h);
+  if(sub){const s=document.createElement('div');s.className='tsub';s.textContent=sub;w.appendChild(s);}
+  for(const [l,r,col] of rows||[]){const row=document.createElement('div');row.className='row';const a=document.createElement('span'),b=document.createElement('span');
+    if(col){const sw=document.createElement('i');sw.className='sw';sw.style.background=col;a.appendChild(sw);}a.appendChild(document.createTextNode(l));b.textContent=r;row.append(a,b);w.appendChild(row);}
+  t.replaceChildren(w);t.hidden=false;
+  if(innerWidth<=600){t.style.left='12px';t.style.top='calc(12px + env(safe-area-inset-top,0px))';return;}
+  t.style.left=Math.min(innerWidth-t.offsetWidth-12,px+16)+'px';t.style.top=Math.max(8,Math.min(innerHeight-t.offsetHeight-12,py+16))+'px';
+}
+function hideTip(){const t=$('tip');if(t)t.hidden=true;}
+function segButtons(id,cb){const bs=document.querySelectorAll('#'+id+' button');bs.forEach(b=>b.onclick=()=>{bs.forEach(x=>x.setAttribute('aria-pressed',x===b));cb(b.dataset.v);});}
+function dayRows(d,n){const C=CORE,rs=[];for(let c=0;c<C.NC;c++){const r=C.R[d*C.NC+c];if(r===r)rs.push([c,r]);}rs.sort((a,b)=>b[1]-a[1]);
+  const pick=rs.length>n+1?[...rs.slice(0,n),rs[rs.length-1]]:rs;
+  return pick.map(([c,r])=>[C.name(c),'p'+Math.round(r*100)+' · '+C.fmt(C.value(d,c))]);}
+function daySub(d){const C=CORE,b=[];if(C.HOL[d])b.push('holiday');if(C.MISS[d])b.push(C.MISS[d]+' of '+C.NC+' columns missing');const f=new Set();for(let c=0;c<C.NC;c++){const x=C.flag[d*C.NC+c];if(x>1)f.add(C.FLAGTXT[x]);}f.forEach(x=>b.push(x));b.push('unusualness p'+Math.round(C.ANOM[d]*100));return b.join(' · ');}
+
+const C=CORE,NT=C.NT,CELL=10,BANDH=7*CELL+30,COLW=54*CELL+70,YC=2;
+const tm=t=>{let x=0,y=0;C.COLS.forEach((c,i)=>{if(c.ti===t){x+=C.PCV[0][i];y+=C.PCV[1][i];}});return Math.atan2(y,x);};
+const tord=[...Array(NT).keys()].sort((a,b)=>tm(a)-tm(b));
+const TC=tord.map((t,i)=>C.rgb(C.oklab(.74,.13*Math.cos(i/NT*Math.PI*2),.13*Math.sin(i/NT*Math.PI*2))));
+const tprob=new Uint8Array(C.ND*NT);for(let d=0;d<C.ND;d++)for(let c=0;c<C.NC;c++){const f=C.flag[d*C.NC+c];if(f>1&&f<5)tprob[d*NT+C.COLS[c].ti]=1;}
+// positions
+const PX=new Float32Array(C.ND),PY=new Float32Array(C.ND);
+for(let y=0;y<C.NY;y++){const s0=C.yStart(y),j=C.dow(s0),ox=(y%YC)*COLW,oy=Math.floor(y/YC)*BANDH+24,e=y+1<C.NY?C.yStart(y+1):C.ND;
+  for(let d=s0;d<e;d++){const wk=Math.floor((d-s0+j)/7);PX[d]=ox+wk*CELL+CELL/2;PY[d]=oy+C.dow(d)*CELL+CELL/2;}}
+const WW=YC*COLW,WH=Math.ceil(C.NY/YC)*BANDH;
+let show='flowers',hov=-1;
+const SL={flowers:'Long petals are tables running high that day; a full, round flower is a busy day across the board.',prob:'Petals turn red where a table was loaded twice, only partly, or a sensor was stuck. Gaps are missing data.',centre:'Each flower shrinks to its centre: the day’s colour in the 68-dimensional quantile space.'};
+const cv=$('cv'),V=makeView(cv,{world:()=>[-46,-8,WW-60,WH],maxS:60,draw,hover}),ctx=V.ctx;
+const ANG=Array.from({length:NT},(_,i)=>i/NT*Math.PI*2-Math.PI/2);
+function draw(V){
+  const s=V.s,W=V.vw,H=V.vh,cs=CELL*s;ctx.fillStyle='#0a120d';ctx.fillRect(0,0,W,H);
+  // labels
+  ctx.textBaseline='middle';
+  for(let y=0;y<C.NY;y++){const ox=(y%YC)*COLW,oy=Math.floor(y/YC)*BANDH+24;
+    const [lx,ly]=V.toS(ox-6,oy+3.5*CELL);ctx.textAlign='right';ctx.fillStyle='#fff';ctx.font='800 '+Math.max(12,Math.min(40,2.4*s))+'px "Red Hat Display",sans-serif';ctx.fillText(String(C.Y0+y),lx,ly);
+    if(cs>4){ctx.textAlign='left';ctx.fillStyle='rgba(255,255,255,.6)';ctx.font='600 '+Math.max(11,Math.min(18,1.1*s))+'px "Red Hat Text",sans-serif';
+      for(let m=0;m<12;m++){const d=C.mStart[y*12+m],[mx,my]=V.toS(PX[d]-CELL/2,oy-9);ctx.fillText(C.MON[m],mx,my);}}
+    if(cs>26){ctx.textAlign='right';ctx.fillStyle='rgba(255,255,255,.45)';ctx.font='600 '+Math.max(10,Math.min(15,.9*s))+'px "Red Hat Text",sans-serif';
+      for(let w=0;w<7;w++){const [a,b]=V.toS(ox-1,oy+w*CELL+CELL/2);ctx.fillText(C.DOW[w],a,b);}}}
+  const r=cs*.47;
+  for(let d=0;d<C.ND;d++){
+    const [x,y]=V.toS(PX[d],PY[d]);if(x<-r||y<-r||x>W+r||y>H+r)continue;
+    if(cs<9||show==='centre'){ctx.fillStyle=C.DAYCOL[d];if(show==='centre'&&cs>=9){ctx.beginPath();ctx.arc(x,y,r*.82,0,6.283);ctx.fill();}else ctx.fillRect(x-cs/2+.3,y-cs/2+.3,cs-.6,cs-.6);continue;}
+    if(cs<24||V.busy){ctx.lineWidth=Math.max(1,cs/14);ctx.lineCap='round';
+      for(let i=0;i<NT;i++){const t=tord[i],q=C.TRK[d*NT+t];if(q!==q)continue;const L=r*(.22+.78*q);
+        ctx.strokeStyle=show==='prob'?(tprob[d*NT+t]?'#ff3b5c':'rgba(255,255,255,.16)'):TC[i];ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+Math.cos(ANG[i])*L,y+Math.sin(ANG[i])*L);ctx.stroke();}
+    }else{
+      const hw=Math.PI/NT*.92;
+      for(let i=0;i<NT;i++){const t=tord[i],q=C.TRK[d*NT+t],a=ANG[i];
+        if(q!==q){ctx.fillStyle='rgba(255,255,255,.18)';ctx.beginPath();ctx.arc(x+Math.cos(a)*r*.3,y+Math.sin(a)*r*.3,Math.max(1,r*.025),0,6.283);ctx.fill();continue;}
+        const L=r*(.24+.76*q),bx=x+Math.cos(a)*r*.12,by=y+Math.sin(a)*r*.12,tx=x+Math.cos(a)*L,ty=y+Math.sin(a)*L,w=L*Math.sin(hw)*1.25;
+        const c1x=x+Math.cos(a-hw)*L*.62,c1y=y+Math.sin(a-hw)*L*.62,c2x=x+Math.cos(a+hw)*L*.62,c2y=y+Math.sin(a+hw)*L*.62;
+        ctx.beginPath();ctx.moveTo(bx,by);ctx.quadraticCurveTo(c1x+(c1x-x)*.12,c1y+(c1y-y)*.12,tx,ty);ctx.quadraticCurveTo(c2x+(c2x-x)*.12,c2y+(c2y-y)*.12,bx,by);
+        const pr=tprob[d*NT+t];ctx.fillStyle=show==='prob'?(pr?'#ff3b5c':'rgba(255,255,255,.12)'):TC[i];ctx.globalAlpha=show==='prob'?1:.88;ctx.fill();ctx.globalAlpha=1;
+        if(pr&&show==='flowers'){ctx.strokeStyle='#ff3b5c';ctx.lineWidth=Math.max(1,r*.025);ctx.stroke();}}
+    }
+    ctx.fillStyle=C.DAYCOL[d];ctx.beginPath();ctx.arc(x,y,Math.max(1.2,r*.16),0,6.283);ctx.fill();
+    if(C.HOL[d]&&cs>=10){ctx.strokeStyle='rgba(255,255,255,.8)';ctx.lineWidth=1;ctx.beginPath();ctx.arc(x,y,Math.max(1.2,r*.16)+1.5,0,6.283);ctx.stroke();}
+  }
+  if(hov>=0){const [x,y]=V.toS(PX[hov],PY[hov]);ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.strokeRect(x-cs/2,y-cs/2,cs,cs);}
+}
+function hover(px,py){const [wx,wy]=V.toW(px,py);let best=-1,bd=(CELL*.7)**2;
+  for(let d=0;d<C.ND;d++){const q=(PX[d]-wx)**2+(PY[d]-wy)**2;if(q<bd){bd=q;best=d;}}
+  hov=best;V.ask();if(best<0){hideTip();return;}
+  const ts=[];for(let t=0;t<NT;t++){const q=C.TRK[best*NT+t];if(q===q)ts.push([t,q]);}ts.sort((a,b)=>b[1]-a[1]);
+  const pick=ts.length>5?[...ts.slice(0,4),ts[ts.length-1]]:ts,col=t=>TC[tord.indexOf(t)];
+  showTip(px,py,C.dateText(best),daySub(best),pick.map(([t,q])=>[C.TABLES[t][0],'p'+Math.round(q*100)+(tprob[best*NT+t]?' · problem':''),col(t)]));}
+const pk=$('pk');tord.forEach((t,i)=>{const s=document.createElement('span'),sw=document.createElement('i');sw.className='sw';sw.style.background=TC[i];s.append(sw,document.createTextNode(C.TABLES[t][0]));pk.appendChild(s);});
+segButtons('show',v=>{show=v;$('sl').textContent=SL[v];V.ask();});$('sl').textContent=SL.flowers;
+$('zin').onclick=()=>V.fly(V.cx,V.cy,V.s*2.5);$('zout').onclick=()=>V.fly(V.cx,V.cy,V.s/2.5);$('reset').onclick=V.reset;
+$('toggle').onclick=()=>{const m=$('panel').classList.toggle('min');$('toggle').textContent=m?'Show':'Hide';};
+cv.addEventListener('pointerleave',()=>{hov=-1;V.ask();});
+V.resize();[V.cx,V.cy,V.s]=V.home();V.ask();$('load').hidden=true;
+}
+</script>

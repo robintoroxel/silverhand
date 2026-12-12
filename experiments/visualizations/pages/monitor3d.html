@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Pipeline load monitor</title>
+<meta name="claude:search" content="A rotatable 3D monitor of twenty years of daily new-row counts for 30 warehouse tables, ordered by pipeline lineage from source tables through staging to marts, with days running into the depth. Failed, partial, double and catch-up loads glow in signal colours; a lineage graph shows which tables feed which, and an incident list groups problems by day, names the root table and counts the downstream tables it affected.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: an operations monitor for a data pipeline
+   IDEA thirty load lanes in lineage order; a failure is a pit that runs downstream like a crack
+   PICTURE the WebGL lanes with the lineage graph drawn on the floor in front, table names under it, years down the side
+   COLOUR black ground; deviation blue-grey-orange; red zero, orange partial, violet double, cyan catch-up, yellow spike; orange/cyan lineage highlight
+   TYPE Red Hat Display 800 + Red Hat Text
+   LAYOUT scene right of the control panel; detail card bottom right; phone: bottom sheet, detail on top */
+:root{--bg:#000;--acc:#ff8a3d}
+:root{color-scheme:dark;--ink:#eef0f6;--mute:#9aa1b4;--line:rgba(255,255,255,.12);--glass:rgba(12,14,22,.8)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 "Red Hat Text",system-ui,sans-serif;overflow:hidden}
+canvas.stage{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;display:block}
+canvas.stage.drag{cursor:grabbing}
+.panel{position:fixed;top:calc(16px + env(safe-area-inset-top,0px));left:max(16px,env(safe-area-inset-left,0px));width:320px;max-height:calc(100% - 32px - env(safe-area-inset-top,0px));overflow:auto;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:14px;padding:18px 18px 14px}
+h1{font:800 30px/1.05 "Red Hat Display",sans-serif;letter-spacing:-.02em;margin:0 0 6px}
+.sub{color:var(--mute);font-size:14px;margin:0 0 12px}
+.lab{font-size:13px;color:var(--mute);margin:14px 0 6px}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;background:rgba(255,255,255,.06);border-radius:10px;padding:4px}
+.seg button,.btn{font:600 14px "Red Hat Text",sans-serif;color:var(--ink);background:transparent;border:0;border-radius:7px;padding:9px 4px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:#0a0b10}
+.seg button:not([aria-pressed=true]):hover{background:rgba(255,255,255,.1)}
+.btn{background:rgba(255,255,255,.08);padding:9px 12px}
+.btn:hover{background:rgba(255,255,255,.16)}
+.bar{display:flex;gap:6px;margin-top:14px}.bar .btn{flex:1}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.rl{display:flex;justify-content:space-between;font-size:13px;color:var(--mute)}
+.legend{height:10px;border-radius:5px;margin-top:8px}
+.ends{display:flex;justify-content:space-between;font-size:13px;color:var(--mute);margin-top:4px}
+.hint{font-size:13px;color:var(--mute);margin:12px 0 0}
+.lede{font-size:14px;margin:10px 0 0}
+#tip{position:fixed;pointer-events:none;background:rgba(8,9,14,.93);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px;width:270px;z-index:5}
+#tip b{font:700 15px "Red Hat Display",sans-serif}
+.tsub{color:var(--mute);margin:2px 0 8px}
+.row{display:flex;justify-content:space-between;gap:10px}
+.row span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--mute)}
+.sw{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;vertical-align:0}
+#load{position:fixed;inset:0;display:grid;place-items:center;font:700 20px "Red Hat Display",sans-serif;color:var(--mute);pointer-events:none}
+#toggle{display:none}
+@media(max-width:600px){
+.panel{top:auto;bottom:max(12px,env(safe-area-inset-bottom,0px));left:12px;right:12px;width:auto;max-height:44%;padding:14px}
+.panel.min .more{display:none}
+h1{font-size:24px;padding-right:64px}
+#toggle{display:block;position:absolute;top:10px;right:10px;padding:6px 10px}
+#tip{width:auto;right:12px}
+}
+
+.panel{width:350px}
+#gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#labels{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+.lb{position:absolute;font:600 12px "Red Hat Text",sans-serif;color:rgba(255,255,255,.6);white-space:nowrap;transform:translate(-50%,-50%)}
+.lb.yr{transform:translate(-100%,-50%);padding-right:6px;font:800 14px "Red Hat Display",sans-serif;color:#fff}
+.lb.rot{transform:translate(-100%,-50%) rotate(-58deg);transform-origin:100% 50%;font-size:11.5px;color:rgba(255,255,255,.8)}
+.lb.rot.on{color:#ff8a3d;font-weight:700}
+.lb.layer{font:800 15px "Red Hat Display",sans-serif;color:#fff}
+.views{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}.views .btn{padding:8px 2px;font-size:13px}
+.chips{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12.5px;color:var(--mute);margin-top:8px}.chips span{white-space:nowrap}
+.list{margin-top:6px;display:grid;gap:2px;max-height:250px;overflow:auto}
+.list button{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 8px;text-align:left;font:500 13px "Red Hat Text",sans-serif;color:var(--ink);background:transparent;border:0;border-radius:6px;padding:6px 8px;cursor:pointer}
+.list button:hover{background:rgba(255,255,255,.08)}.list small{color:var(--mute);font-size:12px;grid-column:1/-1}
+.list .r{color:var(--mute);white-space:nowrap}
+.list i,.chips i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+#detail{position:fixed;right:max(16px,env(safe-area-inset-right,0px));bottom:max(16px,env(safe-area-inset-bottom,0px));width:390px;max-height:calc(100% - 32px);overflow:auto;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+#detail h2{font:800 18px/1.15 "Red Hat Display",sans-serif;margin:0;padding-right:30px}
+#detail .dsub{font-size:13px;color:var(--mute);margin:2px 0 8px}
+#detail canvas{width:100%;height:110px;display:block}
+#detail .x{position:absolute;top:8px;right:8px;padding:4px 9px}
+.kv{display:grid;grid-template-columns:auto auto;gap:2px 14px;font-size:13px;margin-bottom:8px}.kv span:nth-child(odd){color:var(--mute)}
+.ups{font-size:12.5px;margin-top:8px;display:grid;gap:2px}.ups div{display:flex;justify-content:space-between;gap:8px}.ups span:last-child{white-space:nowrap;color:var(--mute)}
+.cause{background:rgba(255,59,92,.1);border:1px solid rgba(255,59,92,.35);border-radius:8px;padding:8px 10px;font-size:13px;margin-bottom:8px}
+@media(max-width:600px){#detail{left:12px;right:12px;width:auto;top:calc(12px + env(safe-area-inset-top,0px));bottom:auto;padding:12px;max-height:46%}#detail canvas{height:80px}}
+</style>
+<canvas id="gl" aria-label="3D monitor of daily loads for 30 tables"></canvas>
+<div id="labels"></div>
+<div id="load">Loading twenty years of loads…</div>
+<div id="tip" hidden></div>
+<aside class="panel" id="panel">
+  <button class="btn" id="toggle" type="button">Hide</button>
+  <h1>Pipeline load monitor</h1>
+  <p class="sub">New rows per day for 30 tables, 2006 to 2025. Across: tables in pipeline order, sources → staging → marts, with the lineage drawn on the floor. Into the depth: days.</p>
+  <div class="more">
+    <div class="lab">Height shows</div>
+    <div class="seg" id="mode"><button data-v="dev" aria-pressed="true">Deviation</button><button data-v="vol" aria-pressed="false">Volume</button></div>
+    <div class="legend" id="leg"></div><div class="ends"><span id="l0"></span><span id="l1"></span></div>
+    <div class="chips" id="chips"></div>
+    <div class="lab">Time window</div>
+    <div class="seg" id="win"><button data-v="366">1 year</button><button data-v="1827">5 years</button><button data-v="all" aria-pressed="true">20 years</button></div>
+    <div class="lab"><span class="rl"><span>Window starts</span><span id="stv"></span></span></div>
+    <input type="range" id="st" min="2006" max="2025" step="1" value="2006">
+    <div class="lab">Calendar gaps</div>
+    <div class="seg" id="gap"><button data-v="on" aria-pressed="true">Months and years</button><button data-v="off" aria-pressed="false">None</button></div>
+    <div class="lab">View</div>
+    <div class="views"><button class="btn" data-cam="iso" type="button">3D</button><button class="btn" data-cam="top" type="button">Top</button><button class="btn" data-cam="front" type="button">Front</button><button class="btn" data-cam="side" type="button">Side</button></div>
+    <div class="lab"><span class="rl"><span>Height</span><span id="hv"></span></span></div>
+    <input type="range" id="ht" min="1" max="12" step=".5" value="3">
+    <div class="lab">Incidents, grouped by day, worst first</div>
+    <div class="seg" id="flt"><button data-v="all" aria-pressed="true">All</button><button data-v="unlogged" aria-pressed="false">Not in the log</button></div>
+    <div class="list" id="inc"></div>
+    <p class="hint">An incident groups all flagged tables of a day. Its root is a flagged table with no flagged table upstream; everything flagged below it is counted as downstream. Click a lane for its chart and lineage. Synthetic data.</p>
+  </div>
+</aside>
+<div id="detail" hidden>
+  <button class="btn x" id="dx" type="button" aria-label="Close">✕</button>
+  <h2 id="dt"></h2><div class="dsub" id="ds"></div>
+  <div id="cause"></div>
+  <div class="kv" id="kv"></div>
+  <canvas id="ch" width="720" height="220"></canvas>
+  <div class="ups" id="ups"></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+// ===== shared UI: zoomable canvas view + tooltip =====
+const $=id=>document.getElementById(id);
+function makeView(cv,opt){
+  const V={cx:0,cy:0,s:1,vw:0,vh:0,dpr:1,busy:false,minS:.01},ctx=cv.getContext('2d');V.ctx=ctx;
+  let need=false,bt=0,anim=0;
+  V.ask=()=>{if(!need){need=true;requestAnimationFrame(t=>{need=false;ctx.setTransform(V.dpr,0,0,V.dpr,0,0);opt.draw(V,t);});}};
+  V.toW=(px,py)=>[V.cx+(px-V.vw/2)/V.s,V.cy+(py-V.vh/2)/V.s];
+  V.toS=(x,y)=>[(x-V.cx)*V.s+V.vw/2,(y-V.cy)*V.s+V.vh/2];
+  V.padL=()=>V.vw>900?352:0;
+  V.home=()=>{const [x0,y0,x1,y1]=opt.world(),s=Math.min((V.vw-V.padL()-48)/(x1-x0),(V.vh-64)/(y1-y0));return [(x0+x1)/2-V.padL()/2/s,(y0+y1)/2,s];};
+  const clamp=()=>{V.s=Math.max(V.minS,Math.min(opt.maxS,V.s));};
+  V.resize=()=>{V.dpr=Math.min(2,devicePixelRatio||1);V.vw=innerWidth;V.vh=innerHeight;cv.width=V.vw*V.dpr;cv.height=V.vh*V.dpr;V.minS=V.home()[2]*.4;V.ask();};
+  V.poke=()=>{V.busy=true;clearTimeout(bt);bt=setTimeout(()=>{V.busy=false;V.ask();},180);V.ask();};
+  V.zoomAt=(px,py,f)=>{const [wx,wy]=V.toW(px,py);V.s*=f;clamp();V.cx=wx-(px-V.vw/2)/V.s;V.cy=wy-(py-V.vh/2)/V.s;V.poke();};
+  V.fly=(tx,ty,ts)=>{cancelAnimationFrame(anim);const sx=V.cx,sy=V.cy,ss=V.s,t0=performance.now();
+    const step=now=>{const k=Math.min(1,(now-t0)/600),e=k<.5?4*k*k*k:1-(-2*k+2)**3/2;V.s=Math.exp(Math.log(ss)+(Math.log(ts)-Math.log(ss))*e);V.cx=sx+(tx-sx)*e;V.cy=sy+(ty-sy)*e;clamp();V.poke();if(k<1)anim=requestAnimationFrame(step);};anim=requestAnimationFrame(step);};
+  V.reset=()=>V.fly(...V.home());
+  const pts=new Map();let pinch=null,moved=0,lastTap=0;
+  cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);moved=0;cv.classList.add('drag');if(pts.size===2){const [a,b]=[...pts.values()];pinch=Math.hypot(a[0]-b[0],a[1]-b[1]);}});
+  cv.addEventListener('pointermove',e=>{
+    if(!pts.has(e.pointerId)){if(e.pointerType==='mouse')opt.hover(e.clientX,e.clientY);return;}
+    const p=pts.get(e.pointerId),dx=e.clientX-p[0],dy=e.clientY-p[1];pts.set(e.pointerId,[e.clientX,e.clientY]);moved+=Math.abs(dx)+Math.abs(dy);
+    if(pts.size===1){V.cx-=dx/V.s;V.cy-=dy/V.s;V.poke();hideTip();}
+    else if(pts.size===2&&pinch){const [a,b]=[...pts.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);V.zoomAt((a[0]+b[0])/2,(a[1]+b[1])/2,d/pinch);pinch=d;}});
+  const up=e=>{pts.delete(e.pointerId);if(pts.size<2)pinch=null;if(!pts.size)cv.classList.remove('drag');
+    if(e.type==='pointerup'&&moved<6&&e.pointerType!=='mouse'){const now=performance.now();if(now-lastTap<320)V.fly(...V.toW(e.clientX,e.clientY),V.s*2.5);else opt.hover(e.clientX,e.clientY);lastTap=now;}};
+  cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);cv.addEventListener('pointerleave',hideTip);
+  cv.addEventListener('dblclick',e=>{const [x,y]=V.toW(e.clientX,e.clientY);V.fly(x,y,V.s*2.5);});
+  cv.addEventListener('wheel',e=>{e.preventDefault();const k=e.deltaMode===1?40:e.deltaMode===2?400:1;V.zoomAt(e.clientX,e.clientY,Math.exp(-e.deltaY*k*.0016));},{passive:false});
+  addEventListener('keydown',e=>{if(/INPUT|SELECT/.test(e.target.tagName))return;const m={'+':1.6,'=':1.6,'-':1/1.6}[e.key];if(m)V.zoomAt(V.vw/2,V.vh/2,m);if(e.key==='0')V.reset();});
+  addEventListener('resize',V.resize);
+  return V;
+}
+function showTip(px,py,title,sub,rows){
+  const t=$('tip');if(!t)return;const w=document.createElement('div'),h=document.createElement('b');h.textContent=title;w.appendChild(h);
+  if(sub){const s=document.createElement('div');s.className='tsub';s.textContent=sub;w.appendChild(s);}
+  for(const [l,r,col] of rows||[]){const row=document.createElement('div');row.className='row';const a=document.createElement('span'),b=document.createElement('span');
+    if(col){const sw=document.createElement('i');sw.className='sw';sw.style.background=col;a.appendChild(sw);}a.appendChild(document.createTextNode(l));b.textContent=r;row.append(a,b);w.appendChild(row);}
+  t.replaceChildren(w);t.hidden=false;
+  if(innerWidth<=600){t.style.left='12px';t.style.top='calc(12px + env(safe-area-inset-top,0px))';return;}
+  t.style.left=Math.min(innerWidth-t.offsetWidth-12,px+16)+'px';t.style.top=Math.max(8,Math.min(innerHeight-t.offsetHeight-12,py+16))+'px';
+}
+function hideTip(){const t=$('tip');if(t)t.hidden=true;}
+function segButtons(id,cb){const bs=document.querySelectorAll('#'+id+' button');bs.forEach(b=>b.onclick=()=>{bs.forEach(x=>x.setAttribute('aria-pressed',x===b));cb(b.dataset.v);});}
+function dayRows(d,n){const C=CORE,rs=[];for(let c=0;c<C.NC;c++){const r=C.R[d*C.NC+c];if(r===r)rs.push([c,r]);}rs.sort((a,b)=>b[1]-a[1]);
+  const pick=rs.length>n+1?[...rs.slice(0,n),rs[rs.length-1]]:rs;
+  return pick.map(([c,r])=>[C.name(c),'p'+Math.round(r*100)+' · '+C.fmt(C.value(d,c))]);}
+function daySub(d){const C=CORE,b=[];if(C.HOL[d])b.push('holiday');if(C.MISS[d])b.push(C.MISS[d]+' of '+C.NC+' columns missing');const f=new Set();for(let c=0;c<C.NC;c++){const x=C.flag[d*C.NC+c];if(x>1)f.add(C.FLAGTXT[x]);}f.forEach(x=>b.push(x));b.push('unusualness p'+Math.round(C.ANOM[d]*100));return b.join(' · ');}
+
+// ===== 20 years of daily new-row counts for 30 pipeline tables =====
+const ROWS=(()=>{
+const Y0=2006,NY=20,T0=Date.UTC(Y0,0,1),MS=864e5,ND=Math.round((Date.UTC(Y0+NY,0,1)-T0)/MS);
+const dow=d=>(d+6)%7,MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'],DOW=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+const dayOf=(y,m,dd)=>Math.round((Date.UTC(y,m,dd)-T0)/MS);
+const ymd=d=>{const t=new Date(T0+d*MS);return [t.getUTCFullYear(),t.getUTCMonth(),t.getUTCDate()];};
+const dateTxt=d=>{const [y,m,dd]=ymd(d);return DOW[dow(d)]+' '+dd+' '+MON[m]+' '+y;};
+const HOL=new Uint8Array(ND),HOLN={};
+function easter(Y){const a=Y%19,b=Math.floor(Y/100),c=Y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),h=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451),mo=Math.floor((h+l-7*m+114)/31),da=(h+l-7*m+114)%31+1;return dayOf(Y,mo-1,da);}
+for(let y=Y0;y<Y0+NY;y++){[[0,1,'New Year'],[4,1,'Labour Day'],[9,3,'Unity Day'],[11,24,'Christmas Eve'],[11,25,'Christmas'],[11,26,'Boxing Day'],[11,31,'New Year’s Eve']].forEach(([m,dd,n])=>{const d=dayOf(y,m,dd);HOL[d]=1;HOLN[d]=n;});
+  [[11,27],[11,28],[11,29],[11,30],[0,2]].forEach(([m,dd])=>{const d=dayOf(y,m,dd);if(d<ND&&!HOL[d]){HOL[d]=2;HOLN[d]='Christmas break';}});
+  const e=easter(y);[[-2,'Good Friday'],[1,'Easter Monday'],[39,'Ascension'],[50,'Whit Monday']].forEach(([o,n])=>{HOL[e+o]=1;HOLN[e+o]=n;});}
+let sd=20061;const rnd=()=>(sd=sd*16807%2147483647)/2147483647,gau=()=>Math.sqrt(-2*Math.log(1-rnd()))*Math.cos(6.2832*rnd());
+const pois=l=>{if(l<=0)return 0;if(l<40){let p=Math.exp(-l),F=p,k=0;const u=rnd();while(u>F&&k<500){k++;p*=l/k;F+=p;}return k;}return Math.max(0,Math.round(l+Math.sqrt(l)*gau()));};
+const L=(y,m,d)=>dayOf(y,m,d);
+// ---- tables: layer 0 sources, 1 staging, 2 marts ----
+const T=[
+ {n:'crm_accounts',l:0,prof:'b2b',base:35,g:.04,from:0},
+ {n:'crm_contacts',l:0,prof:'b2b',base:120,g:.05,from:0},
+ {n:'erp_orders',l:0,prof:'b2b',base:900,g:.06,from:0,shared:'orders'},
+ {n:'erp_order_lines',l:0,prof:'b2b',base:3100,g:.06,from:0,shared:'orders'},
+ {n:'erp_invoices',l:0,prof:'b2b',base:820,g:.06,from:0,shared:'orders'},
+ {n:'web_events',l:0,prof:'web',base:30000,g:.17,from:L(2009,3,1)},
+ {n:'payments_psp',l:0,prof:'web',base:1500,g:.09,from:L(2012,5,1)},
+ {n:'support_tickets',l:0,prof:'ops',base:140,g:.05,from:L(2010,1,1)},
+ {n:'warehouse_moves',l:0,prof:'ops',base:2600,g:.04,from:0},
+ {n:'hr_timesheets',l:0,prof:'wk',base:420,g:.02,from:L(2015,0,5)},
+ {n:'stg_customers',l:1,up:[[0,1],[1,.55]]},
+ {n:'stg_orders',l:1,up:[[2,1]]},
+ {n:'stg_order_lines',l:1,up:[[3,1]]},
+ {n:'stg_invoices',l:1,up:[[4,1]]},
+ {n:'stg_sessions',l:1,up:[[5,1/18]]},
+ {n:'stg_payments',l:1,up:[[6,1]]},
+ {n:'stg_tickets',l:1,up:[[7,1]]},
+ {n:'stg_stock_moves',l:1,up:[[8,1]]},
+ {n:'stg_timesheets',l:1,up:[[9,1]]},
+ {n:'stg_products',l:1,cad:'weekly',base:300,g:.05,from:0},
+ {n:'fct_sales',l:2,up:[[12,1],[11,0],[15,0]]},
+ {n:'fct_revenue',l:2,up:[[13,1],[15,.2]]},
+ {n:'dim_customer',l:2,up:[[10,.7]]},
+ {n:'fct_web_funnel',l:2,up:[[14,1],[11,0]]},
+ {n:'fct_support',l:2,up:[[16,1],[10,0]]},
+ {n:'fct_inventory',l:2,up:[[17,1]]},
+ {n:'fct_workforce',l:2,up:[[18,1]]},
+ {n:'mart_kpi_daily',l:2,up:[[20,0],[21,0],[23,0],[24,0]],kpi:true},
+ {n:'mart_finance_monthly',l:2,up:[[21,0]],cad:'monthly',base:1200,g:.06},
+ {n:'snapshot_stock_weekly',l:2,up:[[17,0],[19,0]],cad:'weekly',base:6000,g:.04}];
+const NT=T.length;T.forEach((t,i)=>{t.i=i;t.cad=t.cad||'daily';t.up=t.up||[];});
+for(const t of T)if(t.l>0&&t.from===undefined)t.from=Math.max(0,...t.up.map(([u])=>T[u].from));
+const DOWN=T.map(()=>[]);T.forEach(t=>t.up.forEach(([u])=>DOWN[u].push(t.i)));
+const ANC=T.map(t=>{const s=new Set(),st=[...t.up.map(x=>x[0])];while(st.length){const u=st.pop();if(!s.has(u)){s.add(u);T[u].up.forEach(([v])=>st.push(v));}}return s;});
+const DESC=T.map((t,i)=>{const s=new Set(),st=[...DOWN[i]];while(st.length){const u=st.pop();if(!s.has(u)){s.add(u);DOWN[u].forEach(v=>st.push(v));}}return s;});
+// ---- events (what a team would have logged) ----
+const EV=[],EVC={outage:'#ff3b5c',migration:'#8fb3ff',change:'#b48cff',load:'#ff9f43',holiday:'#cfd3dc'};
+const ev=(d,type,label,tables)=>EV.push({d,type,label,tables:tables||null});
+const sysOut=[L(2008,9,14),L(2013,6,2),L(2021,1,9)],schedDown=L(2016,8,12),erpMig=L(2014,2,3),gdpr=L(2018,4,25),track=L(2018,8,10),rerun=L(2019,10,20);
+sysOut.forEach(d=>ev(d,'outage','Warehouse outage, caught up next day'));
+ev(schedDown,'outage','Scheduler down 3 days (staging and marts)');
+ev(erpMig,'migration','ERP migration: history loaded once',[2,3,4]);
+ev(gdpr,'change','GDPR: fewer new contacts',[1]);
+ev(track,'change','Web tracking change',[5]);
+ev(rerun,'migration','Staging re-run after DB migration');
+ev(L(2020,2,16),'change','Lockdown starts');
+// ---- truth for sources ----
+const X=T.map(()=>new Float32Array(ND).fill(NaN));
+const PROF={b2b:[1,1,1,1,.95,.08,.03],web:[.97,.95,.96,.97,1,1.08,1.12],ops:[1.05,1,1,1,.95,.45,.08],wk:[1,1,1,1,1,.03,.01]};
+function season(p,d){const [y,m,dd]=ymd(d),doy=d-dayOf(y,0,1);let s=1;
+  if(p==='b2b'||p==='wk')s*=1-.25*Math.exp(-.5*((doy-222)/12)**2);
+  if(p==='web')s*=1+.35*Math.exp(-.5*((doy-345)/12)**2);
+  if(m===11&&dd>=27||m===0&&dd<=2)s*=p==='web'?.8:.25;
+  return s;}
+function macro(t,d){const yr=d/365.25;let f=1;
+  if(d>=L(2008,9,1)&&d<L(2009,11,1))f*=t.prof==='b2b'?.82:.92;
+  if(d>=L(2020,2,16)&&d<L(2020,5,1))f*=t.prof==='web'?1.4:.7;
+  if(t.n==='crm_contacts'&&d>=gdpr)f*=.6;
+  if(t.n==='web_events'&&d>=track)f*=2.5;
+  return f*Math.exp(t.g*yr*(t.prof==='web'?1-yr/60:1));}
+const shared={};
+for(const t of T){if(t.l!==0)continue;const A=X[t.i];
+  for(let d=t.from;d<ND;d++){let lam=t.base*PROF[t.prof][dow(d)]*season(t.prof,d)*macro(t,d);
+    if(HOL[d]&&t.prof!=='web')lam*=.06;
+    if(t.shared){shared[t.shared]=shared[t.shared]||new Float32Array(ND).map(()=>Math.exp(.06*gau()));lam*=shared[t.shared][d];}
+    A[d]=pois(lam*Math.exp(.04*gau()));}
+  if(t.n.startsWith('erp_')&&erpMig>=t.from)A[erpMig]+=A[erpMig]*250;}
+// ---- incidents ----
+const LOGGED=new Set();
+function hit(A,d,kind){if(d<0||d>=ND||A[d]!==A[d])return;const x=A[d];
+  if(kind==='fail'){A[d]=0;if(d+1<ND)A[d+1]+=x;}else if(kind==='lost'){A[d]=0;}
+  else if(kind==='dup'){A[d]=2*x;}else if(kind==='part'){A[d]=Math.round(x*(.15+.45*rnd()));}}
+const KINDS=['fail','fail','fail','lost','dup','dup','part','part'];
+const KTXT={fail:'Load failed, caught up next day',lost:'Load failed, rows lost',dup:'Loaded twice',part:'Partial load'};
+for(const t of T){if(t.l!==0)continue;const n=6+Math.floor(rnd()*9);for(let k=0;k<n;k++){const d=t.from+Math.floor(rnd()*(ND-t.from-1)),kind=KINDS[Math.floor(rnd()*KINDS.length)];
+  if(HOL[d]||t.prof!=='web'&&dow(d)>=5)continue;hit(X[t.i],d,kind);if(rnd()<.35){ev(d,'load',t.n+': '+KTXT[kind].toLowerCase(),[t.i]);LOGGED.add(t.i+':'+d);}}}
+sysOut.forEach(d=>{for(const t of T)if(t.l===0)hit(X[t.i],d,'fail');});
+// ---- derived tables, in index order (upstream always earlier) ----
+const jobInc=T.map(()=>new Map());
+for(const t of T){if(t.l===0)continue;const n=t.cad==='daily'?2+Math.floor(rnd()*4):1;for(let k=0;k<n;k++){const d=t.from+Math.floor(rnd()*(ND-t.from-2));if(HOL[d])continue;const kind=['fail','fail','dup','part'][Math.floor(rnd()*4)];jobInc[t.i].set(d,kind);if(rnd()<.35){ev(d,'load',t.n+': '+KTXT[kind].toLowerCase(),[t.i]);LOGGED.add(t.i+':'+d);}}}
+const USUAL=T.map(()=>new Float32Array(ND));
+for(const t of T)if(t.l===0)for(let d=t.from;d<ND;d++){const v=[];for(let k=1;k<=8;k++){const x=X[t.i][d-7*k];if(d-7*k>=t.from&&x===x)v.push(x);}v.sort((a,b)=>a-b);USUAL[t.i][d]=v.length?v[v.length>>1]:0;}
+for(const t of T){if(t.l===0)continue;const A=X[t.i];
+  for(let d=t.from;d<ND;d++){
+    if(t.cad==='weekly'&&!t.up.length){A[d]=dow(d)===0?pois(t.base*Math.exp(t.g*d/365.25)):0;continue;}
+    let v=0,dead=false;
+    for(const [u,w] of t.up){const x=X[u][d];if(x!==x)continue;if(T[u].cad==='daily'&&x===0&&USUAL[u][d]>3)dead=true;v+=w*x;}
+    if(t.kpi)v=(d<L(2013,0,1)?80:d<L(2019,0,1)?110:140);
+    if(t.cad==='weekly')v=dow(d)===0?t.base*Math.exp(t.g*d/365.25)*(1+.02*gau()):0;
+    if(t.cad==='monthly')v=ymd(d)[2]===2?t.base*Math.exp(t.g*d/365.25)*(1+.03*gau()):0;
+    if(t.n==='fct_sales'||t.n==='fct_web_funnel'||t.n==='fct_support')v*=1;
+    A[d]=dead?0:Math.round(v*(t.kpi?1:1+.01*gau()));
+  }
+  // scheduler outage: staging and marts get nothing for 3 days, then everything at once
+  if(t.cad==='daily'){let s=0;for(let k=0;k<3;k++){s+=A[schedDown+k];A[schedDown+k]=0;}A[schedDown+3]+=t.kpi?0:s;}
+  if(t.l===1&&rerun>=t.from)A[rerun]*=2;
+  jobInc[t.i].forEach((kind,d)=>hit(A,d,kind));
+  // keep a running "usual" for the join rule of later tables
+  for(let d=t.from;d<ND;d++){const v=[];for(let k=1;k<=8;k++){const x=A[d-7*k];if(d-7*k>=t.from&&x===x)v.push(x);}v.sort((a,b)=>a-b);USUAL[t.i][d]=v.length?v[v.length>>1]:0;}
+}
+Object.keys(HOLN).forEach(d=>{if(HOL[d]===1)ev(+d,'holiday',HOLN[d]);});
+EV.sort((a,b)=>a.d-b.d);
+// ---- usual value, spread, deviation, pattern ----
+const E=T.map(()=>new Float32Array(ND).fill(NaN)),Z=T.map(()=>new Float32Array(ND).fill(NaN)),DEV=T.map(()=>new Float32Array(ND).fill(NaN)),PAT=T.map(()=>new Uint8Array(ND));
+const PN=['','zero rows','partial load','loaded twice','catch-up after gap','spike','public holiday','unusual','drop'];
+const PC=['','#ff3b5c','#ff9f43','#b48cff','#4fd1ff','#ffd84d','#cfd3dc','#ffffff','#ff7a8a'];
+for(const t of T){const A=X[t.i];
+  for(let d=t.from;d<ND;d++){const h=[];
+    if(t.cad==='monthly'){const [y,m,dd]=ymd(d);for(let k=1;k<=8;k++){const dd2=dayOf(y,m-k,dd);if(dd2>=t.from&&ymd(dd2)[2]===dd){const x=A[dd2];if(x===x)h.push(x);}}}
+    else for(let k=1;k<=12;k++){const dd=d-7*k;if(dd<t.from)break;if(HOL[dd])continue;const x=A[dd];if(x===x)h.push(x);}
+    if(h.length<3)continue;h.sort((a,b)=>a-b);const e=h[h.length>>1],lg=h.map(x=>Math.log1p(x)),lm=Math.log1p(e),ad=lg.map(v=>Math.abs(v-lm)).sort((a,b)=>a-b);
+    const sp=Math.max(1.4826*ad[ad.length>>1],.08,1/Math.sqrt(e+1)),x=A[d],z=(Math.log1p(x)-lm)/sp;
+    E[t.i][d]=e;Z[t.i][d]=z;const a=Math.max(0,Math.abs(z)-2.5);DEV[t.i][d]=Math.sign(z)*1.6*Math.tanh(a/6);
+    if(Math.abs(z)<3&&!(x===0&&e>=8))continue;
+    let p;const prev=d>0?A[d-1]:NaN,pe=d>0?E[t.i][d-1]:NaN;
+    if(x===0&&e>=8)p=HOL[d]?6:1;
+    else if(HOL[d]&&x<e)p=6;
+    else if(x>1.6*e&&prev===prev&&pe===pe&&prev<.5*pe)p=4;
+    else if(e>=20&&x/e>=1.8&&x/e<=2.25)p=3;
+    else if(x<.6*e&&Math.abs(z)>=3.5)p=2;
+    else if(x>1.8*e&&Math.abs(z)>=3.5)p=5;
+    else if(Math.abs(z)>=4.5)p=7;
+    else continue;
+    PAT[t.i][d]=p;}}
+// ---- incidents: group anomalies per day, find roots via lineage ----
+const INC=[];
+{const bad=(t,d)=>{const p=PAT[t][d];return p&&p!==6;};
+ let last=null;
+ for(let d=0;d<ND;d++){const A=[];for(let t=0;t<NT;t++)if(bad(t,d))A.push(t);if(!A.length){last=null;continue;}
+   const roots=A.filter(t=>![...ANC[t]].some(u=>A.includes(u)));
+   const sev=A.reduce((s,t)=>s+Math.min(8,Math.abs(Z[t][d])),0);
+   const key=roots.join(',');
+   if(last&&last.key===key&&last.end===d-1){last.end=d;last.sev+=sev;A.forEach(t=>last.tables.add(t));continue;}
+   last={start:d,end:d,key,roots,tables:new Set(A),sev};INC.push(last);}
+ INC.forEach(c=>{const logged=EV.some(e=>{if(e.type==='holiday')return false;const win=e.type==='change'?c.start>=e.d-1&&c.start<=e.d+84:Math.abs(e.d-c.start)<=1;return win&&(!e.tables||e.tables.some(t=>c.tables.has(t)));});c.logged=logged;
+   const r=c.roots[0],p=PAT[r][c.start];
+   const all=c.roots.length>=8;
+   c.title=all?'Many '+['source','staging','mart'][T[r].l]+' tables at once':T[r].n+(c.roots.length>1?' + '+(c.roots.length-1)+' more':'');
+   c.what=all?'system-wide':PN[p];c.down=[...c.tables].filter(t=>!c.roots.includes(t)).length;});
+ INC.sort((a,b)=>b.sev-a.sev);}
+return {Y0,NY,ND,T0,MS,dow,MON,DOW,dayOf,ymd,dateTxt,HOL,HOLN,T,NT,DOWN,ANC,DESC,EV,EVC,X,E,Z,DEV,PAT,PN,PC,INC};
+})();
+
+// ===== shared 3D helpers: stepped strips, colours, labels, camera, charts =====
+const MAGS=[[10,6,20],[43,15,76],[107,29,110],[179,50,95],[232,97,58],[249,162,63],[253,231,160]];
+const DIVS=[[40,110,255],[70,120,200],[52,56,68],[230,120,50],[255,214,90]];
+const lerpC=(S,t)=>{const x=Math.max(0,Math.min(1,t))*(S.length-1),j=Math.min(S.length-2,Math.floor(x)),f=x-j;return S[j].map((v,k)=>(v+(S[j+1][k]-v)*f)/255);};
+const hex3=h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16)/255);
+const grad=S=>'linear-gradient(90deg,'+S.map(c=>'rgb('+c.join(',')+')').join(',')+')';
+// cells laid along one axis inside each strip; every cell is a flat top at height h, joined to the next cell by a step
+function buildStrips(nS,nC,cell,axis,walls){
+  const per=walls?8:4,V=nS*nC*per,pos=new Float32Array(V*3),col=new Float32Array(V*3),idx=[];
+  let v=0;const put=(x,y,z,c)=>{pos[v*3]=x;pos[v*3+1]=y;pos[v*3+2]=z;col[v*3]=c[0];col[v*3+1]=c[1];col[v*3+2]=c[2];return v++;};
+  for(let i=0;i<nS;i++){let prev=null;
+    for(let j=0;j<nC;j++){const k=cell(i,j);if(!k){prev=null;continue;}const {x0,x1,z0,z1,h,c}=k,dk=c.map(q=>q*.55);
+      const a=put(x0,h,z0,c),b=put(x1,h,z0,c),cc=put(x1,h,z1,c),d=put(x0,h,z1,c);idx.push(a,d,b,b,d,cc);
+      if(walls){const a0=put(x0,0,z0,dk),b0=put(x1,0,z0,dk),c0=put(x1,0,z1,dk),d0=put(x0,0,z1,dk);
+        if(axis==='x'){idx.push(a0,a,b0,b0,a,b, d,d0,cc,cc,d0,c0);}else{idx.push(a,a0,d,d,a0,d0, b0,b,c0,c0,b,cc);}}
+      if(prev&&!k.brk){if(axis==='x')idx.push(prev.b,prev.c,a,a,prev.c,d);else idx.push(prev.d,prev.c,a,a,prev.c,b);}
+      prev={a,b,c:cc,d};}}
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos.subarray(0,v*3),3));g.setAttribute('color',new THREE.BufferAttribute(col.subarray(0,v*3),3));
+  g.setIndex(v>65535?new THREE.Uint32BufferAttribute(idx,1):new THREE.Uint16BufferAttribute(idx,1));return g;}
+// HTML labels that follow 3D points
+function makeLabeler(box,cam){const L=[];return {
+  add(cls,text,p,dot,group){const el=document.createElement('div');el.className='lb '+cls;if(dot){const i=document.createElement('i');i.style.background=dot;el.appendChild(i);}el.appendChild(document.createTextNode(text));box.appendChild(el);L.push({el,p:new THREE.Vector3(...p),cls,group:group||''});return el;},
+  clear(group){for(let k=L.length-1;k>=0;k--)if(L[k].group===group){L[k].el.remove();L.splice(k,1);}},
+  place(){const w=innerWidth,h=innerHeight,v=new THREE.Vector3(),taken=[];for(const o of L){v.copy(o.p).project(cam);const x=(v.x+1)/2*w,y=(1-v.y)/2*h;let vis=v.z<1&&x>-60&&x<w+60&&y>-30&&y<h+30;
+    if(vis&&!o.cls.includes('free')){const key=o.cls;if(taken.some(t=>t[2]===key&&Math.abs(t[1]-y)<14&&Math.abs(t[0]-x)<(o.cls.includes('rot')?12:120)))vis=false;else taken.push([x,y,key]);}
+    o.el.hidden=!vis;if(vis){o.el.style.left=x+'px';o.el.style.top=y+'px';}}}};}
+function flyCam(cam,ctl,pos,tgt,ms){const f=cam.position.clone(),tf=ctl.target.clone(),to=new THREE.Vector3(...pos),tt=new THREE.Vector3(...tgt),t0=performance.now();
+  const st=now=>{const u=Math.min(1,(now-t0)/(ms||700)),e=u<.5?4*u*u*u:1-(-2*u+2)**3/2;cam.position.lerpVectors(f,to,e);ctl.target.lerpVectors(tf,tt,e);if(u<1)requestAnimationFrame(st);};requestAnimationFrame(st);}
+// small 2D line chart for detail cards
+function lineChart(cvs,n,series,opt){const g=cvs.getContext('2d'),W=cvs.width,H=cvs.height,pl=84,pr=20,pt=12,pb=34;g.clearRect(0,0,W,H);
+  let lo=0,hi=-Infinity;for(const s of series)for(const v of s.v)if(v===v)hi=Math.max(hi,v);if(!(hi>0))hi=1;
+  const X_=i=>pl+i/(n-1)*(W-pl-pr),Y_=v=>pt+(1-(v-lo)/(hi-lo))*(H-pt-pb);
+  g.strokeStyle='rgba(255,255,255,.12)';g.lineWidth=1;g.font='20px "Red Hat Text",sans-serif';g.fillStyle='rgba(255,255,255,.55)';g.textAlign='right';g.textBaseline='middle';
+  [lo,hi/2,hi].forEach(v=>{const y=Y_(v);g.beginPath();g.moveTo(pl,y);g.lineTo(W-pr,y);g.stroke();g.fillText(opt.fmt(v),pl-8,y);});
+  g.textAlign='center';g.textBaseline='top';(opt.ticks||[]).forEach(([i,t])=>g.fillText(t,X_(i),H-pb+8));
+  for(const s of series){g.strokeStyle=s.c;g.lineWidth=s.w||2.5;g.setLineDash(s.dash?[8,6]:[]);g.beginPath();let pen=false;s.v.forEach((v,i)=>{if(v!==v){pen=false;return;}pen?g.lineTo(X_(i),Y_(v)):g.moveTo(X_(i),Y_(v));pen=true;});g.stroke();}
+  g.setLineDash([]);(opt.dots||[]).forEach(([i,v,c])=>{if(v!==v)return;g.fillStyle=c;g.beginPath();g.arc(X_(i),Y_(v),6,0,6.283);g.fill();});
+  if(opt.mark>=0){g.strokeStyle='#ff8a3d';g.lineWidth=2;g.beginPath();g.moveTo(X_(opt.mark),pt);g.lineTo(X_(opt.mark),H-pb);g.stroke();}}
+const fmtN=v=>v!==v?'–':v>=1e6?(v/1e6).toFixed(v>=1e7?0:1)+'M':v>=1e4?Math.round(v/1e3)+'k':v>=1e3?(v/1e3).toFixed(1)+'k':String(Math.round(v));
+
+const R=ROWS,W=1,G=.35,LG=2.6,DEPTH=96;
+const XPOS=[],cnt=[0,0,0];R.T.forEach(t=>{XPOS[t.i]=t.l*(10*(W+G)+LG)+cnt[t.l]*(W+G);cnt[t.l]++;});
+const XW=XPOS[R.NT-1]+W,X0=-XW/2;R.T.forEach(t=>XPOS[t.i]+=X0);
+const RNG=R.X.map(A=>{const v=[];for(let i=0;i<A.length;i++)if(A[i]===A[i]&&A[i]>0)v.push(A[i]);v.sort((a,b)=>a-b);return v.length?[Math.log1p(v[Math.floor(v.length*.02)]),Math.log1p(v[Math.floor(v.length*.995)])]:[0,1];});
+const volT=(t,x)=>{const [lo,hi]=RNG[t];return Math.max(0,(Math.log1p(x)-lo)/(hi-lo||1));};
+let mode='dev',AMP=3,win='all',startY=2006,selT=-1,selD=-1,flt='all';
+const range=()=>{if(win==='all')return [0,R.ND];const n=+win,s=Math.min(R.ND-n,R.dayOf(startY,0,1));return [Math.max(0,s),Math.max(0,s)+n];};
+let D0=0,D1=R.ND,GAPS=true,ZS=new Float64Array(1),UNIT=1;
+// day d occupies [zOf(d), zOf(d)+UNIT); a small gap after every month and a larger one after every year
+const isM1=d=>R.ymd(d)[2]===1;
+function layoutZ(){const n=D1-D0,mg=GAPS?Math.max(.8,n/2400):0,yg=mg*5;let extra=0;for(let d=D0+1;d<D1;d++)if(isM1(d))extra+=R.ymd(d)[1]===0?yg:mg;
+  UNIT=DEPTH/(n+extra);ZS=new Float64Array(n+1);let z=-DEPTH/2;for(let j=0;j<=n;j++){const d=D0+j;if(j>0&&d<D1&&isM1(d))z+=(R.ymd(d)[1]===0?yg:mg)*UNIT;ZS[j]=z;if(j<n)z+=UNIT;}}
+const zOf=d=>{const j=Math.max(0,Math.min(D1-D0,Math.floor(d-D0))),f=d-D0-j;return ZS[Math.min(j,ZS.length-1)]+f*UNIT;};
+// scene
+const cv=$('gl'),renderer=new THREE.WebGLRenderer({canvas:cv,antialias:true});renderer.setClearColor(0x000000);
+const scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(36,1,.1,3000),ctl=new THREE.OrbitControls(cam,cv);ctl.enableDamping=true;ctl.dampingFactor=.08;ctl.screenSpacePanning=true;
+scene.add(new THREE.HemisphereLight(0xdfe6ff,0x1a1016,.85));const sun=new THREE.DirectionalLight(0xffffff,.65);sun.position.set(-40,60,30);scene.add(sun);
+const mat=new THREE.MeshPhongMaterial({vertexColors:true,flatShading:true,side:THREE.DoubleSide,shininess:12});
+let mesh=null;
+function cellColor(t,d){const p=R.PAT[t][d],x=R.X[t][d];if(x!==x)return null;
+  if(mode==='dev'){if(p===6)return [.3,.31,.36];if(p)return hex3(R.PC[p]);const v=R.DEV[t][d];return v===v?lerpC(DIVS,.5+v/3.2):[.2,.21,.25];}
+  return lerpC(MAGS,.06+.94*Math.min(1,volT(t,x)));}
+function hOf(t,d){const x=R.X[t][d];if(x!==x)return 0;if(mode==='dev'){const v=R.DEV[t][d];return v===v?v/1.6*AMP*(R.PAT[t][d]===6?.25:1):0;}return (.04+Math.min(1.15,volT(t,x)))*AMP;}
+function build(){[D0,D1]=range();layoutZ();if(mesh){scene.remove(mesh);mesh.geometry.dispose();}const n=D1-D0;
+  const g=buildStrips(R.NT,n,(t,j)=>{const d=D0+j,c=cellColor(t,d);if(!c)return null;return {x0:XPOS[t],x1:XPOS[t]+W,z0:ZS[j],z1:ZS[j]+UNIT,h:hOf(t,d),c,brk:GAPS&&isM1(d)};},'z',n<=2000);
+  mesh=new THREE.Mesh(g,mat);scene.add(mesh);timeLabels();legend();hilite();
+  $('stv').textContent=win==='all'?'whole span':R.dateTxt(D0).replace(/^\w+ /,'')+' – '+R.dateTxt(D1-1).replace(/^\w+ /,'');$('st').disabled=win==='all';$('hv').textContent=AMP;}
+// lineage on the floor
+const ZF=DEPTH/2+5.2,edges=[];
+R.T.forEach(t=>t.up.forEach(([u])=>{const a=XPOS[u]+W/2,b=XPOS[t.i]+W/2,mid=(a+b)/2,bul=2+Math.abs(b-a)*.22,pts=[];
+  for(let k=0;k<=24;k++){const s=k/24,x=(1-s)*(1-s)*a+2*(1-s)*s*mid+s*s*b,z=ZF+2*(1-s)*s*bul;pts.push(new THREE.Vector3(x,.02,z));}
+  const ln=new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),new THREE.LineBasicMaterial({color:0x7a8090}));scene.add(ln);edges.push({u,t:t.i,ln});}));
+// labels
+const LB=makeLabeler($('labels'),cam),NAMEL=[];
+R.T.forEach(t=>NAMEL.push(LB.add('rot',t.n,[XPOS[t.i]+W/2,0,DEPTH/2+.8])));
+['Sources','Staging','Marts'].forEach((nm,l)=>{const xs=R.T.filter(t=>t.l===l).map(t=>XPOS[t.i]);LB.add('layer free',nm,[(Math.min(...xs)+Math.max(...xs)+W)/2,0,ZF+9.5]);});
+function timeLabels(){LB.clear('time');const n=D1-D0;
+  for(let y=R.Y0;y<R.Y0+R.NY;y++){const d=R.dayOf(y,0,1);if(d>=D0&&d<D1)LB.add('yr',String(y),[X0-.4,0,zOf(d)],null,'time');}
+  if(n<=400)for(let m=0;m<240;m++){const d=R.dayOf(R.Y0,m,1);if(d>D0&&d<D1&&m%12)LB.add('yr',R.MON[m%12],[X0-.4,0,zOf(d)],null,'time');}}
+// highlight
+let hlT=null,hlD=null;
+function hilite(){[hlT,hlD].forEach(o=>{if(o){scene.remove(o);o.geometry.dispose();}});hlT=hlD=null;
+  const anc=selT>=0?R.ANC[selT]:new Set(),desc=selT>=0?R.DESC[selT]:new Set();
+  edges.forEach(e=>{const up=selT>=0&&(e.t===selT||anc.has(e.t))&&(e.u===selT||anc.has(e.u)),dn=selT>=0&&(e.u===selT||desc.has(e.u))&&(e.t===selT||desc.has(e.t));e.ln.material.color.setHex(up?0xff8a3d:dn?0x5ee0ff:0x7a8090);});
+  NAMEL.forEach((el,i)=>el.classList.toggle('on',i===selT));
+  if(selT>=0){const x0=XPOS[selT]-.08,x1=XPOS[selT]+W+.08;hlT=new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([[x0,-DEPTH/2],[x1,-DEPTH/2],[x1,DEPTH/2],[x0,DEPTH/2]].map(([x,z])=>new THREE.Vector3(x,.03,z))),new THREE.LineBasicMaterial({color:0xff8a3d}));scene.add(hlT);}
+  if(selD>=D0&&selD<D1){const z=zOf(selD+.5);hlD=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(X0-.3,AMP+.3,z),new THREE.Vector3(X0+XW+.3,AMP+.3,z)]),new THREE.LineBasicMaterial({color:0xffffff}));scene.add(hlD);}}
+// legend + incident list
+function legend(){$('leg').style.background=mode==='dev'?grad(DIVS):grad(MAGS);$('l0').textContent=mode==='dev'?'fewer rows than usual':'few rows';$('l1').textContent=mode==='dev'?'more than usual':'many (log, per table)';
+  const ch=$('chips');ch.replaceChildren();if(mode!=='dev')return;[1,2,3,4,5,7,6].forEach(p=>{const s=document.createElement('span'),i=document.createElement('i');i.style.background=p===6?'#4d4f5c':R.PC[p];s.append(i,document.createTextNode(R.PN[p]));ch.appendChild(s);});}
+function incidents(){const box=$('inc');box.replaceChildren();
+  R.INC.filter(c=>flt==='all'||!c.logged).slice(0,60).forEach(c=>{const b=document.createElement('button'),a=document.createElement('span'),r=document.createElement('span'),sm=document.createElement('small'),i=document.createElement('i');
+    i.style.background=c.what==='system-wide'?'#ff3b5c':R.PC[R.PAT[c.roots[0]][c.start]]||'#fff';a.append(i,document.createTextNode(c.title));r.className='r';r.textContent=c.down?'→ '+c.down+' downstream':'no downstream';
+    sm.textContent=R.dateTxt(c.start)+(c.end>c.start?' + '+(c.end-c.start)+' d':'')+' · '+c.what+(c.logged?' · in the log':' · not in the log');b.append(a,r,sm);b.onclick=()=>goto(c.roots[0],c.start);box.appendChild(b);});}
+function goto(t,d){if(win!=='all'&&(d<D0||d>=D1)){startY=Math.max(R.Y0,R.ymd(d)[0]-(win==='366'?0:2));$('st').value=startY;build();}
+  selT=t;selD=d;hilite();detail();const z=zOf(d+.5),x=XPOS[t]+W/2;flyCam(cam,ctl,[x+18,AMP*3+16,z+26],[x,0,z]);}
+// picking + detail
+const ray=new THREE.Raycaster(),mv=new THREE.Vector2();
+function pick(px,py){mv.set(px/innerWidth*2-1,-(py/innerHeight)*2+1);ray.setFromCamera(mv,cam);const p=new THREE.Vector3();if(!ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0),0),p))return null;
+  if(Math.abs(p.z)>DEPTH/2)return null;let t=-1;for(let i=0;i<R.NT;i++)if(p.x>=XPOS[i]-G/2&&p.x<XPOS[i]+W+G/2)t=i;if(t<0)return null;let lo=0,hi=D1-D0-1;while(lo<hi){const m=(lo+hi+1)>>1;if(ZS[m]<=p.z)lo=m;else hi=m-1;}if(p.z>ZS[lo]+UNIT)return null;return [t,D0+lo];}
+function tipFor(px,py){const r=pick(px,py);if(!r){hideTip();return;}const [t,d]=r,x=R.X[t][d],e=R.E[t][d],p=R.PAT[t][d];
+  showTip(px,py,R.T[t].n,R.dateTxt(d)+(p?' · '+R.PN[p]:''),[['New rows',x===x?x.toLocaleString('en'):'not live yet'],['Usual',e===e?Math.round(e).toLocaleString('en'):'–']]);}
+function detail(){if(selT<0){$('detail').hidden=true;return;}$('detail').hidden=false;const t=selT,d=selD,T=R.T[t],x=R.X[t][d],e=R.E[t][d],p=R.PAT[t][d];
+  $('dt').textContent=T.n;$('ds').textContent=R.dateTxt(d)+' · '+['source','staging','mart'][T.l]+' table'+(T.cad!=='daily'?', loaded '+T.cad:'')+' · '+(p?R.PN[p]:'within the usual range');
+  const inc=R.INC.find(c=>d>=c.start&&d<=c.end&&c.tables.has(t)),cz=$('cause');cz.replaceChildren();
+  if(inc){const dv=document.createElement('div');dv.className='cause';const isRoot=inc.roots.includes(t);
+    dv.textContent=(isRoot?'Root of this incident':'Likely caused upstream by '+inc.roots.map(r=>R.T[r].n+' ('+(R.PN[R.PAT[r][inc.start]]||'flagged')+')').join(', '))+'. '+inc.tables.size+' tables flagged, '+inc.down+' of them downstream. '+(inc.logged?'A matching entry is in the log.':'Nothing in the log.');cz.appendChild(dv);}
+  const kv=$('kv');kv.replaceChildren();[['New rows',x===x?x.toLocaleString('en'):'–'],['Usual',e===e?Math.round(e).toLocaleString('en'):'–'],['Difference',x===x&&e>0?(x>=e?'+':'')+Math.round((x/e-1)*100)+'%':'–'],['Usual spreads',R.Z[t][d]===R.Z[t][d]?R.Z[t][d].toFixed(1):'–']].forEach(([a,b])=>{const s1=document.createElement('span'),s2=document.createElement('span');s1.textContent=a;s2.textContent=b;kv.append(s1,s2);});
+  const a=Math.max(0,d-60),b=Math.min(R.ND,d+61),n=b-a,act=[],usu=[],dots=[];for(let k=a;k<b;k++){act.push(R.X[t][k]);usu.push(R.E[t][k]);const pp=R.PAT[t][k];if(pp&&pp!==6)dots.push([k-a,R.X[t][k],R.PC[pp]]);}
+  lineChart($('ch'),n,[{v:usu,c:'rgba(255,255,255,.5)',dash:1,w:2},{v:act,c:'#fff',w:2}],{fmt:fmtN,mark:d-a,dots,ticks:[[0,R.dateTxt(a).split(' ').slice(1,3).join(' ')],[d-a,'this day'],[n-1,R.dateTxt(b-1).split(' ').slice(1,3).join(' ')]]});
+  const ups=$('ups');ups.replaceChildren();
+  const sec=(title,list,col)=>{if(!list.length)return;const h=document.createElement('div');h.style.color=col;h.style.marginTop='4px';h.textContent=title;ups.appendChild(h);
+    list.sort((p,q)=>R.T[p].l-R.T[q].l).forEach(u=>{const r=document.createElement('div'),s1=document.createElement('span'),s2=document.createElement('span'),pp=R.PAT[u][d];s1.textContent=R.T[u].n;s2.textContent=R.X[u][d]!==R.X[u][d]?'not live':pp?R.PN[pp]:'normal';if(pp&&pp!==6)s2.style.color=R.PC[pp];r.append(s1,s2);ups.appendChild(r);});};
+  sec('↑ Upstream (orange lines)',[...R.ANC[t]],'#ff8a3d');sec('↓ Downstream (cyan lines)',[...R.DESC[t]],'#5ee0ff');}
+let down=null;
+cv.addEventListener('pointerdown',e=>{down=[e.clientX,e.clientY];hideTip();});
+cv.addEventListener('pointermove',e=>{if(e.buttons||e.pointerType!=='mouse')return;tipFor(e.clientX,e.clientY);});
+cv.addEventListener('pointerup',e=>{if(down&&Math.hypot(e.clientX-down[0],e.clientY-down[1])<6){const r=pick(e.clientX,e.clientY);if(r){[selT,selD]=r;hilite();detail();if(e.pointerType!=='mouse')tipFor(e.clientX,e.clientY);}}down=null;});
+cv.addEventListener('pointerleave',hideTip);
+$('dx').onclick=()=>{selT=selD=-1;hilite();detail();};
+// controls
+segButtons('mode',v=>{mode=v;build();});segButtons('win',v=>{win=v;build();});segButtons('flt',v=>{flt=v;incidents();});segButtons('gap',v=>{GAPS=v==='on';build();});
+let bt=0;$('st').oninput=e=>{startY=+e.target.value;clearTimeout(bt);bt=setTimeout(build,60);};
+$('ht').oninput=e=>{AMP=+e.target.value;$('hv').textContent=AMP;clearTimeout(bt);bt=setTimeout(build,60);};
+function camTo(k){const P={iso:[XW*.8,AMP*4+30,DEPTH*.85],top:[0,DEPTH*1.25,.01],front:[0,AMP*2+8,DEPTH/2+XW*1.05],side:[-(DEPTH*.95),AMP*3+10,0]}[k];flyCam(cam,ctl,P,[0,0,k==='front'?DEPTH*.1:0]);}
+document.querySelectorAll('[data-cam]').forEach(b=>b.onclick=()=>camTo(b.dataset.cam));
+$('toggle').onclick=()=>{const m=$('panel').classList.toggle('min');$('toggle').textContent=m?'Show':'Hide';};
+function resize(){const w=innerWidth,h=innerHeight;renderer.setPixelRatio(Math.min(2,devicePixelRatio||1));renderer.setSize(w,h,false);cam.aspect=w/h;cam.setViewOffset(w,h,w>900?-190:0,0,w,h);cam.updateProjectionMatrix();}
+addEventListener('resize',resize);
+(function loop(){requestAnimationFrame(loop);ctl.update();renderer.render(scene,cam);LB.place();})();
+resize();build();incidents();cam.position.set(XW*.8,AMP*4+30,DEPTH*.85);ctl.target.set(0,0,0);$('load').hidden=true;
+}
+</script>

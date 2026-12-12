@@ -1,0 +1,152 @@
+<title>Calendar landscape of loads</title>
+<meta name="claude:search" content="A rotatable 3D calendar of twenty years of daily new-row counts for one warehouse table: 53 weeks by 7 weekdays across, one stepped strip per year into the depth, so weekly rhythm, holidays and growth line up. Height shows deviation from the usual load or the log volume; zero loads, partial loads, double loads, catch-ups and spikes are coloured, and clicking a day shows its chart and the state of its upstream tables.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a data-quality instrument for one table
+   IDEA a 20-year wall calendar raised into terrain; each year a stepped strip, each day a cell
+   PICTURE the WebGL calendar with month marks across and years down the side, problem days in signal colours
+   COLOUR black ground; deviation blue-grey-orange or magma volume; red zero, orange partial, violet double, cyan catch-up, yellow spike
+   TYPE Red Hat Display 800 + Red Hat Text
+   LAYOUT scene right of the control panel; detail card bottom right; phone: bottom sheet, detail on top */
+:root{--bg:#000;--acc:#ff8a3d}
+/*COMMON_CSS*/
+.panel{width:340px}
+#gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#labels{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+.lb{position:absolute;font:600 12px "Red Hat Text",sans-serif;color:rgba(255,255,255,.6);white-space:nowrap;transform:translate(-50%,-50%)}
+.lb.yr{transform:translate(-100%,-50%);padding-right:6px;font:800 14px "Red Hat Display",sans-serif;color:#fff}
+select{width:100%;font:16px "Red Hat Text",sans-serif;color:var(--ink);background:#141722;border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.views{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}.views .btn{padding:8px 2px;font-size:13px}
+.chips{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12.5px;color:var(--mute);margin-top:8px}.chips span{white-space:nowrap}
+.list{margin-top:6px;display:grid;gap:2px;max-height:220px;overflow:auto}
+.list button{display:flex;justify-content:space-between;gap:8px;text-align:left;font:500 13px "Red Hat Text",sans-serif;color:var(--ink);background:transparent;border:0;border-radius:6px;padding:6px 8px;cursor:pointer}
+.list button:hover{background:rgba(255,255,255,.08)}.list button span:last-child{color:var(--mute);white-space:nowrap}
+.list i,.chips i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+#detail{position:fixed;right:max(16px,env(safe-area-inset-right,0px));bottom:max(16px,env(safe-area-inset-bottom,0px));width:390px;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+#detail h2{font:800 18px/1.15 "Red Hat Display",sans-serif;margin:0;padding-right:30px}
+#detail .dsub{font-size:13px;color:var(--mute);margin:2px 0 8px}
+#detail canvas{width:100%;height:120px;display:block}
+#detail .x{position:absolute;top:8px;right:8px;padding:4px 9px}
+.kv{display:grid;grid-template-columns:auto auto;gap:2px 14px;font-size:13px;margin-bottom:8px}.kv span:nth-child(odd){color:var(--mute)}
+.ups{font-size:12.5px;margin-top:8px;display:grid;gap:2px}.ups div{display:flex;justify-content:space-between;gap:8px}.ups span:last-child{white-space:nowrap;color:var(--mute)}
+@media(max-width:600px){#detail{left:12px;right:12px;width:auto;top:calc(12px + env(safe-area-inset-top,0px));bottom:auto;padding:12px;max-height:46%;overflow:auto}#detail canvas{height:84px}}
+</style>
+<canvas id="gl" aria-label="3D calendar of daily loads"></canvas>
+<div id="labels"></div>
+<div id="load">Loading twenty years of loads…</div>
+<div id="tip" hidden></div>
+<aside class="panel" id="panel">
+  <button class="btn" id="toggle" type="button">Hide</button>
+  <h1>Calendar landscape of loads</h1>
+  <p class="sub">New rows per day for one table, 2006 to 2025. Across: the 53 weeks of a year, weekdays side by side. Into the depth: one strip per year, so Mondays, holidays and summers line up.</p>
+  <div class="more">
+    <div class="lab">Table</div>
+    <select id="tab" aria-label="Table"></select>
+    <div class="lab">Height shows</div>
+    <div class="seg" id="mode"><button data-v="dev" aria-pressed="true">Deviation</button><button data-v="vol" aria-pressed="false">Volume</button></div>
+    <p class="lede" id="ml"></p>
+    <div class="legend" id="leg"></div><div class="ends"><span id="l0"></span><span id="l1"></span></div>
+    <div class="chips" id="chips"></div>
+    <div class="lab">View</div>
+    <div class="views"><button class="btn" data-cam="iso" type="button">3D</button><button class="btn" data-cam="top" type="button">Top</button><button class="btn" data-cam="front" type="button">Front</button><button class="btn" data-cam="side" type="button">Side</button></div>
+    <div class="lab"><span class="rl"><span>Height</span><span id="hv"></span></span></div>
+    <input type="range" id="ht" min="1" max="12" step=".5" value="4">
+    <div class="lab">Flagged days of this table</div>
+    <div class="list" id="flag"></div>
+    <p class="hint">Drag to rotate, scroll or pinch to zoom, right-drag to pan. Click a day for its chart and its upstream tables. Usual = median of the last 12 same weekdays (same day of month for monthly tables). Synthetic data.</p>
+  </div>
+</aside>
+<div id="detail" hidden>
+  <button class="btn x" id="dx" type="button" aria-label="Close">✕</button>
+  <h2 id="dt"></h2><div class="dsub" id="ds"></div>
+  <div class="kv" id="kv"></div>
+  <canvas id="ch" width="720" height="240"></canvas>
+  <div class="ups" id="ups"></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+/*UI_JS*/
+/*ROWS_JS*/
+/*BARS_JS*/
+const R=ROWS,NW=54,NCOL=NW*7,XW=60,SP=2.4,TH=.78,DEPTH=R.NY*SP;
+let tab=2,mode='dev',AMP=4,sel=-1;
+// calendar geometry: column = week*7 + weekday, week counted from the Monday on or before 1 January
+const COL=new Int16Array(R.ND),YR=new Int8Array(R.ND),CELL=Array.from({length:R.NY},()=>new Int32Array(NCOL).fill(-1));
+for(let d=0;d<R.ND;d++){const [y]=R.ymd(d),yi=y-R.Y0,j1=R.dayOf(y,0,1),off=R.dow(j1),c=Math.floor((d-j1+off)/7)*7+R.dow(d);COL[d]=c;YR[d]=yi;CELL[yi][c]=d;}
+const xOf=c=>-XW/2+c/NCOL*XW,zOf=yi=>-DEPTH/2+yi*SP;
+const RNG=R.X.map(A=>{const v=[];for(let i=0;i<A.length;i++)if(A[i]===A[i]&&A[i]>0)v.push(A[i]);v.sort((a,b)=>a-b);return v.length?[Math.log1p(v[Math.floor(v.length*.02)]),Math.log1p(v[Math.floor(v.length*.995)])]:[0,1];});
+const volT=(t,x)=>{const [lo,hi]=RNG[t];return Math.max(0,(Math.log1p(x)-lo)/(hi-lo||1));};
+// scene
+const cv=$('gl'),renderer=new THREE.WebGLRenderer({canvas:cv,antialias:true});renderer.setClearColor(0x000000);
+const scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(36,1,.1,3000),ctl=new THREE.OrbitControls(cam,cv);ctl.enableDamping=true;ctl.dampingFactor=.08;ctl.screenSpacePanning=true;
+scene.add(new THREE.HemisphereLight(0xdfe6ff,0x1a1016,.8));const sun=new THREE.DirectionalLight(0xffffff,.7);sun.position.set(-30,60,40);scene.add(sun);
+const mat=new THREE.MeshPhongMaterial({vertexColors:true,flatShading:true,side:THREE.DoubleSide,shininess:12});
+let mesh=null,hl=null;
+function cellColor(d){const p=R.PAT[tab][d],x=R.X[tab][d];if(x!==x)return [.09,.09,.11];
+  if(mode==='dev'){if(p===6)return [.3,.31,.36];if(p)return hex3(R.PC[p]);const v=R.DEV[tab][d];return v===v?lerpC(DIVS,.5+v/3.2):[.2,.21,.25];}
+  return lerpC(MAGS,.06+.94*Math.min(1,volT(tab,x)));}
+function hOf(d){const x=R.X[tab][d];if(x!==x)return 0;if(mode==='dev'){const v=R.DEV[tab][d];return v===v?v/1.6*AMP*(R.PAT[tab][d]===6?.25:1):0;}return (.05+Math.min(1.15,volT(tab,x)))*AMP;}
+function build(){if(mesh){scene.remove(mesh);mesh.geometry.dispose();}
+  const g=buildStrips(R.NY,NCOL,(yi,c)=>{const d=CELL[yi][c];if(d<0)return null;return {x0:xOf(c),x1:xOf(c+1),z0:zOf(yi),z1:zOf(yi)+SP*TH,h:hOf(d),c:cellColor(d)};},'x',true);
+  mesh=new THREE.Mesh(g,mat);scene.add(mesh);hilite();legend();}
+function hilite(){if(hl){scene.remove(hl);hl.geometry.dispose();hl=null;}if(sel<0)return;const c=COL[sel],yi=YR[sel],h=hOf(sel)+.04,x0=xOf(c),x1=xOf(c+1),z0=zOf(yi),z1=z0+SP*TH;
+  hl=new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([[x0,z0],[x1,z0],[x1,z1],[x0,z1]].map(([x,z])=>new THREE.Vector3(x,h,z))),new THREE.LineBasicMaterial({color:0xffffff}));scene.add(hl);}
+// labels
+const LB=makeLabeler($('labels'),cam);
+for(let y=0;y<R.NY;y++)LB.add('yr',String(R.Y0+y),[-XW/2-.3,0,zOf(y)+SP*TH/2]);
+{const y=R.Y0+R.NY-1;for(let m=0;m<12;m++){const d=R.dayOf(y,m,1);LB.add('mo',R.MON[m],[xOf(COL[d]+3.5),0,DEPTH/2+1.4]);}}
+// legend, lists
+function legend(){
+  $('leg').style.background=mode==='dev'?grad(DIVS):grad(MAGS);$('l0').textContent=mode==='dev'?'fewer rows than usual':'few rows';$('l1').textContent=mode==='dev'?'more than usual':'many (log scale)';
+  $('ml').textContent=mode==='dev'?'Height is how far the day is from the usual, measured in usual spreads; ordinary noise stays flat. Problem days keep their signal colour.':'Height is the number of new rows on a log scale, so small and large tables both show their rhythm.';
+  const cnt=new Array(R.PN.length).fill(0);for(let d=0;d<R.ND;d++)cnt[R.PAT[tab][d]]++;const ch=$('chips');ch.replaceChildren();
+  [1,2,3,4,5,7,6].forEach(p=>{if(!cnt[p])return;const s=document.createElement('span'),i=document.createElement('i');i.style.background=p===6?'#4d4f5c':R.PC[p];s.append(i,document.createTextNode(R.PN[p]+' '+cnt[p]));ch.appendChild(s);});
+  const fl=$('flag');fl.replaceChildren();const days=[];for(let d=0;d<R.ND;d++){const p=R.PAT[tab][d];if(p&&p!==6)days.push(d);}
+  days.sort((a,b)=>Math.abs(R.Z[tab][b])-Math.abs(R.Z[tab][a]));
+  days.slice(0,40).forEach(d=>{const b=document.createElement('button'),a=document.createElement('span'),i=document.createElement('i'),c=document.createElement('span');i.style.background=R.PC[R.PAT[tab][d]];a.append(i,document.createTextNode(R.dateTxt(d)));c.textContent=R.PN[R.PAT[tab][d]];b.append(a,c);b.onclick=()=>focus(d);fl.appendChild(b);});
+  if(!days.length){const p=document.createElement('div');p.className='hint';p.textContent='No flagged days.';fl.appendChild(p);}
+  $('hv').textContent=AMP;}
+// picking + detail
+const ray=new THREE.Raycaster(),mv=new THREE.Vector2();
+function pick(px,py){mv.set(px/innerWidth*2-1,-(py/innerHeight)*2+1);ray.setFromCamera(mv,cam);const p=new THREE.Vector3();if(!ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0),0),p))return -1;
+  const c=Math.floor((p.x+XW/2)/XW*NCOL),yi=Math.floor((p.z+DEPTH/2)/SP);if(c<0||c>=NCOL||yi<0||yi>=R.NY)return -1;if(p.z-zOf(yi)>SP*TH)return -1;return CELL[yi][c];}
+const evOn=d=>R.EV.filter(e=>e.d===d&&(!e.tables||e.tables.includes(tab))).map(e=>e.label);
+function tipFor(px,py){const d=pick(px,py);if(d<0){hideTip();return;}const x=R.X[tab][d],e=R.E[tab][d],p=R.PAT[tab][d];
+  showTip(px,py,R.dateTxt(d),[R.T[tab].n,p?R.PN[p]:'',...evOn(d)].filter(Boolean).join(' · '),[['New rows',x===x?x.toLocaleString('en'):'table not live yet'],['Usual',e===e?Math.round(e).toLocaleString('en'):'–'],['In usual spreads',R.Z[tab][d]===R.Z[tab][d]?R.Z[tab][d].toFixed(1):'–']]);}
+function detail(){if(sel<0){$('detail').hidden=true;return;}$('detail').hidden=false;const d=sel,t=R.T[tab],x=R.X[tab][d],e=R.E[tab][d],p=R.PAT[tab][d];
+  $('dt').textContent=R.dateTxt(d);$('ds').textContent=[t.n,p?R.PN[p]:'within the usual range',...evOn(d)].join(' · ');
+  const kv=$('kv');kv.replaceChildren();[['New rows',x===x?x.toLocaleString('en'):'–'],['Usual for a '+R.DOW[R.dow(d)],e===e?Math.round(e).toLocaleString('en'):'–'],['Difference',x===x&&e>0?(x>=e?'+':'')+Math.round((x/e-1)*100)+'%':'–'],['Usual spreads',R.Z[tab][d]===R.Z[tab][d]?R.Z[tab][d].toFixed(1):'–']].forEach(([a,b])=>{const s1=document.createElement('span'),s2=document.createElement('span');s1.textContent=a;s2.textContent=b;kv.append(s1,s2);});
+  const a=Math.max(0,d-60),b=Math.min(R.ND,d+61),n=b-a,act=[],usu=[],dots=[];for(let k=a;k<b;k++){act.push(R.X[tab][k]);usu.push(R.E[tab][k]);const pp=R.PAT[tab][k];if(pp&&pp!==6)dots.push([k-a,R.X[tab][k],R.PC[pp]]);}
+  lineChart($('ch'),n,[{v:usu,c:'rgba(255,255,255,.5)',dash:1,w:2},{v:act,c:'#fff',w:2}],{fmt:fmtN,mark:d-a,dots,ticks:[[0,R.dateTxt(a).split(' ').slice(1,3).join(' ')],[d-a,'this day'],[n-1,R.dateTxt(b-1).split(' ').slice(1,3).join(' ')]]});
+  const ups=$('ups');ups.replaceChildren();const head=document.createElement('div');head.style.color='var(--mute)';
+  const anc=[...R.ANC[tab]],desc=[...R.DESC[tab]];
+  head.textContent=anc.length?'Upstream that day':'Source table: no upstream';ups.appendChild(head);
+  const row=(u,pre)=>{const r=document.createElement('div'),s1=document.createElement('span'),s2=document.createElement('span'),pp=R.PAT[u][d],pv=R.PAT[u][Math.max(0,d-1)];
+    s1.textContent=pre+R.T[u].n;s2.textContent=R.X[u][d]!==R.X[u][d]?'not live':pp?R.PN[pp]:pv&&pv!==6?'day before: '+R.PN[pv]:'normal';if(pp&&pp!==6)s2.style.color=R.PC[pp];r.append(s1,s2);ups.appendChild(r);};
+  anc.sort((p,q)=>R.T[p].l-R.T[q].l).forEach(u=>row(u,'↑ '));
+  if(desc.length){const h2=document.createElement('div');h2.style.color='var(--mute)';h2.style.marginTop='6px';const hit=desc.filter(u=>R.PAT[u][d]&&R.PAT[u][d]!==6).length;h2.textContent='Downstream: '+desc.length+' tables, '+hit+' flagged that day';ups.appendChild(h2);}}
+function focus(d){sel=d;hilite();detail();const yi=YR[d],c=COL[d],tx=xOf(c),tz=zOf(yi)+SP*TH/2;flyCam(cam,ctl,[tx+14,AMP*2+12,tz+20],[tx,0,tz]);}
+let down=null;
+cv.addEventListener('pointerdown',e=>{down=[e.clientX,e.clientY];hideTip();});
+cv.addEventListener('pointermove',e=>{if(e.buttons||e.pointerType!=='mouse')return;tipFor(e.clientX,e.clientY);});
+cv.addEventListener('pointerup',e=>{if(down&&Math.hypot(e.clientX-down[0],e.clientY-down[1])<6){const d=pick(e.clientX,e.clientY);if(d>=0){sel=d;hilite();detail();if(e.pointerType!=='mouse')tipFor(e.clientX,e.clientY);}}down=null;});
+cv.addEventListener('pointerleave',hideTip);
+$('dx').onclick=()=>{sel=-1;hilite();detail();};
+// controls
+const ts=$('tab');['Sources','Staging','Marts'].forEach((nm,l)=>{const og=document.createElement('optgroup');og.label=nm;R.T.forEach(t=>{if(t.l!==l)return;const o=document.createElement('option');o.value=t.i;o.textContent=t.n+(t.cad!=='daily'?' ('+t.cad+')':'');og.appendChild(o);});ts.appendChild(og);});
+ts.value=tab;ts.onchange=()=>{tab=+ts.value;build();detail();};
+segButtons('mode',v=>{mode=v;build();});
+let ht=0;$('ht').oninput=e=>{AMP=+e.target.value;$('hv').textContent=AMP;clearTimeout(ht);ht=setTimeout(()=>{build();},40);};
+function camTo(k){const P={iso:[XW*.62,AMP*3+26,DEPTH*.95],top:[0,XW*1.15,.01],front:[0,AMP*1.6+6,DEPTH/2+XW*.95],side:[-(XW*.95),AMP*2+8,0]}[k];flyCam(cam,ctl,P,[0,0,0]);}
+document.querySelectorAll('[data-cam]').forEach(b=>b.onclick=()=>camTo(b.dataset.cam));
+$('toggle').onclick=()=>{const m=$('panel').classList.toggle('min');$('toggle').textContent=m?'Show':'Hide';};
+function resize(){const w=innerWidth,h=innerHeight;renderer.setPixelRatio(Math.min(2,devicePixelRatio||1));renderer.setSize(w,h,false);cam.aspect=w/h;cam.setViewOffset(w,h,w>900?-186:0,0,w,h);cam.updateProjectionMatrix();}
+addEventListener('resize',resize);
+(function loop(){requestAnimationFrame(loop);ctl.update();renderer.render(scene,cam);LB.place();})();
+resize();build();cam.position.set(XW*.62,AMP*3+26,DEPTH*.95);ctl.target.set(0,0,0);$('load').hidden=true;
+}
+</script>

@@ -1,0 +1,132 @@
+<title>The land of days</title>
+<meta name="claude:search" content="Ten years of synthetic business days laid out as an imaginary island map: every day is a point, similar days settle next to each other through a UMAP-style layout, and crowds of ordinary days rise into hills with contour lines while strange days scatter to the coast. Pan and zoom like a map, colour the days by year, weekday or unusualness, and watch the land form.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:ital,wght@0,700;0,800;1,700&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE occasion: a fantasy atlas page drawn from data
+   IDEA a relief map: similarity is distance, crowds of similar days are mountains
+   PICTURE the full-screen shaded island with contours, day dots and place names
+   COLOUR deep sea #06141f, hypsometric tints sand/green/rock/snow, dots in day colours
+   TYPE Red Hat Display 800 (italic for place names) + Red Hat Text
+   LAYOUT map fills the screen right of a floating panel; bottom sheet on phone */
+:root{--bg:#06141f;--acc:#f2c14e}
+/*COMMON_CSS*/
+.keys{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:13px;color:var(--mute);margin-top:8px}
+.keys span{white-space:nowrap}
+.keys span.w{white-space:normal}
+</style>
+<canvas class="stage" id="cv" aria-label="Relief map of days arranged by similarity"></canvas>
+<div id="load">Surveying 3,653 days…</div>
+<div id="tip" hidden></div>
+<aside class="panel" id="panel">
+  <button class="btn" id="toggle" type="button">Hide</button>
+  <h1>The land of days</h1>
+  <p class="sub">Every day is a point. Days that look alike across all 68 columns settle next to each other. Where many similar days crowd together the land rises into hills; strange days scatter onto the coast and into the sea.</p>
+  <div class="more">
+    <div class="lab">Colour the days by</div>
+    <div class="seg" id="dm"><button data-v="day" aria-pressed="true">Day</button><button data-v="year" aria-pressed="false">Year</button><button data-v="wd" aria-pressed="false">Weekday</button><button data-v="anom" aria-pressed="false">Unusual</button></div>
+    <div class="keys" id="keys"></div>
+    <div class="lab">Map</div>
+    <div class="seg" id="lay"><button data-v="all" aria-pressed="true">Land and days</button><button data-v="land" aria-pressed="false">Land only</button><button data-v="dots" aria-pressed="false">Days only</button></div>
+    <div class="bar"><button class="btn" id="again" type="button">Let the land form again</button></div>
+    <div class="bar"><button class="btn" id="zin" type="button">Zoom in</button><button class="btn" id="zout" type="button">Zoom out</button><button class="btn" id="reset" type="button">Whole map</button></div>
+    <p class="hint" id="status">Scroll or pinch to zoom, drag to pan. The layout is a small UMAP-style embedding computed in your browser from the first eight principal directions of the quantile space. Synthetic data, 2016 to 2025.</p>
+  </div>
+</aside>
+<script>
+{
+/*CORE_JS*/
+const C=CORE,N=C.ND,D=C.NPC,KNN=12;
+const X=new Float32Array(N*D);for(let i=0;i<N*D;i++)X[i]=C.PROJ[i];
+// k nearest neighbours (brute force in 8 dims)
+const nbI=new Int32Array(N*KNN),nbD=new Float32Array(N*KNN);
+for(let i=0;i<N;i++){const bi=new Int32Array(KNN).fill(-1),bd=new Float32Array(KNN).fill(1e9);
+  for(let j=0;j<N;j++){if(j===i)continue;let s=0;for(let k=0;k<D;k++){const q=X[i*D+k]-X[j*D+k];s+=q*q;}
+    if(s<bd[KNN-1]){let p=KNN-1;while(p>0&&bd[p-1]>s){bd[p]=bd[p-1];bi[p]=bi[p-1];p--;}bd[p]=s;bi[p]=j;}}
+  for(let k=0;k<KNN;k++){nbI[i*KNN+k]=bi[k];nbD[i*KNN+k]=Math.sqrt(bd[k]);}}
+// fuzzy weights, symmetrised
+const W=new Map();
+for(let i=0;i<N;i++){const rho=nbD[i*KNN];let sg=0;for(let k=0;k<KNN;k++)sg+=nbD[i*KNN+k]-rho;sg=sg/KNN||1;
+  for(let k=0;k<KNN;k++){const j=nbI[i*KNN+k],w=Math.exp(-(nbD[i*KNN+k]-rho)/sg),key=i<j?i*N+j:j*N+i,o=W.get(key)||0;W.set(key,o+w-o*w);}}
+const EA=[],EB=[],EW=[];W.forEach((w,key)=>{EA.push(Math.floor(key/N));EB.push(key%N);EW.push(w);});
+const NE=EA.length,Y=new Float32Array(N*2);
+let seed=7;const rr=()=>(seed=seed*16807%2147483647)/2147483647;
+function initY(){let m0=0,m1=0;for(let i=0;i<N;i++){m0=Math.max(m0,Math.abs(X[i*D]));m1=Math.max(m1,Math.abs(X[i*D+1]));}
+  for(let i=0;i<N;i++){Y[i*2]=X[i*D]/m0*10+(rr()-.5)*.5;Y[i*2+1]=X[i*D+1]/m1*10+(rr()-.5)*.5;}}
+const A=1.577,B=.895,EPOCHS=260;let epoch=EPOCHS;
+const clip=v=>v>4?4:v<-4?-4:v;
+function sgd(n){
+  for(let e=0;e<n&&epoch<EPOCHS;e++,epoch++){const al=1-epoch/EPOCHS;
+    for(let q=0;q<NE;q++){if(rr()>EW[q])continue;const i=EA[q],j=EB[q];
+      let dx=Y[i*2]-Y[j*2],dy=Y[i*2+1]-Y[j*2+1],d2=dx*dx+dy*dy;
+      if(d2>0){const c=-2*A*B*d2**(B-1)/(1+A*d2**B);const gx=clip(c*dx)*al,gy=clip(c*dy)*al;Y[i*2]+=gx;Y[i*2+1]+=gy;Y[j*2]-=gx;Y[j*2+1]-=gy;}
+      for(let s=0;s<4;s++){const k=Math.floor(rr()*N);if(k===i)continue;dx=Y[i*2]-Y[k*2];dy=Y[i*2+1]-Y[k*2+1];d2=dx*dx+dy*dy;
+        const c=2*B/((.001+d2)*(1+A*d2**B));Y[i*2]+=clip(c*dx)*al;Y[i*2+1]+=clip(c*dy)*al;}}}
+}
+// terrain
+const G=640;let bx0=-1,by0=-1,bx1=1,by1=1,terr=null,HG=null;const tc=document.createElement('canvas');tc.width=tc.height=G;
+function bounds(){bx0=by0=1e9;bx1=by1=-1e9;const xs=[],ys=[];for(let i=0;i<N;i++){xs.push(Y[i*2]);ys.push(Y[i*2+1]);}xs.sort((a,b)=>a-b);ys.sort((a,b)=>a-b);
+  const q=(a,p)=>a[Math.floor(p*(a.length-1))];bx0=q(xs,.002);bx1=q(xs,.998);by0=q(ys,.002);by1=q(ys,.998);
+  const cx=(bx0+bx1)/2,cy=(by0+by1)/2,r=Math.max(bx1-bx0,by1-by0)*.62;bx0=cx-r;bx1=cx+r;by0=cy-r;by1=cy+r;}
+const STOPS=[[0,[6,20,31]],[.05,[14,48,68]],[.085,[34,92,110]],[.1,[201,182,128]],[.16,[94,138,78]],[.34,[60,108,62]],[.55,[120,128,82]],[.72,[132,116,98]],[.86,[176,168,156]],[1,[245,243,238]]];
+function hyp(h){for(let i=1;i<STOPS.length;i++)if(h<=STOPS[i][0]){const [a,ca]=STOPS[i-1],[b,cb]=STOPS[i],f=(h-a)/(b-a);return ca.map((v,k)=>v+(cb[k]-v)*f);}return STOPS[STOPS.length-1][1];}
+function terrain(){
+  const H=new Float32Array(G*G),sg=G/62,R=Math.ceil(sg*3),ker=[];for(let y=-R;y<=R;y++)for(let x=-R;x<=R;x++)ker.push(Math.exp(-(x*x+y*y)/(2*sg*sg)));
+  for(let i=0;i<N;i++){const gx=Math.round((Y[i*2]-bx0)/(bx1-bx0)*G),gy=Math.round((Y[i*2+1]-by0)/(by1-by0)*G);let k=0;
+    for(let y=-R;y<=R;y++)for(let x=-R;x<=R;x++,k++){const X_=gx+x,Y_=gy+y;if(X_>=0&&Y_>=0&&X_<G&&Y_<G)H[Y_*G+X_]+=ker[k];}}
+  let mx=0;for(let i=0;i<G*G;i++)mx=Math.max(mx,H[i]);for(let i=0;i<G*G;i++)H[i]=Math.pow(H[i]/mx,.7);
+  HG=H;const im=new ImageData(G,G),step=.07;
+  for(let y=0;y<G;y++)for(let x=0;x<G;x++){const i=y*G+x,h=H[i],hx=H[y*G+Math.min(G-1,x+1)]-H[y*G+Math.max(0,x-1)],hy=H[Math.min(G-1,y+1)*G+x]-H[Math.max(0,y-1)*G+x];
+    const nx=-hx*14,ny=-hy*14,nz=1,ln=Math.hypot(nx,ny,nz),sh=h<.085?1:.62+.5*((nx*-.6+ny*-.6+nz*.55)/ln);
+    let c=hyp(h);const band=Math.floor(h/step),cont=h>.085&&(Math.floor(H[y*G+Math.min(G-1,x+1)]/step)!==band||Math.floor(H[Math.min(G-1,y+1)*G+x]/step)!==band);
+    const o=i*4;for(let k=0;k<3;k++)im.data[o+k]=Math.max(0,Math.min(255,c[k]*sh*(cont?.72:1)));im.data[o+3]=255;}
+  tc.getContext('2d').putImageData(im,0,0);terr=true;
+  places();
+}
+// place names
+let PL=[];
+function places(){const groups=[];
+  for(let y=0;y<C.NY;y++)groups.push([String(C.Y0+y),d=>Math.floor(C.dMon[d]/12)===y&&C.dow(d)<5&&!C.HOL[d]]);
+  groups.push(['Weekends',d=>C.dow(d)>=5&&!C.HOL[d]],['Holidays',d=>C.HOL[d]===1],['Broken load days',d=>C.MISS[d]>20]);
+  const span=bx1-bx0;PL=[];
+  for(const [nm,f] of groups){let sx=0,sy=0,n=0;for(let d=0;d<N;d++)if(f(d)){sx+=Y[d*2];sy+=Y[d*2+1];n++;}if(n<5)continue;sx/=n;sy/=n;
+    let sp=0;for(let d=0;d<N;d++)if(f(d))sp+=Math.hypot(Y[d*2]-sx,Y[d*2+1]-sy);sp/=n;if(sp<span*.16)PL.push([nm,sx,sy,/^\d/.test(nm)]);}}
+// drawing
+const YRC=['#6b4cff','#4f6dff','#2f95f0','#22b8c9','#3fcf8e','#9bdc4c','#e7d43b','#f6a632','#f2733a','#e8455a'];
+const WDC=['#5fb8ff','#4f8dff','#7a6cff','#a46cff','#d06cf0','#ffb347','#ff6b5b'];
+let dm='day',lay='all',hov=-1;
+const dotCol=d=>dm==='day'?C.DAYCOL[d]:dm==='year'?YRC[Math.floor(C.dMon[d]/12)]:dm==='wd'?WDC[C.dow(d)]:C.RAMP[Math.round(30+C.ANOM[d]*225)];
+const cv=$('cv'),V=makeView(cv,{world:()=>[bx0+(bx1-bx0)*.08,by0+(by1-by0)*.08,bx1-(bx1-bx0)*.08,by1-(by1-by0)*.08],maxS:400,draw,hover}),ctx=V.ctx;
+function draw(V){
+  ctx.fillStyle='#06141f';ctx.fillRect(0,0,V.vw,V.vh);
+  if(terr&&lay!=='dots'){const [a,b]=V.toS(bx0,by0),[c,d]=V.toS(bx1,by1);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(tc,a,b,c-a,d-b);}
+  if(lay!=='land'){const r=Math.max(1.3,Math.min(5,V.s*.06));
+    for(let i=0;i<N;i++){const [x,y]=V.toS(Y[i*2],Y[i*2+1]);if(x<-6||y<-6||x>V.vw+6||y>V.vh+6)continue;ctx.fillStyle='rgba(0,0,0,.55)';ctx.fillRect(x-r-.6,y-r-.6,2*r+1.2,2*r+1.2);ctx.fillStyle=dotCol(i);ctx.fillRect(x-r,y-r,2*r,2*r);}}
+  if(hov>=0){const [x,y]=V.toS(Y[hov*2],Y[hov*2+1]);ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.beginPath();ctx.arc(x,y,8,0,Math.PI*2);ctx.stroke();
+    ctx.strokeStyle='rgba(255,255,255,.5)';ctx.lineWidth=1;for(let k=0;k<6;k++){const j=nbI[hov*KNN+k],[u,v]=V.toS(Y[j*2],Y[j*2+1]);ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(u,v);ctx.stroke();}}
+  if(terr&&epoch>=EPOCHS){ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineJoin='round';
+    for(const [nm,x,y,isY] of PL){const [px,py]=V.toS(x,y);ctx.font=(isY?'italic 700 ':'italic 700 ')+(isY?17:15)+'px "Red Hat Display",sans-serif';
+      ctx.lineWidth=4;ctx.strokeStyle='rgba(6,20,31,.75)';ctx.strokeText(nm,px,py);ctx.fillStyle=isY?'#fff':'#f2c14e';ctx.fillText(nm,px,py);}}
+}
+function hover(px,py){let best=-1,bd=144;for(let i=0;i<N;i++){const [x,y]=V.toS(Y[i*2],Y[i*2+1]),d=(x-px)**2+(y-py)**2;if(d<bd){bd=d;best=i;}}
+  hov=best;V.ask();if(best<0){hideTip();return;}
+  const nb=[];for(let k=0;k<2;k++)nb.push(C.dateText(nbI[best*KNN+k]).replace(/^\w+ /,'').replace(/ 20(\d\d)$/," '$1"));
+  showTip(px,py,C.dateText(best),daySub(best),[...dayRows(best,3),['Closest',nb.join(', ')]]);}
+function keys(){const k=$('keys');k.replaceChildren();
+  const add=(c,t)=>{const s=document.createElement('span'),i=document.createElement('i');i.className='sw';i.style.background=c;s.append(i,document.createTextNode(t));k.appendChild(s);};
+  if(dm==='year')YRC.forEach((c,i)=>add(c,String(C.Y0+i)));
+  else if(dm==='wd')WDC.forEach((c,i)=>add(c,C.DOW[i]));
+  else if(dm==='anom'){add(C.RAMP[40],'fits the pattern');add(C.RAMP[250],'strange');}
+  else{const s=document.createElement('span');s.className='w';s.textContent='Colour is the day’s position in the 68-dimensional quantile space.';k.appendChild(s);}}
+segButtons('dm',v=>{dm=v;keys();V.ask();});segButtons('lay',v=>{lay=v;V.ask();});
+$('zin').onclick=()=>V.fly(V.cx,V.cy,V.s*2.5);$('zout').onclick=()=>V.fly(V.cx,V.cy,V.s/2.5);$('reset').onclick=V.reset;
+$('toggle').onclick=()=>{const m=$('panel').classList.toggle('min');$('toggle').textContent=m?'Show':'Hide';};
+function run(){terr=null;initY();epoch=0;bounds();[V.cx,V.cy,V.s]=V.home();
+  const tick=()=>{sgd(6);bounds();if(epoch%30<6||epoch>=EPOCHS){terrain();}V.ask();if(epoch<EPOCHS)requestAnimationFrame(tick);else{terrain();V.ask();}};tick();}
+$('again').onclick=()=>{run();};
+V.resize();keys();
+// first visit: compute quietly, then show the formed land
+setTimeout(()=>{initY();epoch=0;while(epoch<EPOCHS)sgd(20);bounds();terrain();V.resize();[V.cx,V.cy,V.s]=V.home();V.ask();$('load').hidden=true;},40);
+}
+</script>

@@ -1,0 +1,97 @@
+<title>A field of days</title>
+<meta name="claude:search" content="Ten years of synthetic business days drawn as a zoomable meadow of 3,653 flowers laid out like a contribution calendar, one row per weekday and one column per week. Each flower has 30 petals, one per table, whose length is that table's quantile; missing tables leave gaps and data problems glow red. Zoom from the whole decade down to a single flower and hover to read it.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE occasion: a botanical plate / Dear Data postcard at decade scale
+   IDEA a meadow planted as a calendar: weekdays in rows, weeks in columns, one flower per day
+   PICTURE the zoomable field of 3,653 flowers with year and month labels
+   COLOUR night meadow #0a120d, 30 petal hues around the OKLab wheel, day colour in each centre, red for data problems
+   TYPE Red Hat Display 800 + Red Hat Text
+   LAYOUT field right of the floating panel with a petal key; bottom sheet on phone */
+:root{--bg:#0a120d;--acc:#9fe07a}
+/*COMMON_CSS*/
+.pk{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 10px;font-size:12.5px;color:var(--mute);margin-top:6px}
+.pk span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+</style>
+<canvas class="stage" id="cv" aria-label="Meadow of flowers, one per day"></canvas>
+<div id="load">Planting 3,653 flowers…</div>
+<div id="tip" hidden></div>
+<aside class="panel" id="panel">
+  <button class="btn" id="toggle" type="button">Hide</button>
+  <h1>A field of days</h1>
+  <p class="sub">One flower per day, planted like a calendar: weekdays in rows, weeks in columns, two years per row. Each of the 30 petals is a table, and its length is that table's quantile that day. Missing tables leave gaps.</p>
+  <div class="more">
+    <div class="lab">Show</div>
+    <div class="seg" id="show"><button data-v="flowers" aria-pressed="true">Flowers</button><button data-v="prob" aria-pressed="false">Data problems</button><button data-v="centre" aria-pressed="false">Day colour</button></div>
+    <p class="lede" id="sl"></p>
+    <div class="lab">Petals, clockwise from the top</div>
+    <div class="pk" id="pk"></div>
+    <div class="bar"><button class="btn" id="zin" type="button">Zoom in</button><button class="btn" id="zout" type="button">Zoom out</button><button class="btn" id="reset" type="button">Whole field</button></div>
+    <p class="hint">Scroll or pinch to zoom, drag to pan, double-click to dive. Zoomed out, each day is a square in its day colour; zoom in and the squares open into flowers. Synthetic data, 2016 to 2025.</p>
+  </div>
+</aside>
+<script>
+{
+/*CORE_JS*/
+const C=CORE,NT=C.NT,CELL=10,BANDH=7*CELL+30,COLW=54*CELL+70,YC=2;
+const tm=t=>{let x=0,y=0;C.COLS.forEach((c,i)=>{if(c.ti===t){x+=C.PCV[0][i];y+=C.PCV[1][i];}});return Math.atan2(y,x);};
+const tord=[...Array(NT).keys()].sort((a,b)=>tm(a)-tm(b));
+const TC=tord.map((t,i)=>C.rgb(C.oklab(.74,.13*Math.cos(i/NT*Math.PI*2),.13*Math.sin(i/NT*Math.PI*2))));
+const tprob=new Uint8Array(C.ND*NT);for(let d=0;d<C.ND;d++)for(let c=0;c<C.NC;c++){const f=C.flag[d*C.NC+c];if(f>1&&f<5)tprob[d*NT+C.COLS[c].ti]=1;}
+// positions
+const PX=new Float32Array(C.ND),PY=new Float32Array(C.ND);
+for(let y=0;y<C.NY;y++){const s0=C.yStart(y),j=C.dow(s0),ox=(y%YC)*COLW,oy=Math.floor(y/YC)*BANDH+24,e=y+1<C.NY?C.yStart(y+1):C.ND;
+  for(let d=s0;d<e;d++){const wk=Math.floor((d-s0+j)/7);PX[d]=ox+wk*CELL+CELL/2;PY[d]=oy+C.dow(d)*CELL+CELL/2;}}
+const WW=YC*COLW,WH=Math.ceil(C.NY/YC)*BANDH;
+let show='flowers',hov=-1;
+const SL={flowers:'Long petals are tables running high that day; a full, round flower is a busy day across the board.',prob:'Petals turn red where a table was loaded twice, only partly, or a sensor was stuck. Gaps are missing data.',centre:'Each flower shrinks to its centre: the day’s colour in the 68-dimensional quantile space.'};
+const cv=$('cv'),V=makeView(cv,{world:()=>[-46,-8,WW-60,WH],maxS:60,draw,hover}),ctx=V.ctx;
+const ANG=Array.from({length:NT},(_,i)=>i/NT*Math.PI*2-Math.PI/2);
+function draw(V){
+  const s=V.s,W=V.vw,H=V.vh,cs=CELL*s;ctx.fillStyle='#0a120d';ctx.fillRect(0,0,W,H);
+  // labels
+  ctx.textBaseline='middle';
+  for(let y=0;y<C.NY;y++){const ox=(y%YC)*COLW,oy=Math.floor(y/YC)*BANDH+24;
+    const [lx,ly]=V.toS(ox-6,oy+3.5*CELL);ctx.textAlign='right';ctx.fillStyle='#fff';ctx.font='800 '+Math.max(12,Math.min(40,2.4*s))+'px "Red Hat Display",sans-serif';ctx.fillText(String(C.Y0+y),lx,ly);
+    if(cs>4){ctx.textAlign='left';ctx.fillStyle='rgba(255,255,255,.6)';ctx.font='600 '+Math.max(11,Math.min(18,1.1*s))+'px "Red Hat Text",sans-serif';
+      for(let m=0;m<12;m++){const d=C.mStart[y*12+m],[mx,my]=V.toS(PX[d]-CELL/2,oy-9);ctx.fillText(C.MON[m],mx,my);}}
+    if(cs>26){ctx.textAlign='right';ctx.fillStyle='rgba(255,255,255,.45)';ctx.font='600 '+Math.max(10,Math.min(15,.9*s))+'px "Red Hat Text",sans-serif';
+      for(let w=0;w<7;w++){const [a,b]=V.toS(ox-1,oy+w*CELL+CELL/2);ctx.fillText(C.DOW[w],a,b);}}}
+  const r=cs*.47;
+  for(let d=0;d<C.ND;d++){
+    const [x,y]=V.toS(PX[d],PY[d]);if(x<-r||y<-r||x>W+r||y>H+r)continue;
+    if(cs<9||show==='centre'){ctx.fillStyle=C.DAYCOL[d];if(show==='centre'&&cs>=9){ctx.beginPath();ctx.arc(x,y,r*.82,0,6.283);ctx.fill();}else ctx.fillRect(x-cs/2+.3,y-cs/2+.3,cs-.6,cs-.6);continue;}
+    if(cs<24||V.busy){ctx.lineWidth=Math.max(1,cs/14);ctx.lineCap='round';
+      for(let i=0;i<NT;i++){const t=tord[i],q=C.TRK[d*NT+t];if(q!==q)continue;const L=r*(.22+.78*q);
+        ctx.strokeStyle=show==='prob'?(tprob[d*NT+t]?'#ff3b5c':'rgba(255,255,255,.16)'):TC[i];ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+Math.cos(ANG[i])*L,y+Math.sin(ANG[i])*L);ctx.stroke();}
+    }else{
+      const hw=Math.PI/NT*.92;
+      for(let i=0;i<NT;i++){const t=tord[i],q=C.TRK[d*NT+t],a=ANG[i];
+        if(q!==q){ctx.fillStyle='rgba(255,255,255,.18)';ctx.beginPath();ctx.arc(x+Math.cos(a)*r*.3,y+Math.sin(a)*r*.3,Math.max(1,r*.025),0,6.283);ctx.fill();continue;}
+        const L=r*(.24+.76*q),bx=x+Math.cos(a)*r*.12,by=y+Math.sin(a)*r*.12,tx=x+Math.cos(a)*L,ty=y+Math.sin(a)*L,w=L*Math.sin(hw)*1.25;
+        const c1x=x+Math.cos(a-hw)*L*.62,c1y=y+Math.sin(a-hw)*L*.62,c2x=x+Math.cos(a+hw)*L*.62,c2y=y+Math.sin(a+hw)*L*.62;
+        ctx.beginPath();ctx.moveTo(bx,by);ctx.quadraticCurveTo(c1x+(c1x-x)*.12,c1y+(c1y-y)*.12,tx,ty);ctx.quadraticCurveTo(c2x+(c2x-x)*.12,c2y+(c2y-y)*.12,bx,by);
+        const pr=tprob[d*NT+t];ctx.fillStyle=show==='prob'?(pr?'#ff3b5c':'rgba(255,255,255,.12)'):TC[i];ctx.globalAlpha=show==='prob'?1:.88;ctx.fill();ctx.globalAlpha=1;
+        if(pr&&show==='flowers'){ctx.strokeStyle='#ff3b5c';ctx.lineWidth=Math.max(1,r*.025);ctx.stroke();}}
+    }
+    ctx.fillStyle=C.DAYCOL[d];ctx.beginPath();ctx.arc(x,y,Math.max(1.2,r*.16),0,6.283);ctx.fill();
+    if(C.HOL[d]&&cs>=10){ctx.strokeStyle='rgba(255,255,255,.8)';ctx.lineWidth=1;ctx.beginPath();ctx.arc(x,y,Math.max(1.2,r*.16)+1.5,0,6.283);ctx.stroke();}
+  }
+  if(hov>=0){const [x,y]=V.toS(PX[hov],PY[hov]);ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.strokeRect(x-cs/2,y-cs/2,cs,cs);}
+}
+function hover(px,py){const [wx,wy]=V.toW(px,py);let best=-1,bd=(CELL*.7)**2;
+  for(let d=0;d<C.ND;d++){const q=(PX[d]-wx)**2+(PY[d]-wy)**2;if(q<bd){bd=q;best=d;}}
+  hov=best;V.ask();if(best<0){hideTip();return;}
+  const ts=[];for(let t=0;t<NT;t++){const q=C.TRK[best*NT+t];if(q===q)ts.push([t,q]);}ts.sort((a,b)=>b[1]-a[1]);
+  const pick=ts.length>5?[...ts.slice(0,4),ts[ts.length-1]]:ts,col=t=>TC[tord.indexOf(t)];
+  showTip(px,py,C.dateText(best),daySub(best),pick.map(([t,q])=>[C.TABLES[t][0],'p'+Math.round(q*100)+(tprob[best*NT+t]?' · problem':''),col(t)]));}
+const pk=$('pk');tord.forEach((t,i)=>{const s=document.createElement('span'),sw=document.createElement('i');sw.className='sw';sw.style.background=TC[i];s.append(sw,document.createTextNode(C.TABLES[t][0]));pk.appendChild(s);});
+segButtons('show',v=>{show=v;$('sl').textContent=SL[v];V.ask();});$('sl').textContent=SL.flowers;
+$('zin').onclick=()=>V.fly(V.cx,V.cy,V.s*2.5);$('zout').onclick=()=>V.fly(V.cx,V.cy,V.s/2.5);$('reset').onclick=V.reset;
+$('toggle').onclick=()=>{const m=$('panel').classList.toggle('min');$('toggle').textContent=m?'Show':'Hide';};
+cv.addEventListener('pointerleave',()=>{hov=-1;V.ask();});
+V.resize();[V.cx,V.cy,V.s]=V.home();V.ask();$('load').hidden=true;
+}
+</script>

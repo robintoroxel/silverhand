@@ -1,0 +1,177 @@
+<title>Ridgelines in 3D</title>
+<meta name="claude:search" content="Ten years of synthetic business days as pulsar-style ridgelines in a rotatable 3D scene: every day is a line across 68 data columns and time runs into the depth. Orbit, tilt and zoom, switch between occluding white lines and a lit surface, pick a time window from one month to the whole decade, and hover a ridge to read that day.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE occasion: the pulsar print turned into an object you can walk around
+   IDEA a ridge landscape: columns across, ridge height up, time running into depth
+   PICTURE the full-screen WebGL scene with year/month markers floating along the time edge
+   COLOUR black, white lines, magma surface or OKLab day colours, orange hovered day
+   TYPE Red Hat Display 800 + Red Hat Text
+   LAYOUT scene fills the screen right of the floating panel; bottom sheet on phone */
+:root{--bg:#000;--acc:#ff8a3d}
+/*COMMON_CSS*/
+#gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#gl:active{cursor:grabbing}
+#labels{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+.tl{position:absolute;transform:translate(-100%,-50%);font:700 13px "Red Hat Display",sans-serif;color:rgba(255,255,255,.6);white-space:nowrap;padding-right:6px}
+.tl.y{font-size:17px;font-weight:800;color:#fff}
+.views{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin-top:6px}
+.views .btn{padding:8px 2px;font-size:13px}
+</style>
+<canvas id="gl" aria-label="Rotatable 3D ridgelines, one per day"></canvas>
+<div id="labels"></div>
+<div id="load">Raising 3,653 ridges…</div>
+<div id="tip" hidden></div>
+<aside class="panel" id="panel">
+  <button class="btn" id="toggle" type="button">Hide</button>
+  <h1>Ridgelines in 3D</h1>
+  <p class="sub">Every day is one ridge across the 68 columns, its height the column's quantile. Time runs away from you into the depth: drag to rotate, scroll or pinch to zoom, right-drag or two fingers to pan.</p>
+  <div class="more">
+    <div class="lab">Style</div>
+    <div class="seg" id="sty"><button data-v="lines" aria-pressed="false">Lines</button><button data-v="mesh" aria-pressed="true">Mesh</button><button data-v="surface" aria-pressed="false">Surface</button></div>
+    <p class="lede" id="styl"></p>
+    <div id="shadebox">
+    <div class="lab">Shading</div>
+    <div class="seg" id="shd"><button data-v="facets" aria-pressed="true">Facets</button><button data-v="smooth" aria-pressed="false">Smooth</button></div>
+    <div class="lab">Triangle edges</div>
+    <div class="seg" id="edg"><button data-v="off" aria-pressed="false">Off</button><button data-v="faint" aria-pressed="true">Faint</button><button data-v="strong" aria-pressed="false">Strong</button></div>
+    <div class="lab">Shadows</div>
+    <div class="seg" id="shw"><button data-v="on" aria-pressed="true">On</button><button data-v="off" aria-pressed="false">Off</button></div>
+    <div class="lab"><span class="rl"><span>Sun direction</span><span id="azv"></span></span></div>
+    <input type="range" id="az" min="0" max="360" step="1" value="300">
+    <div class="lab"><span class="rl"><span>Sun height</span><span id="elv"></span></span></div>
+    <input type="range" id="el" min="4" max="88" step="1" value="28">
+    </div>
+    <div class="lab">Colour</div>
+    <div class="seg" id="col"><button data-v="white" aria-pressed="false">White</button><button data-v="day" aria-pressed="false">Day colour</button><button data-v="height" aria-pressed="true">Height</button></div>
+    <div class="lab">Time window</div>
+    <div class="seg" id="win"><button data-v="31">Month</button><button data-v="92">Quarter</button><button data-v="366" aria-pressed="true">Year</button><button data-v="1096">3 years</button><button data-v="all">All</button></div>
+    <div class="lab"><span class="rl"><span>Starting</span><span id="stv"></span></span></div>
+    <input type="range" id="st" min="0" max="3652" step="1" value="1461">
+    <div class="lab"><span class="rl"><span>Ridge height</span><span id="hv"></span></span></div>
+    <input type="range" id="ht" min="1" max="16" step=".5" value="6">
+    <div class="lab"><span class="rl"><span>Depth of time</span><span id="dv"></span></span></div>
+    <input type="range" id="dp" min="10" max="200" step="2" value="60">
+    <div class="lab">View</div>
+    <div class="views"><button class="btn" data-cam="classic" type="button">Classic</button><button class="btn" data-cam="side" type="button">Side</button><button class="btn" data-cam="top" type="button">Top</button><button class="btn" data-cam="low" type="button">Low</button></div>
+    <div class="bar"><button class="btn" id="spin" type="button">Slow spin</button></div>
+    <p class="hint">Classic is the front view of the original flat plot; Side turns time into a horizontal axis. Synthetic data, 2016 to 2025.</p>
+  </div>
+</aside>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+/*CORE_JS*/
+const C=CORE,P=150,NC=C.NC,XW=30;
+const ord=[...Array(NC).keys()].sort((a,b)=>Math.atan2(C.PCV[1][a],C.PCV[0][a])-Math.atan2(C.PCV[1][b],C.PCV[0][b]));
+const Hh=new Float32Array(C.ND*P);
+for(let d=0;d<C.ND;d++){const z=ord.map(c=>{const v=C.Z[d*NC+c];return v===v?Math.max(0,Math.min(1.3,(v+2.3)/4.6)):0;});
+  for(let i=0;i<P;i++){const u=i/(P-1),x=u*(NC-1),j=Math.min(NC-2,Math.floor(x)),f=x-j,w=(1-Math.cos(Math.PI*f))/2,tap=Math.sin(Math.PI*u)**1.4;Hh[d*P+i]=tap*((z[j]*(1-w)+z[j+1]*w)**1.6);}}
+const Hc=new Float32Array(C.ND*NC);
+for(let d=0;d<C.ND;d++)for(let j=0;j<NC;j++){const v=C.Z[d*NC+ord[j]],z=v===v?Math.max(0,Math.min(1.3,(v+2.3)/4.6)):0,tap=Math.sin(Math.PI*(j+.5)/NC)**1.4;Hc[d*NC+j]=tap*z**1.6;}
+const MAG=[[10,6,20],[43,15,76],[107,29,110],[179,50,95],[232,97,58],[249,162,63],[253,231,160]];
+const mag=t=>{const x=Math.max(0,Math.min(1,t))*(MAG.length-1),j=Math.min(MAG.length-2,Math.floor(x)),f=x-j;return MAG[j].map((v,k)=>(v+(MAG[j+1][k]-v)*f)/255);};
+let shd='facets',edg='faint',shw=true,AZ=300,EL=28,sty='mesh',colm='height',win=366,start=1461,HT=6,DEPTH=60,spin=false;
+const cv=$('gl'),renderer=new THREE.WebGLRenderer({canvas:cv,antialias:true});renderer.setClearColor(0x000000);renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+const scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(40,1,.1,2000);
+const ctl=new THREE.OrbitControls(cam,cv);ctl.enableDamping=true;ctl.dampingFactor=.08;ctl.screenSpacePanning=true;
+const hemi=new THREE.HemisphereLight(0xc9d4ff,0x1a0d14,.6);scene.add(hemi);
+const sun=new THREE.DirectionalLight(0xfff1dc,1.45);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);sun.shadow.bias=-.0004;sun.shadow.normalBias=.02;sun.shadow.radius=3;scene.add(sun);scene.add(sun.target);
+const floorMat=new THREE.ShadowMaterial({opacity:.55}),floor=new THREE.Mesh(new THREE.PlaneGeometry(1,1),floorMat);floor.rotation.x=-Math.PI/2;floor.position.y=-.04;floor.receiveShadow=true;scene.add(floor);
+function placeSun(){const a=AZ*Math.PI/180,e=EL*Math.PI/180,Rr=Math.max(XW,DEPTH)*1.4;sun.position.set(Math.cos(e)*Math.sin(a)*Rr,Math.sin(e)*Rr,Math.cos(e)*Math.cos(a)*Rr);
+  const S=Math.max(XW,DEPTH)*.8,cm=sun.shadow.camera;cm.left=-S;cm.right=S;cm.top=S;cm.bottom=-S;cm.near=1;cm.far=Rr*3;cm.updateProjectionMatrix();
+  floor.scale.set(XW*1.6,DEPTH*1.3,1);$('azv').textContent=AZ+'°';$('elv').textContent=EL+'°';}
+let group=new THREE.Group();scene.add(group);let hl=null;
+const range=()=>{const n=win==='all'?C.ND:+win,s=win==='all'?0:Math.max(0,Math.min(C.ND-n,start));return [s,s+n];};
+const zOf=(d,d0,n)=>-DEPTH/2+(d-d0+.5)/n*DEPTH;
+function build(){
+  scene.remove(group);group.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material)o.material.dispose();});group=new THREE.Group();scene.add(group);
+  const [d0,d1]=range(),n=d1-d0;
+  const X=i=>-XW/2+i/(P-1)*XW;
+  if(sty==='lines'){
+    const pos=new Float32Array(n*P*3),cols=new Float32Array(n*P*3),idx=[];
+    const cpos=new Float32Array(n*P*2*3),cidx=[];
+    for(let k=0;k<n;k++){const d=d0+k,z=zOf(d,d0,n),dc=C.DAYRGB[d];
+      for(let i=0;i<P;i++){const h=Hh[d*P+i]*HT,o=(k*P+i)*3;pos[o]=X(i);pos[o+1]=h;pos[o+2]=z;
+        let c;if(colm==='white')c=[.95,.95,.95];else if(colm==='day')c=dc.map(v=>v/255);else c=mag(.15+.85*Hh[d*P+i]);cols[o]=c[0];cols[o+1]=c[1];cols[o+2]=c[2];
+        if(i<P-1)idx.push(k*P+i,k*P+i+1);
+        const q=(k*P+i)*2*3;cpos[q]=X(i);cpos[q+1]=h;cpos[q+2]=z;cpos[q+3]=X(i);cpos[q+4]=-.02;cpos[q+5]=z;
+        if(i<P-1){const a=(k*P+i)*2,b=a+2;cidx.push(a,a+1,b,b,a+1,b+1);}}}
+    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));g.setAttribute('color',new THREE.BufferAttribute(cols,3));g.setIndex(idx);
+    group.add(new THREE.LineSegments(g,new THREE.LineBasicMaterial({vertexColors:true})));
+    const cg=new THREE.BufferGeometry();cg.setAttribute('position',new THREE.BufferAttribute(cpos,3));cg.setIndex(cidx);
+    group.add(new THREE.Mesh(cg,new THREE.MeshBasicMaterial({color:0x000000,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1})));
+  }else if(sty==='mesh'){
+    // triangulated mesh through the real data points: one vertex per column per day
+    const Q=NC,pos=new Float32Array(n*Q*3),cols=new Float32Array(n*Q*3),idx=[];
+    for(let k=0;k<n;k++){const d=d0+k,z=zOf(d,d0,n),dc=C.DAYRGB[d];
+      for(let j=0;j<Q;j++){const o=(k*Q+j)*3,hh=Hc[d*NC+j];pos[o]=-XW/2+(j+.5)/Q*XW;pos[o+1]=hh*HT;pos[o+2]=z;
+        let c;if(colm==='day')c=dc.map(v=>v/255);else if(colm==='white')c=[.86,.88,.93];else c=mag(.1+.9*hh);cols[o]=c[0];cols[o+1]=c[1];cols[o+2]=c[2];
+        if(k<n-1&&j<Q-1){const a=k*Q+j,b=a+Q;if((j+k)%2){idx.push(a,b,a+1,a+1,b,b+1);}else{idx.push(a,b,b+1,a,b+1,a+1);}}}}
+    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));g.setAttribute('color',new THREE.BufferAttribute(cols,3));g.setIndex(idx);g.computeVertexNormals();
+    const solid=new THREE.Mesh(g,new THREE.MeshPhongMaterial({vertexColors:true,flatShading:shd==='facets',shininess:34,specular:0x2a2a2a,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1}));
+    solid.castShadow=solid.receiveShadow=shw;group.add(solid);
+    if(edg!=='off'){const wireOp=Math.max(.04,Math.min(.45,26/Math.sqrt(n)))*(edg==='faint'?.4:1);
+      group.add(new THREE.Mesh(g,new THREE.MeshBasicMaterial({color:colm==='white'?0x30343c:0xffffff,wireframe:true,transparent:true,depthWrite:false,opacity:colm==='white'?(edg==='faint'?.35:.8):wireOp})));}
+  }else{
+    const pos=new Float32Array(n*P*3),cols=new Float32Array(n*P*3),idx=[];
+    for(let k=0;k<n;k++){const d=d0+k,z=zOf(d,d0,n),dc=C.DAYRGB[d];
+      for(let i=0;i<P;i++){const o=(k*P+i)*3,hh=Hh[d*P+i];pos[o]=X(i);pos[o+1]=hh*HT;pos[o+2]=z;
+        let c;if(colm==='day')c=dc.map(v=>v/255);else if(colm==='white')c=[.82,.84,.9];else c=mag(.12+.88*hh);cols[o]=c[0];cols[o+1]=c[1];cols[o+2]=c[2];
+        if(k<n-1&&i<P-1){const a=k*P+i,b=a+P;idx.push(a,b,a+1,a+1,b,b+1);}}}
+    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));g.setAttribute('color',new THREE.BufferAttribute(cols,3));g.setIndex(idx);g.computeVertexNormals();
+    const sm=new THREE.Mesh(g,new THREE.MeshPhongMaterial({vertexColors:true,flatShading:shd==='facets',shininess:30,specular:0x262626,side:THREE.DoubleSide}));sm.castShadow=sm.receiveShadow=shw;group.add(sm);
+  }
+  // floor frame
+  const fg=new THREE.BufferGeometry().setFromPoints([[-XW/2,-DEPTH/2],[XW/2,-DEPTH/2],[XW/2,DEPTH/2],[-XW/2,DEPTH/2],[-XW/2,-DEPTH/2]].map(([x,z])=>new THREE.Vector3(x,-.03,z)));
+  group.add(new THREE.Line(fg,new THREE.LineBasicMaterial({color:0x333333})));
+  makeLabels(d0,d1);setHL(-1);placeSun();floor.visible=shw&&sty!=='lines';$('shadebox').hidden=sty==='lines';
+  $('stv').textContent=C.dateText(d0).replace(/^\w+ /,'')+' – '+C.dateText(d1-1).replace(/^\w+ /,'');
+  $('hv').textContent=HT;$('dv').textContent=DEPTH;$('st').disabled=win==='all';
+}
+// labels along the left edge of the time axis
+let LB=[];
+function makeLabels(d0,d1){const box=$('labels');box.replaceChildren();LB=[];const n=d1-d0,months=n<=1100,days=n<=95;
+  for(let m=0;m<C.NM;m++){const d=C.mStart[m];if(d<d0||d>=d1)continue;const jan=m%12===0;if(!jan&&!months)continue;
+    const el=document.createElement('div');el.className='tl'+(jan?' y':'');el.textContent=jan?String(C.Y0+m/12):C.MON[m%12];box.appendChild(el);LB.push([el,new THREE.Vector3(-XW/2-.6,0,zOf(d,d0,n))]);}
+  if(days)for(let d=d0;d<d1;d++){if(C.dow(d)!==0)continue;const el=document.createElement('div');el.className='tl';el.style.fontSize='11px';el.textContent=C.dateText(d).split(' ').slice(1,3).join(' ');box.appendChild(el);LB.push([el,new THREE.Vector3(-XW/2-.6,0,zOf(d,d0,n))]);}
+  if(!LB.length||LB[0][1].z>-DEPTH/2+.5){const el=document.createElement('div');el.className='tl';el.textContent=C.dateText(d0).replace(/^\w+ /,'');box.appendChild(el);LB.unshift([el,new THREE.Vector3(-XW/2-.6,0,zOf(d0,d0,n))]);}
+}
+function placeLabels(){const w=innerWidth,h=innerHeight,v=new THREE.Vector3();for(const [el,p] of LB){v.copy(p).project(cam);const vis=v.z<1&&v.x>-1.1&&v.x<1.1&&v.y>-1.1&&v.y<1.1;el.hidden=!vis;if(vis){el.style.left=((v.x+1)/2*w)+'px';el.style.top=((1-v.y)/2*h)+'px';}}}
+// hover highlight
+let hov=-1;
+function setHL(d){if(hl){group.remove(hl);hl.geometry.dispose();hl=null;}hov=d;if(d<0)return;const [d0,d1]=range(),n=d1-d0,z=zOf(d,d0,n),pts=[];
+  for(let i=0;i<P;i++)pts.push(new THREE.Vector3(-XW/2+i/(P-1)*XW,Hh[d*P+i]*HT+.04,z));hl=new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),new THREE.LineBasicMaterial({color:0xff8a3d}));group.add(hl);}
+const ray=new THREE.Raycaster(),mouse=new THREE.Vector2();
+function pick(px,py){mouse.set(px/innerWidth*2-1,-(py/innerHeight)*2+1);ray.setFromCamera(mouse,cam);const [d0,d1]=range(),n=d1-d0;
+  let best=-1;for(const yh of [HT*.35,HT*.15,0]){const pl=new THREE.Plane(new THREE.Vector3(0,1,0),-yh),p=new THREE.Vector3();if(!ray.ray.intersectPlane(pl,p))continue;
+    if(Math.abs(p.x)>XW/2||Math.abs(p.z)>DEPTH/2)continue;best=d0+Math.max(0,Math.min(n-1,Math.floor((p.z+DEPTH/2)/DEPTH*n)));break;}
+  return best;}
+let down=null;
+cv.addEventListener('pointerdown',e=>{down=[e.clientX,e.clientY];hideTip();});
+cv.addEventListener('pointermove',e=>{if(e.buttons)return;if(e.pointerType!=='mouse')return;const d=pick(e.clientX,e.clientY);if(d!==hov)setHL(d);if(d<0){hideTip();return;}showTip(e.clientX,e.clientY,C.dateText(d),daySub(d),dayRows(d,4));});
+cv.addEventListener('pointerup',e=>{if(down&&Math.hypot(e.clientX-down[0],e.clientY-down[1])<6&&e.pointerType!=='mouse'){const d=pick(e.clientX,e.clientY);setHL(d);if(d>=0)showTip(e.clientX,e.clientY,C.dateText(d),daySub(d),dayRows(d,4));else hideTip();}down=null;});
+cv.addEventListener('pointerleave',()=>{setHL(-1);hideTip();});
+// camera presets
+function camTo(k){const D=Math.max(DEPTH,XW);const P_={classic:[0,DEPTH*.34+6,DEPTH*.5+XW*.9],side:[-(XW+DEPTH)*.95,HT*2+4,0],top:[0,(DEPTH+XW)*1.05,.01],low:[XW*.9,HT*.6+.8,DEPTH*.62]}[k];
+  const from=cam.position.clone(),to=new THREE.Vector3(...P_),t0=performance.now(),tf=ctl.target.clone(),tt=new THREE.Vector3(0,k==='low'?HT*.4:0,k==='classic'?-DEPTH*.08:0);
+  const step=now=>{const u=Math.min(1,(now-t0)/700),e=u<.5?4*u*u*u:1-(-2*u+2)**3/2;cam.position.lerpVectors(from,to,e);ctl.target.lerpVectors(tf,tt,e);if(u<1)requestAnimationFrame(step);};requestAnimationFrame(step);}
+document.querySelectorAll('[data-cam]').forEach(b=>b.onclick=()=>camTo(b.dataset.cam));
+function resize(){const w=innerWidth,h=innerHeight;renderer.setPixelRatio(Math.min(2,devicePixelRatio||1));renderer.setSize(w,h,false);cam.aspect=w/h;
+  cam.setViewOffset(w,h,w>900?-176:0,0,w,h);cam.updateProjectionMatrix();}
+addEventListener('resize',resize);
+function loop(){requestAnimationFrame(loop);if(spin){group.rotation.y+=.0025;}ctl.update();renderer.render(scene,cam);placeLabels();if(spin)for(const l of LB)l[0].hidden=true;}
+const STYL={lines:'Occluding lines, one per day, as in the pulsar print.',mesh:'Neighbouring days joined into triangles through the real data points, one vertex per column, lit by a movable sun that casts shadows, with optional triangle edges.',surface:'A smooth lit surface through finely interpolated ridges.'};
+segButtons('sty',v=>{sty=v;$('styl').textContent=STYL[v];build();});$('styl').textContent=STYL.mesh;segButtons('col',v=>{colm=v;build();});segButtons('shd',v=>{shd=v;build();});segButtons('edg',v=>{edg=v;build();});segButtons('shw',v=>{shw=v==='on';build();});
+$('az').oninput=e=>{AZ=+e.target.value;placeSun();};$('el').oninput=e=>{EL=+e.target.value;placeSun();};
+segButtons('win',v=>{win=v==='all'?'all':+v;build();});
+let bt=0;const later=()=>{clearTimeout(bt);bt=setTimeout(build,60);};
+$('st').oninput=e=>{start=+e.target.value;later();};$('ht').oninput=e=>{HT=+e.target.value;later();};$('dp').oninput=e=>{DEPTH=+e.target.value;later();};
+$('spin').onclick=()=>{spin=!spin;$('spin').textContent=spin?'Stop spinning':'Slow spin';if(!spin)group.rotation.y=0;};
+$('toggle').onclick=()=>{const m=$('panel').classList.toggle('min');$('toggle').textContent=m?'Show':'Hide';};
+resize();build();cam.position.set(XW*.95,DEPTH*.32+6,DEPTH*.62);ctl.target.set(0,0,0);loop();$('load').hidden=true;
+}
+</script>

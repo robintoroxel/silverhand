@@ -1,0 +1,98 @@
+<title>Spiral tower of loads</title>
+<meta name="claude:search" content="A rising, widening 3D spiral sculpture of twenty years of daily loads for 30 warehouse tables: a ribbon of 30 lanes winds upward one turn per year, so every month sits on the same side of the tower and seasons stack vertically. Block height shows load volume or deviation, colour shows load problems; orbit around it and hover a block to read the table and week.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE occasion: a spiral tower built from a pipeline's history
+   IDEA a helter-skelter / spiral ramp: one turn per year, 30 lanes wide, months fixed to compass directions
+   PICTURE the rising helix with a month ring at its foot and year marks on the ramp's outer edge
+   COLOUR black ground; quiet blue-grey blocks, problem colours; magma or diverging modes
+   TYPE Red Hat Display 800 + Red Hat Text
+   LAYOUT tower right of the panel; bottom sheet on phone */
+:root{--bg:#000;--acc:#ff8a3d}
+/*COMMON_CSS*/
+#gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#labels{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+.lb{position:absolute;font:700 13px "Red Hat Display",sans-serif;color:rgba(255,255,255,.75);white-space:nowrap;transform:translate(-50%,-50%)}
+.lb.yr{font:800 15px "Red Hat Display",sans-serif;color:#fff}
+.chips{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12.5px;color:var(--mute);margin-top:8px}.chips span{white-space:nowrap}.chips i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.lanes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;margin-top:6px;font-size:12px;color:var(--mute)}.lanes div{border-top:3px solid;padding-top:3px}
+</style>
+<canvas id="gl" aria-label="Helix sculpture of twenty years of loads"></canvas>
+<div id="labels"></div>
+<div id="load">Winding the helix…</div>
+<div id="tip" hidden></div>
+<aside class="panel" id="panel">
+  <button class="btn" id="toggle" type="button">Hide</button>
+  <h1>Spiral tower of loads</h1>
+  <p class="sub">A ribbon of 30 lanes, one per table, winds upward and outward one turn per year, like a spiral museum ramp. Every month sits on the same side of the tower, so Christmas breaks, summer dips and month-end loads stack on top of each other.</p>
+  <div class="more">
+    <div class="lanes"><div style="border-color:#6f86b8">Sources: inner lanes</div><div style="border-color:#8aa36a">Staging</div><div style="border-color:#b9895a">Marts: outer lanes</div></div>
+    <div class="lab">Blocks show</div>
+    <div class="seg" id="mode"><button data-v="prob" aria-pressed="false">Problems</button><button data-v="vol" aria-pressed="true">Volume</button><button data-v="dev" aria-pressed="false">Deviation</button></div>
+    <p class="lede" id="ml"></p>
+    <div class="chips" id="chips"></div>
+    <div class="lab"><span class="rl"><span>Block height</span><span id="hv"></span></span></div>
+    <input type="range" id="ht" min="0" max="8" step=".5" value="3">
+    <div class="lab">Motion</div>
+    <div class="seg" id="spin"><button data-v="on" aria-pressed="true">Orbit</button><button data-v="off" aria-pressed="false">Still</button></div>
+    <div class="bar"><button class="btn" id="whole" type="button">Whole tower</button><button class="btn" id="top" type="button">From above</button></div>
+    <p class="hint">From above, the tower becomes a spiral calendar of 20 rings with every month on its own compass bearing. Drag to orbit, scroll to zoom, hover a block for table and week. Synthetic data.</p>
+  </div>
+</aside>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+/*UI_JS*/
+/*ROWS_JS*/
+/*BARS_JS*/
+/*SCULPT_JS*/
+const {R,NT,NW,WV,WD,WS,WP}=SC,WPY=365.2425/7,PITCH=10,R0=30,LW=.5,LG=1.6,RING=18;
+// the ramp widens by one ribbon per turn: a cone, like a spiral museum ramp; seen from above it is a 20-ring spiral calendar
+const laneOff=t=>(t+R.T[t].l*LG)*LW,laneR=(t,w)=>R0+w/WPY*RING+laneOff(t),TOPY=PITCH*NW/WPY,RW=laneOff(NT-1)+LW;
+const thOf=w=>-w/WPY*Math.PI*2+Math.PI/2,yOf=w=>w/WPY*PITCH-TOPY/2;
+let mode='vol',AMP=3;
+const S=SC.setup($('gl'),{bg:0x000000});const {scene,cam,ctl}=S;ctl.autoRotate=true;
+const mat=new THREE.MeshPhongMaterial({vertexColors:true,flatShading:true,side:THREE.DoubleSide,shininess:16});
+let mesh=null;
+function cell(t,w){const i=t*NW+w,v=WV[i];if(v!==v)return null;let h,c;
+  if(mode==='dev'){const d=Math.max(-1,Math.min(1,WD[i]*1.4));h=d*AMP;c=lerpC(DIVS,.5+d/2);}
+  else{h=(.08+v)*AMP;c=mode==='vol'?lerpC(MAGS,.1+.9*v):WS[i]>.5?SC.patCol(WP[i],WS[i]/6):lerpC([[40,43,56],[96,105,134]],v);}
+  return {h,c};}
+function build(){if(mesh){scene.remove(mesh);mesh.geometry.dispose();}
+  const pos=[],col=[],idx=[];let n=0;const P=(th,r,y,c)=>{pos.push(Math.cos(th)*r,y,Math.sin(th)*r);col.push(c[0],c[1],c[2]);return n++;};
+  for(let t=0;t<NT;t++){let prev=null;
+    for(let w=0;w<NW;w++){const k=cell(t,w);if(!k){prev=null;continue;}const t0=thOf(w),t1=thOf(w+1),y0=yOf(w),y1=yOf(w+1),dk=k.c.map(x=>x*.5),r0=laneR(t,w),r1=r0+LW*.9,q0=laneR(t,w+1),q1=q0+LW*.9;
+      const a=P(t0,r0,y0+k.h,k.c),b=P(t0,r1,y0+k.h,k.c),c=P(t1,q1,y1+k.h,k.c),d=P(t1,q0,y1+k.h,k.c);idx.push(a,b,c,a,c,d);
+      const a0=P(t0,r0,y0-.25,dk),b0=P(t0,r1,y0-.25,dk),c0=P(t1,q1,y1-.25,dk),d0=P(t1,q0,y1-.25,dk);idx.push(a0,a,d,a0,d,d0,b0,c,b,b0,c0,c);
+      if(prev)idx.push(prev.d,prev.c,b,prev.d,b,a);prev={c,d};}}
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('color',new THREE.Float32BufferAttribute(col,3));g.setIndex(idx);
+  mesh=new THREE.Mesh(g,mat);scene.add(mesh);legend();$('hv').textContent=AMP;}
+// central spine and month compass at the foot
+const spine=new THREE.Mesh(new THREE.CylinderGeometry(R0*.6,R0*.6,TOPY+6,64,1,true),new THREE.MeshPhongMaterial({color:0x101219,side:THREE.DoubleSide}));scene.add(spine);
+const LB=makeLabeler($('labels'),cam);
+for(let m=0;m<12;m++){const w=R.dayOf(2023,m,15)/7-R.dayOf(2023,0,1)/7,th=thOf(w),rr=R0+R.NY*RING+RW+10;LB.add('free',R.MON[m],[Math.cos(th)*rr,TOPY/2+4,Math.sin(th)*rr]);}
+for(let y=0;y<R.NY;y++){const w=R.dayOf(R.Y0+y,0,1)/7,th=thOf(w),rr=laneR(NT-1,w)+3;LB.add('yr',String(R.Y0+y),[Math.cos(th)*rr,yOf(w)+1,Math.sin(th)*rr]);}
+S.onFrame(()=>LB.place());
+function legend(){const ch=$('chips');ch.replaceChildren();const add=(c,t)=>{const s=document.createElement('span'),i=document.createElement('i');i.style.background=c;s.append(i,document.createTextNode(t));ch.appendChild(s);};
+  $('ml').textContent=mode==='dev'?'Block height and colour: how far the week’s loads were from the usual; blocks sink below the ramp when loads fell short.':mode==='vol'?'Block height and colour: the week’s load volume, each table on its own log scale.':'Block height: load volume. Colour: the week’s worst load problem, brighter when more severe.';
+  if(mode==='prob')[1,3,2,4,5,7].forEach(p=>add(R.PC[p],R.PN[p]));else if(mode==='vol'){add('#2b0f4c','few rows');add('#fde7a0','many rows');}else{add('#2f6eff','fewer than usual');add('#ffd65a','more than usual');}}
+// hover
+const ray=new THREE.Raycaster(),mv=new THREE.Vector2();let lastT=0;
+$('gl').addEventListener('pointermove',e=>{if(e.buttons||e.pointerType!=='mouse')return;const now=performance.now();if(now-lastT<60)return;lastT=now;
+  mv.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);ray.setFromCamera(mv,cam);const hit=mesh&&ray.intersectObject(mesh)[0];if(!hit){hideTip();return;}
+  const p=hit.point,r=Math.hypot(p.x,p.z);let th=Math.atan2(p.z,p.x),f=(Math.PI/2-th)/(Math.PI*2);f-=Math.floor(f);
+  let w=-1,t=-1;for(let k=0;k<R.NY+1&&w<0;k++){const ww=(k+f)*WPY,off=r-(R0+(k+f)*RING);if(off<-.2||off>RW+.2)continue;w=Math.max(0,Math.min(NW-1,Math.floor(ww)));for(let i=0;i<NT;i++){const o=laneOff(i);if(off>=o-.1&&off<=o+LW*.9+.1)t=i;}}
+  if(w<0||t<0){hideTip();return;}
+  const i=t*NW+w,T=R.T[t],v=WV[i];
+  showTip(e.clientX,e.clientY,T.n,SC.weekTxt(w)+' · '+['source','staging','mart'][T.l],[['Load volume',v===v?'p'+Math.round(v*100)+' of its range':'not live yet'],['Problems',WS[i]>0?R.PN[WP[i]]+(SC.WX[i]>=0?' on '+R.dateTxt(SC.WX[i]).split(' ').slice(0,3).join(' '):''):'none']]);});
+$('gl').addEventListener('pointerleave',hideTip);
+segButtons('mode',v=>{mode=v;build();});segButtons('spin',v=>{ctl.autoRotate=v==='on';});
+let bt=0;$('ht').oninput=e=>{AMP=+e.target.value;$('hv').textContent=AMP;clearTimeout(bt);bt=setTimeout(build,60);};
+$('whole').onclick=()=>flyCam(cam,ctl,[640,340,800],[0,0,0]);$('top').onclick=()=>flyCam(cam,ctl,[0,1350,.01],[0,0,0]);
+$('toggle').onclick=()=>{const m=$('panel').classList.toggle('min');$('toggle').textContent=m?'Show':'Hide';};
+build();cam.position.set(640,340,800);ctl.target.set(0,0,0);$('load').hidden=true;
+}
+</script>

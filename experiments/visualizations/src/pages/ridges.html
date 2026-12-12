@@ -1,0 +1,112 @@
+<title>Ten years of ridgelines</title>
+<meta name="claude:search" content="Ten years of synthetic business days drawn as 3,653 stacked ridgelines, one line per day across 68 data columns, in the style of the pulsar plot on a famous album cover. Scroll down through the years, change line spacing and height, and hover a line to read that day. Black page with white or coloured lines and a colour minimap of the decade.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE occasion: a print of 1970 pulsar plots made of business days
+   IDEA stacked occluding ridgelines, back to front, one per day
+   PICTURE the full-height ridge stack with year and month marks and a colour minimap
+   COLOUR pure black, white lines, optional OKLab day colour, orange accent for the hovered day
+   TYPE Red Hat Display 800 + Red Hat Text
+   LAYOUT ridge stack right of the floating panel; minimap strip on the far right */
+:root{--bg:#000;--acc:#ff8a3d}
+/*COMMON_CSS*/
+.years{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
+.years .btn{padding:7px 2px;font-size:13px}
+</style>
+<canvas class="stage" id="cv" aria-label="Stacked ridgelines, one per day"></canvas>
+<div id="load">Drawing 3,653 ridgelines…</div>
+<div id="tip" hidden></div>
+<aside class="panel" id="panel">
+  <button class="btn" id="toggle" type="button">Hide</button>
+  <h1>Ten years of ridgelines</h1>
+  <p class="sub">Every line is one day. Its shape runs across all 68 columns, ordered so related columns sit side by side, and its height is that column's quantile. Busy days rise as peaks, missing data lies flat.</p>
+  <div class="more">
+    <div class="lab">Lines</div>
+    <div class="seg" id="col"><button data-v="white" aria-pressed="true">White</button><button data-v="day" aria-pressed="false">Day colour</button><button data-v="anom" aria-pressed="false">Unusual</button></div>
+    <div class="lab"><span class="rl"><span>Spacing between days</span><span id="spv"></span></span></div>
+    <input type="range" id="sp" min="1" max="18" step=".5" value="4">
+    <div class="lab"><span class="rl"><span>Height of ridges</span><span id="amv"></span></span></div>
+    <input type="range" id="am" min="10" max="220" step="2" value="70">
+    <div class="lab">Jump to</div>
+    <div class="years" id="years"></div>
+    <p class="hint">Scroll or drag to move through time, pinch or hold Ctrl and scroll to change spacing. Click the colour strip on the right to jump. Synthetic data, 2016 to 2025.</p>
+  </div>
+</aside>
+<script>
+{
+/*CORE_JS*/
+const C=CORE,P=150,NC=C.NC;
+const ord=[...Array(NC).keys()].sort((a,b)=>Math.atan2(C.PCV[1][a],C.PCV[0][a])-Math.atan2(C.PCV[1][b],C.PCV[0][b]));
+const Hh=new Float32Array(C.ND*P);
+for(let d=0;d<C.ND;d++){const z=ord.map(c=>{const v=C.Z[d*NC+c];return v===v?Math.max(0,Math.min(1.3,(v+2.3)/4.6)):0;});
+  for(let i=0;i<P;i++){const u=i/(P-1),x=u*(NC-1),j=Math.min(NC-2,Math.floor(x)),f=x-j,w=(1-Math.cos(Math.PI*f))/2,tap=Math.sin(Math.PI*u)**1.4;
+    Hh[d*P+i]=tap*((z[j]*(1-w)+z[j+1]*w)**1.6);}}
+const prob=new Uint8Array(C.ND);for(let d=0;d<C.ND;d++)for(let c=0;c<NC;c++){const f=C.flag[d*NC+c];if(f>1&&f<5){prob[d]=1;break;}}
+const cv=$('cv'),ctx=cv.getContext('2d');let vw=0,vh=0,dpr=1,off=0,sp=4,amp=70,colm='white',hov=-1,need=false;
+const geo=()=>{const pl=vw>900?372:16,x0=pl+(vw>600?78:44),x1=vw-(vw>600?64:40);return {x0,x1,top:24};};
+const ask=()=>{if(!need){need=true;requestAnimationFrame(draw);}};
+function resize(){dpr=Math.min(2,devicePixelRatio||1);vw=innerWidth;vh=innerHeight;cv.width=vw*dpr;cv.height=vh*dpr;ask();}
+const clampOff=()=>{off=Math.max(-amp/sp,Math.min(C.ND-(vh-60)/sp,off));};
+function draw(){
+  need=false;ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle='#000';ctx.fillRect(0,0,vw,vh);
+  const {x0,x1,top}=geo(),W=x1-x0,dx=W/(P-1),reach=amp*1.6;
+  const d0=Math.max(0,Math.floor(off-reach/sp)),d1=Math.min(C.ND-1,Math.ceil(off+(vh-top)/sp));
+  const lw=sp<2?.6:sp<4?.9:1.25;
+  for(let d=d0;d<=d1;d++){
+    const yb=top+(d-off)*sp+amp;
+    ctx.beginPath();ctx.moveTo(x0-6,yb);for(let i=0;i<P;i++)ctx.lineTo(x0+i*dx,yb-amp*Hh[d*P+i]);ctx.lineTo(x1+6,yb);
+    ctx.fillStyle='#000';ctx.fill();
+    ctx.lineWidth=d===hov?2.4:lw;
+    ctx.strokeStyle=d===hov?'#ff8a3d':colm==='day'?C.DAYCOL[d]:colm==='anom'?C.RAMP[Math.round(40+C.ANOM[d]*215)]:'#f2f2f2';ctx.stroke();
+  }
+  // month / year labels
+  ctx.textBaseline='middle';ctx.lineJoin='round';
+  for(let m=0;m<C.NM;m++){const d=C.mStart[m],y=top+(d-off)*sp+amp;if(y<-20||y>vh+20)continue;
+    const jan=m%12===0,big=jan?String(C.Y0+m/12):C.MON[m%12];
+    if(!jan&&sp*30<16)continue;
+    ctx.textAlign='right';ctx.font=(jan?'800 18px':'600 13px')+' "Red Hat Display",sans-serif';ctx.fillStyle=jan?'#fff':'rgba(255,255,255,.55)';ctx.fillText(big,x0-14,y);
+    ctx.fillStyle='rgba(255,255,255,'+(jan?.5:.22)+')';ctx.fillRect(x0-10,y,jan?8:5,1);}
+  // problem / holiday ticks on the right
+  for(let d=d0;d<=d1;d++){const y=top+(d-off)*sp+amp;if(prob[d]){ctx.fillStyle='#ff3b6b';ctx.fillRect(x1+10,y-Math.max(.5,sp/2-.5),6,Math.max(1,sp-1));}if(C.HOL[d]){ctx.fillStyle='#fff';ctx.fillRect(x1+18,y-Math.max(.5,sp/2-.5),4,Math.max(1,sp-1));}}
+  // minimap
+  const mx=vw-(vw>600?26:16),mh=vh-48,my=24;
+  for(let i=0;i<mh;i++){const d=Math.floor(i/mh*C.ND);ctx.fillStyle=C.DAYCOL[d];ctx.fillRect(mx,my+i,10,1.2);}
+  const a=Math.max(0,off)/C.ND*mh,b=Math.min(C.ND,off+(vh-top)/sp)/C.ND*mh;ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.strokeRect(mx-2.5,my+a,15,Math.max(3,b-a));
+  if(hov>=0){const y=my+hov/C.ND*mh;ctx.fillStyle='#ff8a3d';ctx.fillRect(mx-5,y-1,20,2);}
+  $('spv').textContent=sp+' px';$('amv').textContent=amp+' px';
+}
+function pickDay(px,py){const {x0,x1,top}=geo();if(px<x0||px>x1)return -1;const i=Math.round((px-x0)/(x1-x0)*(P-1)),reach=amp*1.6;
+  const dTop=Math.floor((py-top-amp)/sp+off);
+  for(let d=Math.min(C.ND-1,Math.floor(dTop+reach/sp)+1);d>=Math.max(0,dTop);d--){const yb=top+(d-off)*sp+amp;if(yb<py)break;if(yb-amp*Hh[d*P+i]<=py+1)return d;}
+  return Math.max(0,Math.min(C.ND-1,Math.ceil((py-top-amp)/sp+off)));}
+function hover(px,py){
+  const mx=vw-(vw>600?26:16);if(px>=mx-6){hov=-1;hideTip();ask();return;}
+  const d=pickDay(px,py);hov=d;ask();if(d<0){hideTip();return;}
+  showTip(px,py,C.dateText(d),daySub(d),dayRows(d,4));}
+// interaction
+const pts=new Map();let pinch=null,moved=0;
+cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);moved=0;cv.classList.add('drag');
+  if(pts.size===2){const [a,b]=[...pts.values()];pinch=Math.abs(a[1]-b[1])+1;}
+  const mx=vw-(vw>600?26:16);if(e.clientX>=mx-6){jumpMini(e.clientY);}});
+cv.addEventListener('pointermove',e=>{if(!pts.has(e.pointerId)){if(e.pointerType==='mouse')hover(e.clientX,e.clientY);return;}
+  const p=pts.get(e.pointerId),dy=e.clientY-p[1];pts.set(e.pointerId,[e.clientX,e.clientY]);moved+=Math.abs(dy);
+  const mx=vw-(vw>600?26:16);if(p[0]>=mx-6){jumpMini(e.clientY);return;}
+  if(pts.size===1){off-=dy/sp;clampOff();hideTip();ask();}
+  else if(pinch){const [a,b]=[...pts.values()],d=Math.abs(a[1]-b[1])+1;setSp(sp*d/pinch,e.clientY);pinch=d;}});
+const up=e=>{pts.delete(e.pointerId);if(pts.size<2)pinch=null;if(!pts.size)cv.classList.remove('drag');if(e.type==='pointerup'&&moved<6&&e.pointerType!=='mouse')hover(e.clientX,e.clientY);};
+cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);cv.addEventListener('pointerleave',()=>{hov=-1;hideTip();ask();});
+cv.addEventListener('wheel',e=>{e.preventDefault();const k=e.deltaMode===1?30:e.deltaMode===2?vh:1;if(e.ctrlKey)setSp(sp*Math.exp(-e.deltaY*k*.004),e.clientY);else{off+=e.deltaY*k/sp;clampOff();ask();}hideTip();},{passive:false});
+function setSp(v,py){const {top}=geo(),anchor=(py-top-amp)/sp+off;sp=Math.round(Math.max(1,Math.min(18,v))*2)/2;off=anchor-(py-top-amp)/sp;clampOff();$('sp').value=sp;ask();}
+function jumpMini(py){const mh=vh-48,d=(py-24)/mh*C.ND;off=d-(vh/2)/sp;clampOff();ask();}
+$('sp').oninput=e=>setSp(+e.target.value,vh/2);$('am').oninput=e=>{amp=+e.target.value;clampOff();ask();};
+segButtons('col',v=>{colm=v;ask();});
+$('years').innerHTML=Array.from({length:C.NY},(_,i)=>'<button class="btn" type="button" data-y="'+i+'">'+(C.Y0+i)+'</button>').join('');
+document.querySelectorAll('#years button').forEach(b=>b.onclick=()=>{off=C.yStart(+b.dataset.y)-2;clampOff();ask();});
+$('toggle').onclick=()=>{const m=$('panel').classList.toggle('min');$('toggle').textContent=m?'Show':'Hide';};
+addEventListener('resize',resize);
+addEventListener('keydown',e=>{if(/INPUT|SELECT/.test(e.target.tagName))return;const k={ArrowDown:30,ArrowUp:-30,PageDown:vh*.8,PageUp:-vh*.8}[e.key];if(k){off+=k/sp;clampOff();ask();}});
+resize();off=-amp/sp;ask();$('load').hidden=true;
+}
+</script>

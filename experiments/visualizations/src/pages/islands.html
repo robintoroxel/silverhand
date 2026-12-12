@@ -1,0 +1,257 @@
+<title>An honest archipelago</title>
+<meta name="claude:search" content="A map of ten years of synthetic business days where every island is a real group of similar days, found by community detection on a nearest-neighbour graph after removing long-term trends. Each island is named from what its days have in common and comes with evidence: size, weekday mix, when in the decade it occurs, the columns that set it apart and how cleanly it separates. Pan, zoom, change the level of detail and compare with the trend left in.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:ital,wght@0,700;0,800;1,700&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work with an atlas look: every island must be defensible
+   IDEA a nautical chart whose islands are clusters, each with a survey card
+   PICTURE the shaded archipelago, islands tinted by group, named at their peaks; cards with evidence
+   COLOUR deep sea #06141f, one categorical tint per island, white names, sand shores
+   TYPE Red Hat Display 800 (italic island names) + Red Hat Text
+   LAYOUT map fills the screen right of a wider panel holding controls and island cards; bottom sheet on phone */
+:root{--bg:#06141f;--acc:#f2c14e}
+/*COMMON_CSS*/
+.panel{width:360px}
+.how{font-size:13px;color:var(--mute);background:rgba(255,255,255,.05);border-radius:10px;padding:10px 12px;margin-top:12px}
+.how b{color:var(--ink);font-weight:600}
+.card{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:8px;cursor:pointer;background:rgba(255,255,255,.02)}
+.card:hover,.card.on{background:rgba(255,255,255,.08)}
+.card h3{margin:0;font:700 15px "Red Hat Display",sans-serif;display:flex;justify-content:space-between;gap:8px}
+.card h3 span:last-child{white-space:nowrap;color:var(--mute);font:500 13px "Red Hat Text",sans-serif}
+.card .why{font-size:13px;color:var(--mute);margin:4px 0 6px}
+.card .why b{color:var(--ink);font-weight:600}
+.ev{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;align-items:end}
+.wk{display:flex;gap:2px;align-items:flex-end;height:26px}
+.wk i{display:block;width:7px;background:var(--mute);border-radius:1px}
+.wkl{display:flex;gap:2px;font-size:9px;color:var(--mute)}.wkl span{width:7px;text-align:center}
+.tl canvas{width:100%;height:14px;display:block;border-radius:3px;background:rgba(255,255,255,.05)}
+.tll{display:flex;justify-content:space-between;font-size:10px;color:var(--mute)}
+.coh{font-size:12px;color:var(--mute);margin-top:4px}
+#busy{position:fixed;right:16px;bottom:16px;background:var(--glass);border:1px solid var(--line);border-radius:999px;padding:8px 14px;font-size:13px}
+</style>
+<canvas class="stage" id="cv" aria-label="Archipelago of day clusters"></canvas>
+<div id="load">Surveying 3,653 days…</div>
+<div id="busy" hidden>Recomputing…</div>
+<div id="tip" hidden></div>
+<aside class="panel" id="panel">
+  <button class="btn" id="toggle" type="button">Hide</button>
+  <h1>An honest archipelago</h1>
+  <p class="sub">Every island is a group of days that really are alike, named after what they have in common. Click an island card to see the evidence on the map.</p>
+  <div class="more">
+    <div class="how"><b>How it is made.</b> Long-term trends are removed first, so days are compared by how they behave, not by which year they fall in. Each day's 15 most similar days are found across all 68 columns, and groups are found by community detection on that network, before anything is drawn. <b>Island size</b> is the number of days. <b>Distances between islands mean nothing</b>; within an island, neighbours are similar. Days that fit no group stay in the sea.</div>
+    <div class="lab">Compare days by</div>
+    <div class="seg" id="trend"><button data-v="on" aria-pressed="true">Behaviour (trend removed)</button><button data-v="off" aria-pressed="false">Raw values</button></div>
+    <div class="lab"><span class="rl"><span>Level of detail</span><span id="gv"></span></span></div>
+    <input type="range" id="gm" min=".3" max="2.2" step=".1" value=".8">
+    <div class="lab">Dots</div>
+    <div class="seg" id="dots"><button data-v="island" aria-pressed="true">Island</button><button data-v="wd" aria-pressed="false">Weekday</button><button data-v="year" aria-pressed="false">Year</button><button data-v="off" aria-pressed="false">Off</button></div>
+    <div class="keys" id="keys" style="display:flex;flex-wrap:wrap;gap:4px 10px;font-size:12.5px;color:var(--mute);margin-top:8px"></div>
+    <div class="lab" id="nisl"></div>
+    <div id="cards"></div>
+    <div class="bar"><button class="btn" id="reset" type="button">Whole map</button></div>
+    <p class="hint">Scroll or pinch to zoom, drag to pan, hover a dot to read the day. Synthetic data, 2016 to 2025; the layout is a small UMAP-style embedding and the groups come from Louvain community detection, both computed in your browser.</p>
+  </div>
+</aside>
+<script>
+{
+/*CORE_JS*/
+const C=CORE,N=C.ND,NC=C.NC,NF=NC+1,PD=10,KN=15;
+let TREND=true,GAMMA=.8,dotm='island',sel=-1,hov=-1;
+// ---------- feature matrix ----------
+let F=null,S=null;
+function features(){
+  F=new Float32Array(N*NF);
+  const col=(get,out,scale)=>{const x=new Float32Array(N),ok=new Uint8Array(N);for(let d=0;d<N;d++){const v=get(d);ok[d]=v===v;x[d]=v===v?v:0;}
+    if(TREND){const ps=new Float64Array(N+1),pn=new Float64Array(N+1);for(let d=0;d<N;d++){ps[d+1]=ps[d]+x[d];pn[d+1]=pn[d]+ok[d];}
+      for(let d=0;d<N;d++){const a=Math.max(0,d-45),b=Math.min(N,d+46),n=pn[b]-pn[a];F[d*NF+out]=ok[d]&&n?(x[d]-(ps[b]-ps[a])/n)*scale:0;}}
+    else{let m=0,n=0;for(let d=0;d<N;d++)if(ok[d]){m+=x[d];n++;}m/=n||1;for(let d=0;d<N;d++)F[d*NF+out]=ok[d]?(x[d]-m)*scale:0;}};
+  for(let c=0;c<NC;c++)col(d=>C.Z[d*NC+c],c,1);
+  col(d=>C.MISS[d],NC,.35);
+  // PCA via covariance + power iteration
+  const M=NF,Cv=new Float64Array(M*M);for(let d=0;d<N;d++){const o=d*M;for(let a=0;a<M;a++){const fa=F[o+a];for(let b=a;b<M;b++)Cv[a*M+b]+=fa*F[o+b];}}
+  for(let a=0;a<M;a++)for(let b=0;b<a;b++)Cv[a*M+b]=Cv[b*M+a];
+  const vecs=[];for(let k=0;k<PD;k++){let v=new Float64Array(M).map((_,i)=>1+.3*Math.sin(i*(k+1)*1.3+k));
+    for(let it=0;it<70;it++){const w=new Float64Array(M);for(let i=0;i<M;i++){let s=0;for(let j=0;j<M;j++)s+=Cv[i*M+j]*v[j];w[i]=s;}
+      for(const u of vecs){let q=0;for(let i=0;i<M;i++)q+=w[i]*u[i];for(let i=0;i<M;i++)w[i]-=q*u[i];}
+      let nn=0;for(let i=0;i<M;i++)nn+=w[i]*w[i];nn=Math.sqrt(nn)||1;for(let i=0;i<M;i++)w[i]/=nn;v=w;}vecs.push(v);}
+  S=new Float32Array(N*PD);for(let d=0;d<N;d++)for(let k=0;k<PD;k++){let s=0;for(let c=0;c<M;c++)s+=vecs[k][c]*F[d*M+c];S[d*PD+k]=s;}
+}
+// ---------- kNN graph ----------
+let nbI,nbD,ADJ,EA,EB,EW;
+function graph(){
+  nbI=new Int32Array(N*KN);nbD=new Float32Array(N*KN);
+  for(let i=0;i<N;i++){const bi=new Int32Array(KN).fill(-1),bd=new Float32Array(KN).fill(1e9);
+    for(let j=0;j<N;j++){if(j===i)continue;let s=0;for(let k=0;k<PD;k++){const q=S[i*PD+k]-S[j*PD+k];s+=q*q;}
+      if(s<bd[KN-1]){let p=KN-1;while(p>0&&bd[p-1]>s){bd[p]=bd[p-1];bi[p]=bi[p-1];p--;}bd[p]=s;bi[p]=j;}}
+    for(let k=0;k<KN;k++){nbI[i*KN+k]=bi[k];nbD[i*KN+k]=Math.sqrt(bd[k]);}}
+  const W=new Map();
+  for(let i=0;i<N;i++){const rho=nbD[i*KN];let sg=0;for(let k=0;k<KN;k++)sg+=nbD[i*KN+k]-rho;sg=sg/KN||1;
+    for(let k=0;k<KN;k++){const j=nbI[i*KN+k],w=Math.exp(-(nbD[i*KN+k]-rho)/sg),key=i<j?i*N+j:j*N+i,o=W.get(key)||0;W.set(key,o+w-o*w);}}
+  EA=[];EB=[];EW=[];ADJ=Array.from({length:N},()=>[]);
+  W.forEach((w,key)=>{const a=Math.floor(key/N),b=key%N;EA.push(a);EB.push(b);EW.push(w);ADJ[a].push([b,w]);ADJ[b].push([a,w]);});
+}
+// ---------- Louvain community detection ----------
+function louvain(gamma){
+  let n=N,nbr=ADJ.map(l=>l.slice()),self=new Float64Array(N),lab=Int32Array.from({length:N},(_,i)=>i);
+  let sd=12345;const rr=()=>(sd=sd*16807%2147483647)/2147483647;
+  for(let level=0;level<12;level++){
+    const k=new Float64Array(n);let m2=0;for(let i=0;i<n;i++){let s=2*self[i];for(const [,w] of nbr[i])s+=w;k[i]=s;m2+=s;}
+    const c=Int32Array.from({length:n},(_,i)=>i),tot=Float64Array.from(k);
+    const order=[...Array(n).keys()];for(let i=n-1;i>0;i--){const j=Math.floor(rr()*(i+1));[order[i],order[j]]=[order[j],order[i]];}
+    let any=false;
+    for(let pass=0;pass<30;pass++){let moved=0;
+      for(const i of order){const ci=c[i],ws=new Map();for(const [j,w] of nbr[i])ws.set(c[j],(ws.get(c[j])||0)+w);
+        tot[ci]-=k[i];let best=ci,bg=(ws.get(ci)||0)-gamma*tot[ci]*k[i]/m2;
+        ws.forEach((w,cc)=>{const g=w-gamma*tot[cc]*k[i]/m2;if(g>bg+1e-12){bg=g;best=cc;}});
+        c[i]=best;tot[best]+=k[i];if(best!==ci){moved++;any=true;}}
+      if(!moved)break;}
+    const ren=new Map();for(let i=0;i<n;i++)if(!ren.has(c[i]))ren.set(c[i],ren.size);
+    const n2=ren.size;for(let o=0;o<N;o++)lab[o]=ren.get(c[lab[o]]);
+    if(!any||n2===n)break;
+    const s2=new Float64Array(n2),mp=Array.from({length:n2},()=>new Map());
+    for(let i=0;i<n;i++){const a=ren.get(c[i]);s2[a]+=self[i];for(const [j,w] of nbr[i]){const b=ren.get(c[j]);if(a===b)s2[a]+=w/2;else mp[a].set(b,(mp[a].get(b)||0)+w);}}
+    n=n2;self=s2;nbr=mp.map(m=>[...m.entries()]);
+  }
+  return lab;
+}
+// ---------- layout (UMAP-style SGD) ----------
+const Y=new Float32Array(N*2);
+function layout(){let sd=7;const rr=()=>(sd=sd*16807%2147483647)/2147483647;
+  let m0=0,m1=0;for(let i=0;i<N;i++){m0=Math.max(m0,Math.abs(S[i*PD]));m1=Math.max(m1,Math.abs(S[i*PD+1]));}
+  for(let i=0;i<N;i++){Y[i*2]=S[i*PD]/m0*10+(rr()-.5)*.5;Y[i*2+1]=S[i*PD+1]/m1*10+(rr()-.5)*.5;}
+  const A=1.577,B=.895,E=280,clip=v=>v>4?4:v<-4?-4:v,NE=EA.length;
+  for(let ep=0;ep<E;ep++){const al=1-ep/E;
+    for(let q=0;q<NE;q++){if(rr()>EW[q])continue;const i=EA[q],j=EB[q];let dx=Y[i*2]-Y[j*2],dy=Y[i*2+1]-Y[j*2+1],d2=dx*dx+dy*dy;
+      if(d2>0){const c=-2*A*B*d2**(B-1)/(1+A*d2**B);const gx=clip(c*dx)*al,gy=clip(c*dy)*al;Y[i*2]+=gx;Y[i*2+1]+=gy;Y[j*2]-=gx;Y[j*2+1]-=gy;}
+      for(let s=0;s<4;s++){const k=Math.floor(rr()*N);if(k===i)continue;dx=Y[i*2]-Y[k*2];dy=Y[i*2+1]-Y[k*2+1];d2=dx*dx+dy*dy;const c=2*B/((.001+d2)*(1+A*d2**B));Y[i*2]+=clip(c*dx)*al;Y[i*2+1]+=clip(c*dy)*al;}}}
+}
+// ---------- describe islands ----------
+const PAL=['#f2c14e','#5fb3f0','#f0776c','#7ed99a','#c58cf2','#f2a65a','#4fd1c5','#f27fb6','#a3c94f','#8a9cf7','#e3a3d0','#d4b483','#6fe0d0','#ff9f8a','#b8e06a','#9fb4ff'];
+let LAB=null,ISL=[];
+const tname=t=>t.replace(/_/g,' ');
+function describe(raw){
+  const cnt=new Map();for(let d=0;d<N;d++)cnt.set(raw[d],(cnt.get(raw[d])||0)+1);
+  const minSz=Math.max(18,Math.round(N*.006)),big=[...cnt.entries()].filter(([,n])=>n>=minSz).sort((a,b)=>b[1]-a[1]);
+  const id=new Map();big.forEach(([c],i)=>id.set(c,i));LAB=new Int32Array(N);for(let d=0;d<N;d++)LAB[d]=id.has(raw[d])?id.get(raw[d]):-1;
+  const gm=new Float64Array(NC);for(let d=0;d<N;d++)for(let c=0;c<NC;c++)gm[c]+=F[d*NF+c]/N;const gw=Array.from({length:7},()=>new Float64Array(NC)),gn=new Float64Array(7);for(let d=0;d<N;d++){const w=C.dow(d);gn[w]++;for(let c=0;c<NC;c++)gw[w][c]+=F[d*NF+c];}for(let w=0;w<7;w++)for(let c=0;c<NC;c++)gw[w][c]/=gn[w]||1;
+  let gMiss=0;for(let d=0;d<N;d++)gMiss+=C.MISS[d]/N;
+  ISL=big.map(([,n],i)=>{
+    const days=[];for(let d=0;d<N;d++)if(LAB[d]===i)days.push(d);
+    const wd=new Array(7).fill(0);let hol=0,xmas=0,miss=0,brk=0,stk=0,coh=0;const mc=new Float64Array(NC);
+    for(const d of days){const w=C.dow(d);wd[w]++;if(C.HOL[d])hol++;const doy=d-C.yStart(Math.floor(C.dMon[d]/12));if(doy>=355||doy<=1)xmas++;miss+=C.MISS[d];
+      let b=0,s=0;for(let c=0;c<NC;c++){const f=C.flag[d*NC+c];if(f===2||f===3)b=1;if(f===4)s=1;mc[c]+=F[d*NF+c];}brk+=b;stk+=s;
+      let same=0;for(let k=0;k<KN;k++)if(LAB[nbI[d*KN+k]]===i)same++;coh+=same/KN;}
+    const L=days.length,dif=[...mc].map((v,c)=>{let e=0;for(let w=0;w<7;w++)e+=wd[w]/L*gw[w][c];return [c,v/L-e];}).sort((a,b)=>b[1]-a[1]);
+    const hi=dif.slice(0,3).filter(x=>x[1]>.25),lo=dif.slice(-3).reverse().filter(x=>x[1]<-.25);
+    const wkend=(wd[5]+wd[6])/L,wkday=1-wkend,top=wd.indexOf(Math.max(...wd)),topSh=wd[top]/L;
+    let name;
+    if(hol/L>=.4)name=xmas/L>=.4?'Christmas and New Year':'Public holidays';
+    else if(miss/L>=gMiss+5&&miss/L>=2*gMiss)name='Outage days';
+    else if(brk/L>=.6)name='Broken loads';
+    else if(wkend>=.7)name=wd[5]/L>.6?'Saturdays':wd[6]/L>.6?'Sundays':'Weekends';
+    else if(wkday>=.8)name=topSh>=.5?C.DOW[top].replace(/^(\w+)$/,m=>({Mon:'Mondays',Tue:'Tuesdays',Wed:'Wednesdays',Thu:'Thursdays',Fri:'Fridays'}[m])):'Weekdays';
+    else name='Mixed days';
+    const q=miss/L>=gMiss+4&&name!=='Outage days'?' with data gaps':hi.length&&hi[0][1]>.5?' with high '+tname(C.COLS[hi[0][0]].t):lo.length&&lo[0][1]<-.5?' with low '+tname(C.COLS[lo[0][0]].t):'';
+    const why=[];
+    if(hol/L>=.15)why.push(Math.round(hol/L*100)+'% public holidays');
+    if(wkend>=.15&&wkend<=.85)why.push(Math.round(wkend*100)+'% weekend');
+    if(miss/L>=gMiss+2)why.push(Math.round(miss/L)+' columns missing on average (usually '+Math.round(gMiss)+')');
+    if(brk/L>=.25)why.push(Math.round(brk/L*100)+'% with double or partial loads');
+    if(stk/L>=.3)why.push(Math.round(stk/L*100)+'% with a stuck sensor');
+    return {i,n:L,days,wd,name,q,hi,lo,why,coh:coh/L,col:PAL[i%PAL.length]};
+  });
+  // unique names
+  const base=new Map();ISL.forEach(s=>base.set(s.name,(base.get(s.name)||0)+1));
+  const used=new Map();ISL.forEach(s=>{let nm=base.get(s.name)>1&&s.q?s.name+s.q:s.name;const k=(used.get(nm)||0)+1;used.set(nm,k);s.title=k>1?nm+' ('+k+')':nm;});
+}
+// ---------- terrain: one density field per island ----------
+const G=560;let bx0,by0,bx1,by1,tc=document.createElement('canvas'),PEAK=[];tc.width=tc.height=G;
+function bounds(){const xs=[],ys=[];for(let i=0;i<N;i++){xs.push(Y[i*2]);ys.push(Y[i*2+1]);}xs.sort((a,b)=>a-b);ys.sort((a,b)=>a-b);const q=(a,p)=>a[Math.floor(p*(a.length-1))];
+  const cx=(q(xs,.003)+q(xs,.997))/2,cy=(q(ys,.003)+q(ys,.997))/2,r=Math.max(q(xs,.997)-q(xs,.003),q(ys,.997)-q(ys,.003))*.6;bx0=cx-r;bx1=cx+r;by0=cy-r;by1=cy+r;}
+const hexRGB=h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16));
+function terrain(){
+  const K=ISL.length,D=Array.from({length:K},()=>new Float32Array(G*G)),sg=G/80,R=Math.ceil(sg*3),ker=[];
+  for(let y=-R;y<=R;y++)for(let x=-R;x<=R;x++)ker.push(Math.exp(-(x*x+y*y)/(2*sg*sg)));
+  for(let d=0;d<N;d++){const L=LAB[d];if(L<0)continue;const gx=Math.round((Y[d*2]-bx0)/(bx1-bx0)*G),gy=Math.round((Y[d*2+1]-by0)/(by1-by0)*G),A=D[L];let k=0;
+    for(let y=-R;y<=R;y++)for(let x=-R;x<=R;x++,k++){const X_=gx+x,Y_=gy+y;if(X_>=0&&Y_>=0&&X_<G&&Y_<G)A[Y_*G+X_]+=ker[k];}}
+  let mx=0;for(const A of D)for(let i=0;i<G*G;i++)if(A[i]>mx)mx=A[i];
+  const H=new Float32Array(G*G),W=new Int16Array(G*G).fill(-1);PEAK=ISL.map(()=>[0,0,0]);
+  for(let i=0;i<G*G;i++){let b=-1,d1=0,d2=0;for(let k=0;k<K;k++){const v=D[k][i];if(v>d1){d2=d1;d1=v;b=k;}else if(v>d2)d2=v;}
+    if(b<0)continue;const h=Math.pow(d1/mx,.6)*Math.min(1,(d1-d2)/(d1+1e-9)*2.2);H[i]=h;W[i]=b;if(d1>PEAK[b][2])PEAK[b]=[i%G,Math.floor(i/G),d1];}
+  const im=new ImageData(G,G),SEA=.07,step=.08,cols=ISL.map(s=>hexRGB(s.col));
+  for(let y=0;y<G;y++)for(let x=0;x<G;x++){const i=y*G+x,h=H[i],o=i*4;let c;
+    if(h<SEA||W[i]<0){const t=h/SEA;c=[6+t*14,20+t*40,31+t*50];}
+    else{const hx=H[y*G+Math.min(G-1,x+1)]-H[y*G+Math.max(0,x-1)],hy=H[Math.min(G-1,y+1)*G+x]-H[Math.max(0,y-1)*G+x],nx=-hx*12,ny=-hy*12,ln=Math.hypot(nx,ny,1),sh=.6+.55*((nx*-.6+ny*-.6+.55)/ln);
+      const base=cols[W[i]],sand=[205,186,132],snow=[246,244,238];
+      if(h<SEA+.025)c=sand;else{const t=Math.min(1,Math.max(0,(h-.55)/.45));c=base.map((v,k)=>(v*.78)*(1-t)+snow[k]*t);}
+      const band=Math.floor(h/step),cont=Math.floor(H[y*G+Math.min(G-1,x+1)]/step)!==band||Math.floor(H[Math.min(G-1,y+1)*G+x]/step)!==band;
+      c=c.map(v=>v*sh*(cont?.8:1));}
+    im.data[o]=c[0];im.data[o+1]=c[1];im.data[o+2]=c[2];im.data[o+3]=255;}
+  tc.getContext('2d').putImageData(im,0,0);
+}
+// ---------- drawing ----------
+const YRC=['#6b4cff','#4f6dff','#2f95f0','#22b8c9','#3fcf8e','#9bdc4c','#e7d43b','#f6a632','#f2733a','#e8455a'],WDC=['#5fb8ff','#4f8dff','#7a6cff','#a46cff','#d06cf0','#ffb347','#ff6b5b'];
+const cv=$('cv'),V=makeView(cv,{world:()=>[bx0+(bx1-bx0)*.06,by0+(by1-by0)*.06,bx1-(bx1-bx0)*.06,by1-(by1-by0)*.06],maxS:400,draw,hover}),ctx=V.ctx;
+V.padL=()=>V.vw>900?392:0;
+function draw(V){
+  ctx.fillStyle='#06141f';ctx.fillRect(0,0,V.vw,V.vh);if(!LAB)return;
+  const [a,b]=V.toS(bx0,by0),[c,d]=V.toS(bx1,by1);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.drawImage(tc,a,b,c-a,d-b);
+  if(dotm!=='off'){const r=Math.max(1.2,Math.min(4.5,V.s*.05));
+    for(let i=0;i<N;i++){const [x,y]=V.toS(Y[i*2],Y[i*2+1]);if(x<-6||y<-6||x>V.vw+6||y>V.vh+6)continue;const L=LAB[i];
+      const dim=sel>=0&&L!==sel;ctx.globalAlpha=dim?.18:1;
+      ctx.fillStyle='rgba(0,0,0,.6)';ctx.fillRect(x-r-.6,y-r-.6,2*r+1.2,2*r+1.2);
+      ctx.fillStyle=dotm==='island'?(L<0?'#ffffff':ISL[L].col):dotm==='wd'?WDC[C.dow(i)]:YRC[Math.floor(C.dMon[i]/12)];ctx.fillRect(x-r,y-r,2*r,2*r);}
+    ctx.globalAlpha=1;}
+  if(hov>=0){const [x,y]=V.toS(Y[hov*2],Y[hov*2+1]);ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.beginPath();ctx.arc(x,y,8,0,6.283);ctx.stroke();}
+  ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineJoin='round';
+  const boxes=[];
+  ISL.forEach((s,i)=>{const p=PEAK[i];if(!p[2])return;const [x,y0]=V.toS(bx0+p[0]/G*(bx1-bx0),by0+p[1]/G*(by1-by0));
+    const fs=15+Math.min(5,Math.sqrt(s.n)/8);ctx.font='italic 700 '+fs+'px "Red Hat Display",sans-serif';const w=ctx.measureText(s.title).width+8,h=fs+20;
+    let y=y0,ok=false;for(const dy of [0,-h,h,-2*h,2*h]){const bb=[x-w/2,y0+dy-fs,x+w/2,y0+dy-fs+h];if(!boxes.some(o=>bb[0]<o[2]&&bb[2]>o[0]&&bb[1]<o[3]&&bb[3]>o[1])){boxes.push(bb);y=y0+dy;ok=true;break;}}
+    if(!ok&&sel!==i)return;
+    ctx.globalAlpha=sel>=0&&sel!==i?.35:1;
+    ctx.lineWidth=4;ctx.strokeStyle='rgba(6,20,31,.8)';ctx.strokeText(s.title,x,y-9);ctx.fillStyle='#fff';ctx.fillText(s.title,x,y-9);
+    ctx.font='600 12px "Red Hat Text",sans-serif';ctx.strokeText(s.n+' days',x,y+9);ctx.fillStyle='rgba(255,255,255,.75)';ctx.fillText(s.n+' days',x,y+9);});
+  ctx.globalAlpha=1;
+}
+function hover(px,py){if(!LAB)return;let best=-1,bd=144;for(let i=0;i<N;i++){const [x,y]=V.toS(Y[i*2],Y[i*2+1]),d=(x-px)**2+(y-py)**2;if(d<bd){bd=d;best=i;}}
+  hov=best;V.ask();if(best<0){hideTip();return;}const L=LAB[best];
+  showTip(px,py,C.dateText(best),(L<0?'In the sea: fits no group':'Island: '+ISL[L].title)+' · '+daySub(best),dayRows(best,3));}
+// ---------- island cards ----------
+function cards(){
+  const box=$('cards');box.replaceChildren();const reef=LAB.reduce((a,l)=>a+(l<0),0);
+  $('nisl').textContent=ISL.length+' islands'+(reef?' · '+reef+' days in the sea':'');
+  ISL.forEach((s,i)=>{
+    const el=document.createElement('div');el.className='card'+(sel===i?' on':'');
+    const h=document.createElement('h3'),t=document.createElement('span'),sw=document.createElement('i');sw.className='sw';sw.style.background=s.col;t.append(sw,document.createTextNode(s.title));
+    const n=document.createElement('span');n.textContent=s.n+' days';h.append(t,n);el.appendChild(h);
+    const why=document.createElement('div');why.className='why';
+    const parts=[...s.why];if(s.hi.length)parts.push('higher than usual for these weekdays: '+s.hi.map(([c])=>C.name(c)).join(', '));if(s.lo.length)parts.push('lower: '+s.lo.map(([c])=>C.name(c)).join(', '));
+    why.textContent=parts.join(' · ')||'no single column stands out';el.appendChild(why);
+    const ev=document.createElement('div');ev.className='ev';
+    const wk=document.createElement('div'),bars=document.createElement('div');bars.className='wk';const mx=Math.max(...s.wd);
+    s.wd.forEach(v=>{const b=document.createElement('i');b.style.height=Math.max(1,v/mx*26)+'px';b.style.background=s.col;bars.appendChild(b);});
+    const wl=document.createElement('div');wl.className='wkl';'MTWTFSS'.split('').forEach(ch=>{const sp=document.createElement('span');sp.textContent=ch;wl.appendChild(sp);});wk.append(bars,wl);
+    const tl=document.createElement('div');tl.className='tl';const c2=document.createElement('canvas');c2.width=520;c2.height=28;const g=c2.getContext('2d');g.fillStyle=s.col;
+    for(const d of s.days)g.fillRect(d/N*520,0,Math.max(1,520/N*1.4),28);
+    const tll=document.createElement('div');tll.className='tll';[C.Y0,C.Y0+5,C.Y0+C.NY].forEach(y=>{const sp=document.createElement('span');sp.textContent=y;tll.appendChild(sp);});tl.append(c2,tll);
+    ev.append(wk,tl);el.appendChild(ev);
+    const coh=document.createElement('div');coh.className='coh';coh.textContent=Math.round(s.coh*100)+'% of these days’ nearest neighbours are on the same island';el.appendChild(coh);
+    el.onclick=()=>{sel=sel===i?-1:i;cards();if(sel>=0){const p=PEAK[i];V.fly(bx0+p[0]/G*(bx1-bx0),by0+p[1]/G*(by1-by0),Math.max(V.s,V.home()[2]*1.8));}V.ask();};
+    box.appendChild(el);});
+}
+function keys(){const k=$('keys');k.replaceChildren();const add=(c,t)=>{const s=document.createElement('span'),i=document.createElement('i');i.className='sw';i.style.background=c;s.append(i,document.createTextNode(t));k.appendChild(s);};
+  if(dotm==='year')YRC.forEach((c,i)=>add(c,String(C.Y0+i)));else if(dotm==='wd')WDC.forEach((c,i)=>add(c,C.DOW[i]));else if(dotm==='island')add('#ffffff','in the sea');}
+// ---------- pipeline ----------
+function clusterAndDraw(){describe(louvain(GAMMA));terrain();cards();V.ask();$('gv').textContent=GAMMA.toFixed(1);}
+function full(){features();graph();layout();bounds();clusterAndDraw();}
+function busy(f){$('busy').hidden=false;setTimeout(()=>{f();$('busy').hidden=true;},30);}
+segButtons('trend',v=>busy(()=>{TREND=v==='on';sel=-1;full();V.reset();}));
+segButtons('dots',v=>{dotm=v;keys();V.ask();});
+let gt=0;$('gm').oninput=e=>{GAMMA=+e.target.value;$('gv').textContent=GAMMA.toFixed(1);clearTimeout(gt);gt=setTimeout(()=>busy(()=>{sel=-1;clusterAndDraw();}),120);};
+$('reset').onclick=()=>{sel=-1;cards();V.reset();V.ask();};
+$('toggle').onclick=()=>{const m=$('panel').classList.toggle('min');$('toggle').textContent=m?'Show':'Hide';};
+setTimeout(()=>{full();keys();V.resize();[V.cx,V.cy,V.s]=V.home();V.ask();$('load').hidden=true;},40);
+}
+</script>

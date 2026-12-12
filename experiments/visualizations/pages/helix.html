@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Spiral tower of loads</title>
+<meta name="claude:search" content="A rising, widening 3D spiral sculpture of twenty years of daily loads for 30 warehouse tables: a ribbon of 30 lanes winds upward one turn per year, so every month sits on the same side of the tower and seasons stack vertically. Block height shows load volume or deviation, colour shows load problems; orbit around it and hover a block to read the table and week.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE occasion: a spiral tower built from a pipeline's history
+   IDEA a helter-skelter / spiral ramp: one turn per year, 30 lanes wide, months fixed to compass directions
+   PICTURE the rising helix with a month ring at its foot and year marks on the ramp's outer edge
+   COLOUR black ground; quiet blue-grey blocks, problem colours; magma or diverging modes
+   TYPE Red Hat Display 800 + Red Hat Text
+   LAYOUT tower right of the panel; bottom sheet on phone */
+:root{--bg:#000;--acc:#ff8a3d}
+:root{color-scheme:dark;--ink:#eef0f6;--mute:#9aa1b4;--line:rgba(255,255,255,.12);--glass:rgba(12,14,22,.8)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 "Red Hat Text",system-ui,sans-serif;overflow:hidden}
+canvas.stage{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;display:block}
+canvas.stage.drag{cursor:grabbing}
+.panel{position:fixed;top:calc(16px + env(safe-area-inset-top,0px));left:max(16px,env(safe-area-inset-left,0px));width:320px;max-height:calc(100% - 32px - env(safe-area-inset-top,0px));overflow:auto;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:14px;padding:18px 18px 14px}
+h1{font:800 30px/1.05 "Red Hat Display",sans-serif;letter-spacing:-.02em;margin:0 0 6px}
+.sub{color:var(--mute);font-size:14px;margin:0 0 12px}
+.lab{font-size:13px;color:var(--mute);margin:14px 0 6px}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;background:rgba(255,255,255,.06);border-radius:10px;padding:4px}
+.seg button,.btn{font:600 14px "Red Hat Text",sans-serif;color:var(--ink);background:transparent;border:0;border-radius:7px;padding:9px 4px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:#0a0b10}
+.seg button:not([aria-pressed=true]):hover{background:rgba(255,255,255,.1)}
+.btn{background:rgba(255,255,255,.08);padding:9px 12px}
+.btn:hover{background:rgba(255,255,255,.16)}
+.bar{display:flex;gap:6px;margin-top:14px}.bar .btn{flex:1}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.rl{display:flex;justify-content:space-between;font-size:13px;color:var(--mute)}
+.legend{height:10px;border-radius:5px;margin-top:8px}
+.ends{display:flex;justify-content:space-between;font-size:13px;color:var(--mute);margin-top:4px}
+.hint{font-size:13px;color:var(--mute);margin:12px 0 0}
+.lede{font-size:14px;margin:10px 0 0}
+#tip{position:fixed;pointer-events:none;background:rgba(8,9,14,.93);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px;width:270px;z-index:5}
+#tip b{font:700 15px "Red Hat Display",sans-serif}
+.tsub{color:var(--mute);margin:2px 0 8px}
+.row{display:flex;justify-content:space-between;gap:10px}
+.row span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--mute)}
+.sw{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;vertical-align:0}
+#load{position:fixed;inset:0;display:grid;place-items:center;font:700 20px "Red Hat Display",sans-serif;color:var(--mute);pointer-events:none}
+#toggle{display:none}
+@media(max-width:600px){
+.panel{top:auto;bottom:max(12px,env(safe-area-inset-bottom,0px));left:12px;right:12px;width:auto;max-height:44%;padding:14px}
+.panel.min .more{display:none}
+h1{font-size:24px;padding-right:64px}
+#toggle{display:block;position:absolute;top:10px;right:10px;padding:6px 10px}
+#tip{width:auto;right:12px}
+}
+
+#gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#labels{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+.lb{position:absolute;font:700 13px "Red Hat Display",sans-serif;color:rgba(255,255,255,.75);white-space:nowrap;transform:translate(-50%,-50%)}
+.lb.yr{font:800 15px "Red Hat Display",sans-serif;color:#fff}
+.chips{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12.5px;color:var(--mute);margin-top:8px}.chips span{white-space:nowrap}.chips i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.lanes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;margin-top:6px;font-size:12px;color:var(--mute)}.lanes div{border-top:3px solid;padding-top:3px}
+</style>
+<canvas id="gl" aria-label="Helix sculpture of twenty years of loads"></canvas>
+<div id="labels"></div>
+<div id="load">Winding the helix…</div>
+<div id="tip" hidden></div>
+<aside class="panel" id="panel">
+  <button class="btn" id="toggle" type="button">Hide</button>
+  <h1>Spiral tower of loads</h1>
+  <p class="sub">A ribbon of 30 lanes, one per table, winds upward and outward one turn per year, like a spiral museum ramp. Every month sits on the same side of the tower, so Christmas breaks, summer dips and month-end loads stack on top of each other.</p>
+  <div class="more">
+    <div class="lanes"><div style="border-color:#6f86b8">Sources: inner lanes</div><div style="border-color:#8aa36a">Staging</div><div style="border-color:#b9895a">Marts: outer lanes</div></div>
+    <div class="lab">Blocks show</div>
+    <div class="seg" id="mode"><button data-v="prob" aria-pressed="false">Problems</button><button data-v="vol" aria-pressed="true">Volume</button><button data-v="dev" aria-pressed="false">Deviation</button></div>
+    <p class="lede" id="ml"></p>
+    <div class="chips" id="chips"></div>
+    <div class="lab"><span class="rl"><span>Block height</span><span id="hv"></span></span></div>
+    <input type="range" id="ht" min="0" max="8" step=".5" value="3">
+    <div class="lab">Motion</div>
+    <div class="seg" id="spin"><button data-v="on" aria-pressed="true">Orbit</button><button data-v="off" aria-pressed="false">Still</button></div>
+    <div class="bar"><button class="btn" id="whole" type="button">Whole tower</button><button class="btn" id="top" type="button">From above</button></div>
+    <p class="hint">From above, the tower becomes a spiral calendar of 20 rings with every month on its own compass bearing. Drag to orbit, scroll to zoom, hover a block for table and week. Synthetic data.</p>
+  </div>
+</aside>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+// ===== shared UI: zoomable canvas view + tooltip =====
+const $=id=>document.getElementById(id);
+function makeView(cv,opt){
+  const V={cx:0,cy:0,s:1,vw:0,vh:0,dpr:1,busy:false,minS:.01},ctx=cv.getContext('2d');V.ctx=ctx;
+  let need=false,bt=0,anim=0;
+  V.ask=()=>{if(!need){need=true;requestAnimationFrame(t=>{need=false;ctx.setTransform(V.dpr,0,0,V.dpr,0,0);opt.draw(V,t);});}};
+  V.toW=(px,py)=>[V.cx+(px-V.vw/2)/V.s,V.cy+(py-V.vh/2)/V.s];
+  V.toS=(x,y)=>[(x-V.cx)*V.s+V.vw/2,(y-V.cy)*V.s+V.vh/2];
+  V.padL=()=>V.vw>900?352:0;
+  V.home=()=>{const [x0,y0,x1,y1]=opt.world(),s=Math.min((V.vw-V.padL()-48)/(x1-x0),(V.vh-64)/(y1-y0));return [(x0+x1)/2-V.padL()/2/s,(y0+y1)/2,s];};
+  const clamp=()=>{V.s=Math.max(V.minS,Math.min(opt.maxS,V.s));};
+  V.resize=()=>{V.dpr=Math.min(2,devicePixelRatio||1);V.vw=innerWidth;V.vh=innerHeight;cv.width=V.vw*V.dpr;cv.height=V.vh*V.dpr;V.minS=V.home()[2]*.4;V.ask();};
+  V.poke=()=>{V.busy=true;clearTimeout(bt);bt=setTimeout(()=>{V.busy=false;V.ask();},180);V.ask();};
+  V.zoomAt=(px,py,f)=>{const [wx,wy]=V.toW(px,py);V.s*=f;clamp();V.cx=wx-(px-V.vw/2)/V.s;V.cy=wy-(py-V.vh/2)/V.s;V.poke();};
+  V.fly=(tx,ty,ts)=>{cancelAnimationFrame(anim);const sx=V.cx,sy=V.cy,ss=V.s,t0=performance.now();
+    const step=now=>{const k=Math.min(1,(now-t0)/600),e=k<.5?4*k*k*k:1-(-2*k+2)**3/2;V.s=Math.exp(Math.log(ss)+(Math.log(ts)-Math.log(ss))*e);V.cx=sx+(tx-sx)*e;V.cy=sy+(ty-sy)*e;clamp();V.poke();if(k<1)anim=requestAnimationFrame(step);};anim=requestAnimationFrame(step);};
+  V.reset=()=>V.fly(...V.home());
+  const pts=new Map();let pinch=null,moved=0,lastTap=0;
+  cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);moved=0;cv.classList.add('drag');if(pts.size===2){const [a,b]=[...pts.values()];pinch=Math.hypot(a[0]-b[0],a[1]-b[1]);}});
+  cv.addEventListener('pointermove',e=>{
+    if(!pts.has(e.pointerId)){if(e.pointerType==='mouse')opt.hover(e.clientX,e.clientY);return;}
+    const p=pts.get(e.pointerId),dx=e.clientX-p[0],dy=e.clientY-p[1];pts.set(e.pointerId,[e.clientX,e.clientY]);moved+=Math.abs(dx)+Math.abs(dy);
+    if(pts.size===1){V.cx-=dx/V.s;V.cy-=dy/V.s;V.poke();hideTip();}
+    else if(pts.size===2&&pinch){const [a,b]=[...pts.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);V.zoomAt((a[0]+b[0])/2,(a[1]+b[1])/2,d/pinch);pinch=d;}});
+  const up=e=>{pts.delete(e.pointerId);if(pts.size<2)pinch=null;if(!pts.size)cv.classList.remove('drag');
+    if(e.type==='pointerup'&&moved<6&&e.pointerType!=='mouse'){const now=performance.now();if(now-lastTap<320)V.fly(...V.toW(e.clientX,e.clientY),V.s*2.5);else opt.hover(e.clientX,e.clientY);lastTap=now;}};
+  cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);cv.addEventListener('pointerleave',hideTip);
+  cv.addEventListener('dblclick',e=>{const [x,y]=V.toW(e.clientX,e.clientY);V.fly(x,y,V.s*2.5);});
+  cv.addEventListener('wheel',e=>{e.preventDefault();const k=e.deltaMode===1?40:e.deltaMode===2?400:1;V.zoomAt(e.clientX,e.clientY,Math.exp(-e.deltaY*k*.0016));},{passive:false});
+  addEventListener('keydown',e=>{if(/INPUT|SELECT/.test(e.target.tagName))return;const m={'+':1.6,'=':1.6,'-':1/1.6}[e.key];if(m)V.zoomAt(V.vw/2,V.vh/2,m);if(e.key==='0')V.reset();});
+  addEventListener('resize',V.resize);
+  return V;
+}
+function showTip(px,py,title,sub,rows){
+  const t=$('tip');if(!t)return;const w=document.createElement('div'),h=document.createElement('b');h.textContent=title;w.appendChild(h);
+  if(sub){const s=document.createElement('div');s.className='tsub';s.textContent=sub;w.appendChild(s);}
+  for(const [l,r,col] of rows||[]){const row=document.createElement('div');row.className='row';const a=document.createElement('span'),b=document.createElement('span');
+    if(col){const sw=document.createElement('i');sw.className='sw';sw.style.background=col;a.appendChild(sw);}a.appendChild(document.createTextNode(l));b.textContent=r;row.append(a,b);w.appendChild(row);}
+  t.replaceChildren(w);t.hidden=false;
+  if(innerWidth<=600){t.style.left='12px';t.style.top='calc(12px + env(safe-area-inset-top,0px))';return;}
+  t.style.left=Math.min(innerWidth-t.offsetWidth-12,px+16)+'px';t.style.top=Math.max(8,Math.min(innerHeight-t.offsetHeight-12,py+16))+'px';
+}
+function hideTip(){const t=$('tip');if(t)t.hidden=true;}
+function segButtons(id,cb){const bs=document.querySelectorAll('#'+id+' button');bs.forEach(b=>b.onclick=()=>{bs.forEach(x=>x.setAttribute('aria-pressed',x===b));cb(b.dataset.v);});}
+function dayRows(d,n){const C=CORE,rs=[];for(let c=0;c<C.NC;c++){const r=C.R[d*C.NC+c];if(r===r)rs.push([c,r]);}rs.sort((a,b)=>b[1]-a[1]);
+  const pick=rs.length>n+1?[...rs.slice(0,n),rs[rs.length-1]]:rs;
+  return pick.map(([c,r])=>[C.name(c),'p'+Math.round(r*100)+' · '+C.fmt(C.value(d,c))]);}
+function daySub(d){const C=CORE,b=[];if(C.HOL[d])b.push('holiday');if(C.MISS[d])b.push(C.MISS[d]+' of '+C.NC+' columns missing');const f=new Set();for(let c=0;c<C.NC;c++){const x=C.flag[d*C.NC+c];if(x>1)f.add(C.FLAGTXT[x]);}f.forEach(x=>b.push(x));b.push('unusualness p'+Math.round(C.ANOM[d]*100));return b.join(' · ');}
+
+// ===== 20 years of daily new-row counts for 30 pipeline tables =====
+const ROWS=(()=>{
+const Y0=2006,NY=20,T0=Date.UTC(Y0,0,1),MS=864e5,ND=Math.round((Date.UTC(Y0+NY,0,1)-T0)/MS);
+const dow=d=>(d+6)%7,MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'],DOW=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+const dayOf=(y,m,dd)=>Math.round((Date.UTC(y,m,dd)-T0)/MS);
+const ymd=d=>{const t=new Date(T0+d*MS);return [t.getUTCFullYear(),t.getUTCMonth(),t.getUTCDate()];};
+const dateTxt=d=>{const [y,m,dd]=ymd(d);return DOW[dow(d)]+' '+dd+' '+MON[m]+' '+y;};
+const HOL=new Uint8Array(ND),HOLN={};
+function easter(Y){const a=Y%19,b=Math.floor(Y/100),c=Y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),h=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451),mo=Math.floor((h+l-7*m+114)/31),da=(h+l-7*m+114)%31+1;return dayOf(Y,mo-1,da);}
+for(let y=Y0;y<Y0+NY;y++){[[0,1,'New Year'],[4,1,'Labour Day'],[9,3,'Unity Day'],[11,24,'Christmas Eve'],[11,25,'Christmas'],[11,26,'Boxing Day'],[11,31,'New Year’s Eve']].forEach(([m,dd,n])=>{const d=dayOf(y,m,dd);HOL[d]=1;HOLN[d]=n;});
+  [[11,27],[11,28],[11,29],[11,30],[0,2]].forEach(([m,dd])=>{const d=dayOf(y,m,dd);if(d<ND&&!HOL[d]){HOL[d]=2;HOLN[d]='Christmas break';}});
+  const e=easter(y);[[-2,'Good Friday'],[1,'Easter Monday'],[39,'Ascension'],[50,'Whit Monday']].forEach(([o,n])=>{HOL[e+o]=1;HOLN[e+o]=n;});}
+let sd=20061;const rnd=()=>(sd=sd*16807%2147483647)/2147483647,gau=()=>Math.sqrt(-2*Math.log(1-rnd()))*Math.cos(6.2832*rnd());
+const pois=l=>{if(l<=0)return 0;if(l<40){let p=Math.exp(-l),F=p,k=0;const u=rnd();while(u>F&&k<500){k++;p*=l/k;F+=p;}return k;}return Math.max(0,Math.round(l+Math.sqrt(l)*gau()));};
+const L=(y,m,d)=>dayOf(y,m,d);
+// ---- tables: layer 0 sources, 1 staging, 2 marts ----
+const T=[
+ {n:'crm_accounts',l:0,prof:'b2b',base:35,g:.04,from:0},
+ {n:'crm_contacts',l:0,prof:'b2b',base:120,g:.05,from:0},
+ {n:'erp_orders',l:0,prof:'b2b',base:900,g:.06,from:0,shared:'orders'},
+ {n:'erp_order_lines',l:0,prof:'b2b',base:3100,g:.06,from:0,shared:'orders'},
+ {n:'erp_invoices',l:0,prof:'b2b',base:820,g:.06,from:0,shared:'orders'},
+ {n:'web_events',l:0,prof:'web',base:30000,g:.17,from:L(2009,3,1)},
+ {n:'payments_psp',l:0,prof:'web',base:1500,g:.09,from:L(2012,5,1)},
+ {n:'support_tickets',l:0,prof:'ops',base:140,g:.05,from:L(2010,1,1)},
+ {n:'warehouse_moves',l:0,prof:'ops',base:2600,g:.04,from:0},
+ {n:'hr_timesheets',l:0,prof:'wk',base:420,g:.02,from:L(2015,0,5)},
+ {n:'stg_customers',l:1,up:[[0,1],[1,.55]]},
+ {n:'stg_orders',l:1,up:[[2,1]]},
+ {n:'stg_order_lines',l:1,up:[[3,1]]},
+ {n:'stg_invoices',l:1,up:[[4,1]]},
+ {n:'stg_sessions',l:1,up:[[5,1/18]]},
+ {n:'stg_payments',l:1,up:[[6,1]]},
+ {n:'stg_tickets',l:1,up:[[7,1]]},
+ {n:'stg_stock_moves',l:1,up:[[8,1]]},
+ {n:'stg_timesheets',l:1,up:[[9,1]]},
+ {n:'stg_products',l:1,cad:'weekly',base:300,g:.05,from:0},
+ {n:'fct_sales',l:2,up:[[12,1],[11,0],[15,0]]},
+ {n:'fct_revenue',l:2,up:[[13,1],[15,.2]]},
+ {n:'dim_customer',l:2,up:[[10,.7]]},
+ {n:'fct_web_funnel',l:2,up:[[14,1],[11,0]]},
+ {n:'fct_support',l:2,up:[[16,1],[10,0]]},
+ {n:'fct_inventory',l:2,up:[[17,1]]},
+ {n:'fct_workforce',l:2,up:[[18,1]]},
+ {n:'mart_kpi_daily',l:2,up:[[20,0],[21,0],[23,0],[24,0]],kpi:true},
+ {n:'mart_finance_monthly',l:2,up:[[21,0]],cad:'monthly',base:1200,g:.06},
+ {n:'snapshot_stock_weekly',l:2,up:[[17,0],[19,0]],cad:'weekly',base:6000,g:.04}];
+const NT=T.length;T.forEach((t,i)=>{t.i=i;t.cad=t.cad||'daily';t.up=t.up||[];});
+for(const t of T)if(t.l>0&&t.from===undefined)t.from=Math.max(0,...t.up.map(([u])=>T[u].from));
+const DOWN=T.map(()=>[]);T.forEach(t=>t.up.forEach(([u])=>DOWN[u].push(t.i)));
+const ANC=T.map(t=>{const s=new Set(),st=[...t.up.map(x=>x[0])];while(st.length){const u=st.pop();if(!s.has(u)){s.add(u);T[u].up.forEach(([v])=>st.push(v));}}return s;});
+const DESC=T.map((t,i)=>{const s=new Set(),st=[...DOWN[i]];while(st.length){const u=st.pop();if(!s.has(u)){s.add(u);DOWN[u].forEach(v=>st.push(v));}}return s;});
+// ---- events (what a team would have logged) ----
+const EV=[],EVC={outage:'#ff3b5c',migration:'#8fb3ff',change:'#b48cff',load:'#ff9f43',holiday:'#cfd3dc'};
+const ev=(d,type,label,tables)=>EV.push({d,type,label,tables:tables||null});
+const sysOut=[L(2008,9,14),L(2013,6,2),L(2021,1,9)],schedDown=L(2016,8,12),erpMig=L(2014,2,3),gdpr=L(2018,4,25),track=L(2018,8,10),rerun=L(2019,10,20);
+sysOut.forEach(d=>ev(d,'outage','Warehouse outage, caught up next day'));
+ev(schedDown,'outage','Scheduler down 3 days (staging and marts)');
+ev(erpMig,'migration','ERP migration: history loaded once',[2,3,4]);
+ev(gdpr,'change','GDPR: fewer new contacts',[1]);
+ev(track,'change','Web tracking change',[5]);
+ev(rerun,'migration','Staging re-run after DB migration');
+ev(L(2020,2,16),'change','Lockdown starts');
+// ---- truth for sources ----
+const X=T.map(()=>new Float32Array(ND).fill(NaN));
+const PROF={b2b:[1,1,1,1,.95,.08,.03],web:[.97,.95,.96,.97,1,1.08,1.12],ops:[1.05,1,1,1,.95,.45,.08],wk:[1,1,1,1,1,.03,.01]};
+function season(p,d){const [y,m,dd]=ymd(d),doy=d-dayOf(y,0,1);let s=1;
+  if(p==='b2b'||p==='wk')s*=1-.25*Math.exp(-.5*((doy-222)/12)**2);
+  if(p==='web')s*=1+.35*Math.exp(-.5*((doy-345)/12)**2);
+  if(m===11&&dd>=27||m===0&&dd<=2)s*=p==='web'?.8:.25;
+  return s;}
+function macro(t,d){const yr=d/365.25;let f=1;
+  if(d>=L(2008,9,1)&&d<L(2009,11,1))f*=t.prof==='b2b'?.82:.92;
+  if(d>=L(2020,2,16)&&d<L(2020,5,1))f*=t.prof==='web'?1.4:.7;
+  if(t.n==='crm_contacts'&&d>=gdpr)f*=.6;
+  if(t.n==='web_events'&&d>=track)f*=2.5;
+  return f*Math.exp(t.g*yr*(t.prof==='web'?1-yr/60:1));}
+const shared={};
+for(const t of T){if(t.l!==0)continue;const A=X[t.i];
+  for(let d=t.from;d<ND;d++){let lam=t.base*PROF[t.prof][dow(d)]*season(t.prof,d)*macro(t,d);
+    if(HOL[d]&&t.prof!=='web')lam*=.06;
+    if(t.shared){shared[t.shared]=shared[t.shared]||new Float32Array(ND).map(()=>Math.exp(.06*gau()));lam*=shared[t.shared][d];}
+    A[d]=pois(lam*Math.exp(.04*gau()));}
+  if(t.n.startsWith('erp_')&&erpMig>=t.from)A[erpMig]+=A[erpMig]*250;}
+// ---- incidents ----
+const LOGGED=new Set();
+function hit(A,d,kind){if(d<0||d>=ND||A[d]!==A[d])return;const x=A[d];
+  if(kind==='fail'){A[d]=0;if(d+1<ND)A[d+1]+=x;}else if(kind==='lost'){A[d]=0;}
+  else if(kind==='dup'){A[d]=2*x;}else if(kind==='part'){A[d]=Math.round(x*(.15+.45*rnd()));}}
+const KINDS=['fail','fail','fail','lost','dup','dup','part','part'];
+const KTXT={fail:'Load failed, caught up next day',lost:'Load failed, rows lost',dup:'Loaded twice',part:'Partial load'};
+for(const t of T){if(t.l!==0)continue;const n=6+Math.floor(rnd()*9);for(let k=0;k<n;k++){const d=t.from+Math.floor(rnd()*(ND-t.from-1)),kind=KINDS[Math.floor(rnd()*KINDS.length)];
+  if(HOL[d]||t.prof!=='web'&&dow(d)>=5)continue;hit(X[t.i],d,kind);if(rnd()<.35){ev(d,'load',t.n+': '+KTXT[kind].toLowerCase(),[t.i]);LOGGED.add(t.i+':'+d);}}}
+sysOut.forEach(d=>{for(const t of T)if(t.l===0)hit(X[t.i],d,'fail');});
+// ---- derived tables, in index order (upstream always earlier) ----
+const jobInc=T.map(()=>new Map());
+for(const t of T){if(t.l===0)continue;const n=t.cad==='daily'?2+Math.floor(rnd()*4):1;for(let k=0;k<n;k++){const d=t.from+Math.floor(rnd()*(ND-t.from-2));if(HOL[d])continue;const kind=['fail','fail','dup','part'][Math.floor(rnd()*4)];jobInc[t.i].set(d,kind);if(rnd()<.35){ev(d,'load',t.n+': '+KTXT[kind].toLowerCase(),[t.i]);LOGGED.add(t.i+':'+d);}}}
+const USUAL=T.map(()=>new Float32Array(ND));
+for(const t of T)if(t.l===0)for(let d=t.from;d<ND;d++){const v=[];for(let k=1;k<=8;k++){const x=X[t.i][d-7*k];if(d-7*k>=t.from&&x===x)v.push(x);}v.sort((a,b)=>a-b);USUAL[t.i][d]=v.length?v[v.length>>1]:0;}
+for(const t of T){if(t.l===0)continue;const A=X[t.i];
+  for(let d=t.from;d<ND;d++){
+    if(t.cad==='weekly'&&!t.up.length){A[d]=dow(d)===0?pois(t.base*Math.exp(t.g*d/365.25)):0;continue;}
+    let v=0,dead=false;
+    for(const [u,w] of t.up){const x=X[u][d];if(x!==x)continue;if(T[u].cad==='daily'&&x===0&&USUAL[u][d]>3)dead=true;v+=w*x;}
+    if(t.kpi)v=(d<L(2013,0,1)?80:d<L(2019,0,1)?110:140);
+    if(t.cad==='weekly')v=dow(d)===0?t.base*Math.exp(t.g*d/365.25)*(1+.02*gau()):0;
+    if(t.cad==='monthly')v=ymd(d)[2]===2?t.base*Math.exp(t.g*d/365.25)*(1+.03*gau()):0;
+    if(t.n==='fct_sales'||t.n==='fct_web_funnel'||t.n==='fct_support')v*=1;
+    A[d]=dead?0:Math.round(v*(t.kpi?1:1+.01*gau()));
+  }
+  // scheduler outage: staging and marts get nothing for 3 days, then everything at once
+  if(t.cad==='daily'){let s=0;for(let k=0;k<3;k++){s+=A[schedDown+k];A[schedDown+k]=0;}A[schedDown+3]+=t.kpi?0:s;}
+  if(t.l===1&&rerun>=t.from)A[rerun]*=2;
+  jobInc[t.i].forEach((kind,d)=>hit(A,d,kind));
+  // keep a running "usual" for the join rule of later tables
+  for(let d=t.from;d<ND;d++){const v=[];for(let k=1;k<=8;k++){const x=A[d-7*k];if(d-7*k>=t.from&&x===x)v.push(x);}v.sort((a,b)=>a-b);USUAL[t.i][d]=v.length?v[v.length>>1]:0;}
+}
+Object.keys(HOLN).forEach(d=>{if(HOL[d]===1)ev(+d,'holiday',HOLN[d]);});
+EV.sort((a,b)=>a.d-b.d);
+// ---- usual value, spread, deviation, pattern ----
+const E=T.map(()=>new Float32Array(ND).fill(NaN)),Z=T.map(()=>new Float32Array(ND).fill(NaN)),DEV=T.map(()=>new Float32Array(ND).fill(NaN)),PAT=T.map(()=>new Uint8Array(ND));
+const PN=['','zero rows','partial load','loaded twice','catch-up after gap','spike','public holiday','unusual','drop'];
+const PC=['','#ff3b5c','#ff9f43','#b48cff','#4fd1ff','#ffd84d','#cfd3dc','#ffffff','#ff7a8a'];
+for(const t of T){const A=X[t.i];
+  for(let d=t.from;d<ND;d++){const h=[];
+    if(t.cad==='monthly'){const [y,m,dd]=ymd(d);for(let k=1;k<=8;k++){const dd2=dayOf(y,m-k,dd);if(dd2>=t.from&&ymd(dd2)[2]===dd){const x=A[dd2];if(x===x)h.push(x);}}}
+    else for(let k=1;k<=12;k++){const dd=d-7*k;if(dd<t.from)break;if(HOL[dd])continue;const x=A[dd];if(x===x)h.push(x);}
+    if(h.length<3)continue;h.sort((a,b)=>a-b);const e=h[h.length>>1],lg=h.map(x=>Math.log1p(x)),lm=Math.log1p(e),ad=lg.map(v=>Math.abs(v-lm)).sort((a,b)=>a-b);
+    const sp=Math.max(1.4826*ad[ad.length>>1],.08,1/Math.sqrt(e+1)),x=A[d],z=(Math.log1p(x)-lm)/sp;
+    E[t.i][d]=e;Z[t.i][d]=z;const a=Math.max(0,Math.abs(z)-2.5);DEV[t.i][d]=Math.sign(z)*1.6*Math.tanh(a/6);
+    if(Math.abs(z)<3&&!(x===0&&e>=8))continue;
+    let p;const prev=d>0?A[d-1]:NaN,pe=d>0?E[t.i][d-1]:NaN;
+    if(x===0&&e>=8)p=HOL[d]?6:1;
+    else if(HOL[d]&&x<e)p=6;
+    else if(x>1.6*e&&prev===prev&&pe===pe&&prev<.5*pe)p=4;
+    else if(e>=20&&x/e>=1.8&&x/e<=2.25)p=3;
+    else if(x<.6*e&&Math.abs(z)>=3.5)p=2;
+    else if(x>1.8*e&&Math.abs(z)>=3.5)p=5;
+    else if(Math.abs(z)>=4.5)p=7;
+    else continue;
+    PAT[t.i][d]=p;}}
+// ---- incidents: group anomalies per day, find roots via lineage ----
+const INC=[];
+{const bad=(t,d)=>{const p=PAT[t][d];return p&&p!==6;};
+ let last=null;
+ for(let d=0;d<ND;d++){const A=[];for(let t=0;t<NT;t++)if(bad(t,d))A.push(t);if(!A.length){last=null;continue;}
+   const roots=A.filter(t=>![...ANC[t]].some(u=>A.includes(u)));
+   const sev=A.reduce((s,t)=>s+Math.min(8,Math.abs(Z[t][d])),0);
+   const key=roots.join(',');
+   if(last&&last.key===key&&last.end===d-1){last.end=d;last.sev+=sev;A.forEach(t=>last.tables.add(t));continue;}
+   last={start:d,end:d,key,roots,tables:new Set(A),sev};INC.push(last);}
+ INC.forEach(c=>{const logged=EV.some(e=>{if(e.type==='holiday')return false;const win=e.type==='change'?c.start>=e.d-1&&c.start<=e.d+84:Math.abs(e.d-c.start)<=1;return win&&(!e.tables||e.tables.some(t=>c.tables.has(t)));});c.logged=logged;
+   const r=c.roots[0],p=PAT[r][c.start];
+   const all=c.roots.length>=8;
+   c.title=all?'Many '+['source','staging','mart'][T[r].l]+' tables at once':T[r].n+(c.roots.length>1?' + '+(c.roots.length-1)+' more':'');
+   c.what=all?'system-wide':PN[p];c.down=[...c.tables].filter(t=>!c.roots.includes(t)).length;});
+ INC.sort((a,b)=>b.sev-a.sev);}
+return {Y0,NY,ND,T0,MS,dow,MON,DOW,dayOf,ymd,dateTxt,HOL,HOLN,T,NT,DOWN,ANC,DESC,EV,EVC,X,E,Z,DEV,PAT,PN,PC,INC};
+})();
+
+// ===== shared 3D helpers: stepped strips, colours, labels, camera, charts =====
+const MAGS=[[10,6,20],[43,15,76],[107,29,110],[179,50,95],[232,97,58],[249,162,63],[253,231,160]];
+const DIVS=[[40,110,255],[70,120,200],[52,56,68],[230,120,50],[255,214,90]];
+const lerpC=(S,t)=>{const x=Math.max(0,Math.min(1,t))*(S.length-1),j=Math.min(S.length-2,Math.floor(x)),f=x-j;return S[j].map((v,k)=>(v+(S[j+1][k]-v)*f)/255);};
+const hex3=h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16)/255);
+const grad=S=>'linear-gradient(90deg,'+S.map(c=>'rgb('+c.join(',')+')').join(',')+')';
+// cells laid along one axis inside each strip; every cell is a flat top at height h, joined to the next cell by a step
+function buildStrips(nS,nC,cell,axis,walls){
+  const per=walls?8:4,V=nS*nC*per,pos=new Float32Array(V*3),col=new Float32Array(V*3),idx=[];
+  let v=0;const put=(x,y,z,c)=>{pos[v*3]=x;pos[v*3+1]=y;pos[v*3+2]=z;col[v*3]=c[0];col[v*3+1]=c[1];col[v*3+2]=c[2];return v++;};
+  for(let i=0;i<nS;i++){let prev=null;
+    for(let j=0;j<nC;j++){const k=cell(i,j);if(!k){prev=null;continue;}const {x0,x1,z0,z1,h,c}=k,dk=c.map(q=>q*.55);
+      const a=put(x0,h,z0,c),b=put(x1,h,z0,c),cc=put(x1,h,z1,c),d=put(x0,h,z1,c);idx.push(a,d,b,b,d,cc);
+      if(walls){const a0=put(x0,0,z0,dk),b0=put(x1,0,z0,dk),c0=put(x1,0,z1,dk),d0=put(x0,0,z1,dk);
+        if(axis==='x'){idx.push(a0,a,b0,b0,a,b, d,d0,cc,cc,d0,c0);}else{idx.push(a,a0,d,d,a0,d0, b0,b,c0,c0,b,cc);}}
+      if(prev&&!k.brk){if(axis==='x')idx.push(prev.b,prev.c,a,a,prev.c,d);else idx.push(prev.d,prev.c,a,a,prev.c,b);}
+      prev={a,b,c:cc,d};}}
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos.subarray(0,v*3),3));g.setAttribute('color',new THREE.BufferAttribute(col.subarray(0,v*3),3));
+  g.setIndex(v>65535?new THREE.Uint32BufferAttribute(idx,1):new THREE.Uint16BufferAttribute(idx,1));return g;}
+// HTML labels that follow 3D points
+function makeLabeler(box,cam){const L=[];return {
+  add(cls,text,p,dot,group){const el=document.createElement('div');el.className='lb '+cls;if(dot){const i=document.createElement('i');i.style.background=dot;el.appendChild(i);}el.appendChild(document.createTextNode(text));box.appendChild(el);L.push({el,p:new THREE.Vector3(...p),cls,group:group||''});return el;},
+  clear(group){for(let k=L.length-1;k>=0;k--)if(L[k].group===group){L[k].el.remove();L.splice(k,1);}},
+  place(){const w=innerWidth,h=innerHeight,v=new THREE.Vector3(),taken=[];for(const o of L){v.copy(o.p).project(cam);const x=(v.x+1)/2*w,y=(1-v.y)/2*h;let vis=v.z<1&&x>-60&&x<w+60&&y>-30&&y<h+30;
+    if(vis&&!o.cls.includes('free')){const key=o.cls;if(taken.some(t=>t[2]===key&&Math.abs(t[1]-y)<14&&Math.abs(t[0]-x)<(o.cls.includes('rot')?12:120)))vis=false;else taken.push([x,y,key]);}
+    o.el.hidden=!vis;if(vis){o.el.style.left=x+'px';o.el.style.top=y+'px';}}}};}
+function flyCam(cam,ctl,pos,tgt,ms){const f=cam.position.clone(),tf=ctl.target.clone(),to=new THREE.Vector3(...pos),tt=new THREE.Vector3(...tgt),t0=performance.now();
+  const st=now=>{const u=Math.min(1,(now-t0)/(ms||700)),e=u<.5?4*u*u*u:1-(-2*u+2)**3/2;cam.position.lerpVectors(f,to,e);ctl.target.lerpVectors(tf,tt,e);if(u<1)requestAnimationFrame(st);};requestAnimationFrame(st);}
+// small 2D line chart for detail cards
+function lineChart(cvs,n,series,opt){const g=cvs.getContext('2d'),W=cvs.width,H=cvs.height,pl=84,pr=20,pt=12,pb=34;g.clearRect(0,0,W,H);
+  let lo=0,hi=-Infinity;for(const s of series)for(const v of s.v)if(v===v)hi=Math.max(hi,v);if(!(hi>0))hi=1;
+  const X_=i=>pl+i/(n-1)*(W-pl-pr),Y_=v=>pt+(1-(v-lo)/(hi-lo))*(H-pt-pb);
+  g.strokeStyle='rgba(255,255,255,.12)';g.lineWidth=1;g.font='20px "Red Hat Text",sans-serif';g.fillStyle='rgba(255,255,255,.55)';g.textAlign='right';g.textBaseline='middle';
+  [lo,hi/2,hi].forEach(v=>{const y=Y_(v);g.beginPath();g.moveTo(pl,y);g.lineTo(W-pr,y);g.stroke();g.fillText(opt.fmt(v),pl-8,y);});
+  g.textAlign='center';g.textBaseline='top';(opt.ticks||[]).forEach(([i,t])=>g.fillText(t,X_(i),H-pb+8));
+  for(const s of series){g.strokeStyle=s.c;g.lineWidth=s.w||2.5;g.setLineDash(s.dash?[8,6]:[]);g.beginPath();let pen=false;s.v.forEach((v,i)=>{if(v!==v){pen=false;return;}pen?g.lineTo(X_(i),Y_(v)):g.moveTo(X_(i),Y_(v));pen=true;});g.stroke();}
+  g.setLineDash([]);(opt.dots||[]).forEach(([i,v,c])=>{if(v!==v)return;g.fillStyle=c;g.beginPath();g.arc(X_(i),Y_(v),6,0,6.283);g.fill();});
+  if(opt.mark>=0){g.strokeStyle='#ff8a3d';g.lineWidth=2;g.beginPath();g.moveTo(X_(opt.mark),pt);g.lineTo(X_(opt.mark),H-pb);g.stroke();}}
+const fmtN=v=>v!==v?'–':v>=1e6?(v/1e6).toFixed(v>=1e7?0:1)+'M':v>=1e4?Math.round(v/1e3)+'k':v>=1e3?(v/1e3).toFixed(1)+'k':String(Math.round(v));
+
+// ===== shared bits for the data sculptures =====
+const SC=(()=>{
+const R=ROWS,NT=R.NT,NW=Math.ceil(R.ND/7);
+const RNG=R.X.map(A=>{const v=[];for(let i=0;i<A.length;i++)if(A[i]===A[i]&&A[i]>0)v.push(A[i]);v.sort((a,b)=>a-b);return v.length?[Math.log1p(v[Math.floor(v.length*.02)]),Math.log1p(v[Math.floor(v.length*.995)])]:[0,1];});
+const volT=(t,x)=>{const [lo,hi]=RNG[t];return Math.max(0,Math.min(1,(Math.log1p(x)-lo)/(hi-lo||1)));};
+const PRI=[0,6,3,4,2,1,0,5,0];
+const sevTD=(t,d)=>{const p=R.PAT[t][d];return p&&p!==6?Math.min(8,Math.max(.5,Math.abs(R.Z[t][d])-2.5)):0;};
+// weekly aggregates per table: mean volume (0..1, NaN if not live), mean deviation, summed severity, worst pattern, worst day
+const WV=new Float32Array(NT*NW).fill(NaN),WD=new Float32Array(NT*NW),WS=new Float32Array(NT*NW),WP=new Uint8Array(NT*NW),WX=new Int32Array(NT*NW).fill(-1);
+for(let t=0;t<NT;t++)for(let w=0;w<NW;w++){let v=0,n=0,dv=0,s=0,p=0,bx=-1,bs=0;
+  for(let d=w*7;d<Math.min(R.ND,w*7+7);d++){const x=R.X[t][d];if(x!==x)continue;
+    // weekly and monthly tables: only their load days count for volume
+    if(R.T[t].cad==='daily'||x>0){v+=volT(t,x);n++;}const z=R.DEV[t][d];if(z===z)dv+=z;const sv=sevTD(t,d);s+=sv;const pp=R.PAT[t][d];if(sv>0&&PRI[pp]>PRI[p])p=pp;if(sv>bs){bs=sv;bx=d;}}
+  const i=t*NW+w;if(n)WV[i]=v/n;WD[i]=dv/7;WS[i]=s;WP[i]=p;WX[i]=bx;}
+const weekTxt=w=>{const d=Math.min(R.ND-1,w*7);return 'Week of '+R.dateTxt(d).replace(/^\w+ /,'');};
+function setup(canvas,opts){
+  const renderer=new THREE.WebGLRenderer({canvas,antialias:true});renderer.setClearColor(opts.bg||0x000000);
+  const scene=new THREE.Scene();scene.fog=opts.fog?new THREE.Fog(opts.bg||0,opts.fog[0],opts.fog[1]):null;
+  const cam=new THREE.PerspectiveCamera(opts.fov||38,1,.1,5000),ctl=new THREE.OrbitControls(cam,canvas);ctl.enableDamping=true;ctl.dampingFactor=.08;ctl.screenSpacePanning=true;ctl.autoRotateSpeed=.6;
+  const hemi=new THREE.HemisphereLight(0xe8ecff,0x221018,.7);scene.add(hemi);
+  const key=new THREE.DirectionalLight(0xfff0dc,1.05);key.position.set(-60,90,70);scene.add(key);
+  const rim=new THREE.DirectionalLight(0x6fa8ff,.45);rim.position.set(80,20,-90);scene.add(rim);
+  const resize=()=>{const w=innerWidth,h=innerHeight;renderer.setPixelRatio(Math.min(2,devicePixelRatio||1));renderer.setSize(w,h,false);cam.aspect=w/h;cam.setViewOffset(w,h,w>900?-180:0,0,w,h);cam.updateProjectionMatrix();};
+  addEventListener('resize',resize);resize();
+  const frames=[];(function loop(){requestAnimationFrame(loop);ctl.update();frames.forEach(f=>f());renderer.render(scene,cam);})();
+  return {renderer,scene,cam,ctl,onFrame:f=>frames.push(f)};}
+const patCol=(p,t)=>{const c=hex3(R.PC[p]),b=[.2,.2,.24],f=.45+.55*Math.min(1,t);return b.map((v,i)=>v+(c[i]-v)*f);};
+return {R,NT,NW,WV,WD,WS,WP,WX,volT,sevTD,weekTxt,setup,patCol,PRI};
+})();
+
+const {R,NT,NW,WV,WD,WS,WP}=SC,WPY=365.2425/7,PITCH=10,R0=30,LW=.5,LG=1.6,RING=18;
+// the ramp widens by one ribbon per turn: a cone, like a spiral museum ramp; seen from above it is a 20-ring spiral calendar
+const laneOff=t=>(t+R.T[t].l*LG)*LW,laneR=(t,w)=>R0+w/WPY*RING+laneOff(t),TOPY=PITCH*NW/WPY,RW=laneOff(NT-1)+LW;
+const thOf=w=>-w/WPY*Math.PI*2+Math.PI/2,yOf=w=>w/WPY*PITCH-TOPY/2;
+let mode='vol',AMP=3;
+const S=SC.setup($('gl'),{bg:0x000000});const {scene,cam,ctl}=S;ctl.autoRotate=true;
+const mat=new THREE.MeshPhongMaterial({vertexColors:true,flatShading:true,side:THREE.DoubleSide,shininess:16});
+let mesh=null;
+function cell(t,w){const i=t*NW+w,v=WV[i];if(v!==v)return null;let h,c;
+  if(mode==='dev'){const d=Math.max(-1,Math.min(1,WD[i]*1.4));h=d*AMP;c=lerpC(DIVS,.5+d/2);}
+  else{h=(.08+v)*AMP;c=mode==='vol'?lerpC(MAGS,.1+.9*v):WS[i]>.5?SC.patCol(WP[i],WS[i]/6):lerpC([[40,43,56],[96,105,134]],v);}
+  return {h,c};}
+function build(){if(mesh){scene.remove(mesh);mesh.geometry.dispose();}
+  const pos=[],col=[],idx=[];let n=0;const P=(th,r,y,c)=>{pos.push(Math.cos(th)*r,y,Math.sin(th)*r);col.push(c[0],c[1],c[2]);return n++;};
+  for(let t=0;t<NT;t++){let prev=null;
+    for(let w=0;w<NW;w++){const k=cell(t,w);if(!k){prev=null;continue;}const t0=thOf(w),t1=thOf(w+1),y0=yOf(w),y1=yOf(w+1),dk=k.c.map(x=>x*.5),r0=laneR(t,w),r1=r0+LW*.9,q0=laneR(t,w+1),q1=q0+LW*.9;
+      const a=P(t0,r0,y0+k.h,k.c),b=P(t0,r1,y0+k.h,k.c),c=P(t1,q1,y1+k.h,k.c),d=P(t1,q0,y1+k.h,k.c);idx.push(a,b,c,a,c,d);
+      const a0=P(t0,r0,y0-.25,dk),b0=P(t0,r1,y0-.25,dk),c0=P(t1,q1,y1-.25,dk),d0=P(t1,q0,y1-.25,dk);idx.push(a0,a,d,a0,d,d0,b0,c,b,b0,c0,c);
+      if(prev)idx.push(prev.d,prev.c,b,prev.d,b,a);prev={c,d};}}
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('color',new THREE.Float32BufferAttribute(col,3));g.setIndex(idx);
+  mesh=new THREE.Mesh(g,mat);scene.add(mesh);legend();$('hv').textContent=AMP;}
+// central spine and month compass at the foot
+const spine=new THREE.Mesh(new THREE.CylinderGeometry(R0*.6,R0*.6,TOPY+6,64,1,true),new THREE.MeshPhongMaterial({color:0x101219,side:THREE.DoubleSide}));scene.add(spine);
+const LB=makeLabeler($('labels'),cam);
+for(let m=0;m<12;m++){const w=R.dayOf(2023,m,15)/7-R.dayOf(2023,0,1)/7,th=thOf(w),rr=R0+R.NY*RING+RW+10;LB.add('free',R.MON[m],[Math.cos(th)*rr,TOPY/2+4,Math.sin(th)*rr]);}
+for(let y=0;y<R.NY;y++){const w=R.dayOf(R.Y0+y,0,1)/7,th=thOf(w),rr=laneR(NT-1,w)+3;LB.add('yr',String(R.Y0+y),[Math.cos(th)*rr,yOf(w)+1,Math.sin(th)*rr]);}
+S.onFrame(()=>LB.place());
+function legend(){const ch=$('chips');ch.replaceChildren();const add=(c,t)=>{const s=document.createElement('span'),i=document.createElement('i');i.style.background=c;s.append(i,document.createTextNode(t));ch.appendChild(s);};
+  $('ml').textContent=mode==='dev'?'Block height and colour: how far the week’s loads were from the usual; blocks sink below the ramp when loads fell short.':mode==='vol'?'Block height and colour: the week’s load volume, each table on its own log scale.':'Block height: load volume. Colour: the week’s worst load problem, brighter when more severe.';
+  if(mode==='prob')[1,3,2,4,5,7].forEach(p=>add(R.PC[p],R.PN[p]));else if(mode==='vol'){add('#2b0f4c','few rows');add('#fde7a0','many rows');}else{add('#2f6eff','fewer than usual');add('#ffd65a','more than usual');}}
+// hover
+const ray=new THREE.Raycaster(),mv=new THREE.Vector2();let lastT=0;
+$('gl').addEventListener('pointermove',e=>{if(e.buttons||e.pointerType!=='mouse')return;const now=performance.now();if(now-lastT<60)return;lastT=now;
+  mv.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);ray.setFromCamera(mv,cam);const hit=mesh&&ray.intersectObject(mesh)[0];if(!hit){hideTip();return;}
+  const p=hit.point,r=Math.hypot(p.x,p.z);let th=Math.atan2(p.z,p.x),f=(Math.PI/2-th)/(Math.PI*2);f-=Math.floor(f);
+  let w=-1,t=-1;for(let k=0;k<R.NY+1&&w<0;k++){const ww=(k+f)*WPY,off=r-(R0+(k+f)*RING);if(off<-.2||off>RW+.2)continue;w=Math.max(0,Math.min(NW-1,Math.floor(ww)));for(let i=0;i<NT;i++){const o=laneOff(i);if(off>=o-.1&&off<=o+LW*.9+.1)t=i;}}
+  if(w<0||t<0){hideTip();return;}
+  const i=t*NW+w,T=R.T[t],v=WV[i];
+  showTip(e.clientX,e.clientY,T.n,SC.weekTxt(w)+' · '+['source','staging','mart'][T.l],[['Load volume',v===v?'p'+Math.round(v*100)+' of its range':'not live yet'],['Problems',WS[i]>0?R.PN[WP[i]]+(SC.WX[i]>=0?' on '+R.dateTxt(SC.WX[i]).split(' ').slice(0,3).join(' '):''):'none']]);});
+$('gl').addEventListener('pointerleave',hideTip);
+segButtons('mode',v=>{mode=v;build();});segButtons('spin',v=>{ctl.autoRotate=v==='on';});
+let bt=0;$('ht').oninput=e=>{AMP=+e.target.value;$('hv').textContent=AMP;clearTimeout(bt);bt=setTimeout(build,60);};
+$('whole').onclick=()=>flyCam(cam,ctl,[640,340,800],[0,0,0]);$('top').onclick=()=>flyCam(cam,ctl,[0,1350,.01],[0,0,0]);
+$('toggle').onclick=()=>{const m=$('panel').classList.toggle('min');$('toggle').textContent=m?'Show':'Hide';};
+build();cam.position.set(640,340,800);ctl.target.set(0,0,0);$('load').hidden=true;
+}
+</script>

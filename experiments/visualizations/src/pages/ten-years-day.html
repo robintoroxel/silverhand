@@ -1,0 +1,462 @@
+<title>Ten years by the day</title>
+<meta name="claude:search" content="A zoomable, map-like calendar heat map of ten years of messy synthetic business data, nested from years to months to single days. Scroll, pinch or drag to dive from the whole decade down to one day; colour places each day in a multi-dimensional quantile space across thirty generated tables. Dark canvas with glowing colours, like a GitHub contribution calendar you can zoom like a map.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE occasion, art piece made of business data
+   IDEA a slippy map: the 10-year calendar is the territory, days are the street level
+   PICTURE the full-screen nested heat map itself, labels appearing as you zoom
+   COLOUR near-black ground #07080c, magma/glacier/weather ramps, white type
+   TYPE Red Hat Display 800 + Red Hat Text
+   LAYOUT map fills the screen; floating panel top-left on laptop, bottom sheet on phone */
+:root{color-scheme:dark;--bg:#07080c;--ink:#eef0f6;--mute:#9aa1b4;--line:rgba(255,255,255,.12);--glass:rgba(12,14,22,.82);--acc:#f9a23f}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 "Red Hat Text",system-ui,sans-serif;overflow:hidden}
+#map{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;display:block}
+#map.drag{cursor:grabbing}
+.panel{position:fixed;top:calc(16px + env(safe-area-inset-top,0px));left:max(16px,env(safe-area-inset-left,0px));width:320px;max-height:calc(100% - 32px - env(safe-area-inset-top,0px));overflow:auto;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:14px;padding:18px 18px 14px}
+h1{font:800 30px/1.05 "Red Hat Display",sans-serif;letter-spacing:-.02em;margin:0 0 6px}
+.sub{color:var(--mute);font-size:14px;margin:0 0 14px}
+.lab{font-size:13px;color:var(--mute);margin:12px 0 6px}
+.seg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;background:rgba(255,255,255,.06);border-radius:10px;padding:4px}
+.seg button,.pal button,.btn{font:600 14px "Red Hat Text",sans-serif;color:var(--ink);background:transparent;border:0;border-radius:7px;padding:9px 4px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:#0a0b10}
+.seg button:hover{background:rgba(255,255,255,.1)}
+.seg button[aria-pressed=true]:hover{background:var(--ink)}
+select{width:100%;font:16px "Red Hat Text",sans-serif;color:var(--ink);background:#141722;border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-top:6px}
+.pal{display:flex;gap:6px}
+.pal button{flex:1;height:30px;border:2px solid transparent;padding:0}
+.pal button[aria-pressed=true]{border-color:var(--ink)}
+.seg.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.cl{display:flex;gap:12px;margin-top:12px;align-items:flex-start}
+#cleg{width:96px;height:96px;border-radius:8px;flex:none}
+.axes{font-size:13px;color:var(--mute);line-height:1.35}
+.ax{margin-bottom:6px;overflow-wrap:anywhere}
+.ax b{color:var(--ink);font-weight:600}
+.legend{height:10px;border-radius:5px;margin-top:12px}
+.ends{display:flex;justify-content:space-between;font-size:13px;color:var(--mute);margin-top:4px}
+#lean{font-size:13px;color:var(--acc);margin-top:8px;min-height:1.4em}
+.read{margin-top:14px;border-top:1px solid var(--line);padding-top:12px;font-size:14px}
+.read b{font:700 17px "Red Hat Display",sans-serif}
+.row{display:flex;justify-content:space-between;gap:10px;font-size:13px}
+.row span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--mute)}
+.bar{display:flex;gap:6px;margin-top:12px}
+.btn{background:rgba(255,255,255,.08);padding:9px 12px;flex:1}
+.btn:hover{background:rgba(255,255,255,.16)}
+details{margin-top:12px;font-size:13px;color:var(--mute)}
+summary{cursor:pointer;color:var(--ink)}
+.schema{columns:2;column-gap:14px;margin-top:8px}
+.schema div{break-inside:avoid;margin-bottom:6px}
+.schema b{color:var(--ink);font-weight:600}
+.hint{font-size:13px;color:var(--mute);margin-top:10px}
+#crumb{position:fixed;top:calc(16px + env(safe-area-inset-top,0px));right:max(16px,env(safe-area-inset-right,0px));background:var(--glass);border:1px solid var(--line);border-radius:999px;padding:8px 16px;font:700 15px "Red Hat Display",sans-serif;white-space:nowrap;pointer-events:none}
+#crumb small{font:500 13px "Red Hat Text";color:var(--mute);margin-left:8px}
+#tip{position:fixed;pointer-events:none;background:rgba(8,9,14,.92);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px;width:250px;z-index:5}
+#toggle{display:none}
+#load{position:fixed;inset:0;display:grid;place-items:center;font:700 20px "Red Hat Display",sans-serif;color:var(--mute)}
+@media(max-width:600px){
+.panel{top:auto;bottom:max(12px,env(safe-area-inset-bottom,0px));left:12px;right:12px;width:auto;max-height:46%;padding:14px}
+.panel.min .more{display:none}
+h1{font-size:24px}
+#toggle{display:block;position:absolute;top:10px;right:10px;padding:6px 10px;flex:none}
+#crumb{left:12px;right:12px;text-align:center;font-size:14px;overflow:hidden;text-overflow:ellipsis}
+#tip{display:none}
+}
+</style>
+
+<canvas id="map" aria-label="Zoomable heat map of ten years of days"></canvas>
+<div id="load">Generating ten years of days…</div>
+<div id="crumb">2016 – 2025</div>
+<div id="tip" hidden></div>
+<aside class="panel" id="panel">
+  <button class="btn" id="toggle" type="button">Hide</button>
+  <h1>Ten years, by the day</h1>
+  <p class="sub" id="sub">Synthetic business history, 2016 to 2025.</p>
+  <div class="more">
+    <div class="lab">Colour blends the quantiles of</div>
+    <div class="seg" id="mode">
+      <button data-m="all" aria-pressed="true">All</button>
+      <button data-m="table" aria-pressed="false">Table</button>
+      <button data-m="col" aria-pressed="false">Column</button>
+      <button data-m="wander" aria-pressed="false">Drift</button>
+    </div>
+    <select id="tsel" hidden aria-label="Table"></select>
+    <select id="csel" hidden aria-label="Column"></select>
+    <div id="lean"></div>
+    <div class="lab">Colour space</div>
+    <div class="seg two" id="cm"><button data-c="copula" aria-pressed="true">3D quantile space</button><button data-c="ramp" aria-pressed="false">1D ramp</button></div>
+    <div id="copbox">
+      <div class="cl"><canvas id="cleg" width="96" height="96" aria-hidden="true"></canvas><div class="axes" id="axes"></div></div>
+      <div class="legend" id="lbar"></div>
+      <div class="ends"><span>dark: low on main axis</span><span>bright: high</span></div>
+    </div>
+    <div id="rampbox" hidden>
+    <div class="lab">Palette</div>
+    <div class="pal" id="pal"></div>
+    <div class="legend" id="legend"></div>
+    <div class="ends"><span>lowest quantile</span><span>highest</span></div>
+    </div>
+    <div class="read" id="read"><span style="color:var(--mute)">Hover a cell to read it.</span></div>
+    <div class="bar"><button class="btn" id="zin" type="button">Zoom in</button><button class="btn" id="zout" type="button">Zoom out</button><button class="btn" id="reset" type="button">Whole span</button></div>
+    <p class="hint">Scroll or pinch to zoom, drag to pan, double-click or double-tap to dive into a block. Every column is mapped through its global quantiles to a normal score, so each cell is a point in a 68-dimensional space. Its three main directions become lightness, red–green and yellow–blue, each re-ranked so colours spread evenly. Each zoom level has its own quantiles. The data is synthetic and messy on purpose: tables launch late, pipelines drop days and weeks (grey), loads run twice or only partly, sensors get stuck, holidays, campaigns and incidents hit, and small daily counts are whole numbers.</p>
+    <details><summary>The 30 tables</summary><div class="schema" id="schema"></div></details>
+  </div>
+</aside>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+// ---------- calendar ----------
+const Y0=2016,NY=10,NM=NY*12,MS=864e5,T0=Date.UTC(Y0,0,1);
+const ND=Math.round((Date.UTC(Y0+NY,0,1)-T0)/MS);
+const mStart=new Int32Array(NM),mLen=new Int8Array(NM),mDow=new Int8Array(NM),dMon=new Int32Array(ND);
+for(let i=0;i<NM;i++){const y=Y0+Math.floor(i/12),m=i%12,d0=Math.round((Date.UTC(y,m,1)-T0)/MS);mStart[i]=d0;mLen[i]=Math.round((Date.UTC(y,m+1,1)-Date.UTC(y,m,1))/MS);mDow[i]=d0%7;for(let d=0;d<mLen[i];d++)dMon[d0+d]=i;}
+const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'],DOW=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+const pad=n=>String(n).padStart(2,'0');
+// ---------- tables ----------
+const TABLES=[
+['orders','web',[['orders','n',2800],['revenue_eur','n',175000],['basket_eur','a',62]]],
+['payments','web',[['amount_eur','n',190000],['fee_eur','n',3800],['failed','n',45]]],
+['refunds','office',[['refunds','n',38],['refund_eur','n',2400]]],
+['shipments','industry',[['parcels','n',2600],['weight_kg','n',6100],['transit_h','a',38]]],
+['returns','retail',[['returns','n',140],['return_value_eur','n',8800]]],
+['inventory','industry',[['stock_units','a',52000],['reorders','n',9]]],
+['web_sessions','web',[['sessions','n',85000],['pageviews','n',390000],['bounce_pct','a',41]]],
+['app_events','web',[['events','n',1.6e6],['crashes','n',70]]],
+['signups','web',[['signups','n',260],['conversion_pct','a',2.6]]],
+['support_tickets','office',[['opened','n',120],['resolved','n',115],['wait_min','a',14]]],
+['call_center','office',[['calls','n',640],['handle_s','a',310]]],
+['email_campaigns','office',[['sent','n',41000],['opens','n',9000],['clicks','n',1100]]],
+['ad_spend','web',[['spend_eur','n',4200],['impressions','n',1.1e6],['cpc_eur','a',.46]]],
+['warehouse_picks','industry',[['picks','n',21000],['pick_errors','n',14]]],
+['production_line','industry',[['units','n',9500],['scrap_pct','a',1.8],['uptime_pct','a',93]]],
+['energy','industry',[['kwh','n',88000],['peak_kw','a',4100]]],
+['fleet','industry',[['km','n',18000],['fuel_l','n',5600]]],
+['payroll_hours','office',[['hours','n',3100],['overtime_h','n',210]]],
+['hr_absences','office',[['absent_staff','a',23]]],
+['invoices','office',[['issued','n',160],['outstanding_eur','a',2.1e6]]],
+['suppliers','industry',[['deliveries','n',22],['delay_h','a',5.5]]],
+['store_footfall','store',[['visitors','n',5200],['dwell_min','a',21]]],
+['pos_transactions','store',[['tx','n',1900],['items','n',5600]]],
+['loyalty','retail',[['points_issued','n',310000],['redemptions','n',420]]],
+['cloud_infra','infra',[['cpu_pct','a',47],['requests','n',7.4e7],['latency_ms','a',120]]],
+['security','infra',[['alerts','n',6],['blocked','n',44000]]],
+['reviews','web',[['reviews','n',19],['stars_avg','a',4.2]]],
+['social','web',[['mentions','n',380],['sentiment','a',.31]]],
+['treasury','office',[['cash_eur','a',8.4e6],['inflow_eur','n',610000]]],
+['web_orders_b2b','office',[['quotes','n',4],['b2b_revenue_eur','n',52000]]]];
+const COLS=[];TABLES.forEach(([t,ty,cs],ti)=>cs.forEach(([n,k,b])=>COLS.push({t,ti,ty,n,k,b})));
+const NC=COLS.length;
+// ---------- generator ----------
+let seed=20261211;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;
+const gR=()=>Math.sqrt(-2*Math.log(1-rnd()))*Math.cos(6.2832*rnd());
+const hash=(a,b)=>{let h=Math.imul(a^0x9e3779b9,0x85ebca6b)^b;h=Math.imul(h^(h>>>16),0x7feb352d);h=Math.imul(h^(h>>>15),0x846ca68b);return (h^(h>>>16))>>>0};
+const gau=h=>((h&255)+(h>>>8&255)+(h>>>16&255)+(h>>>24))/255*1.732-3.464;
+const g=(t,c,w)=>Math.exp(-.5*((t-c)/w)**2),sig=x=>1/(1+Math.exp(-x));
+const cb=(x,c,w,P)=>{let d=Math.abs(x-c)%P;d=Math.min(d,P-d);return Math.exp(-.5*(d/w)**2)};
+const TR={web:t=>2.2*Math.log(1+t/4)-.35*g(t,5.6,.7)-.1*g(t,13.3,.5)+.35*sig((t-24.2)/.15),
+infra:t=>2.6*Math.log(1+t/5)-.2*g(t,5.6,.7)+.25*sig((t-24.2)/.15),
+office:t=>.035*t-.15*g(t,13.3,.6)-.25*g(t,24.3,.3),
+retail:t=>.6*Math.log(1+t/6)-.2*g(t,13.3,.5)+.3*sig((t-24.2)/.15),
+store:t=>.02*t-.05*Math.max(0,t-19)-1.6*g(t,24.25,.12)-.5*g(t,25,.3),
+industry:t=>.03*t-.3*g(t,13.4,.5)-.35*g(t,24.3,.2)};
+const SE={web:d=>.5*cb(d,348,14,365)+.1*Math.cos(2*Math.PI*(d-15)/365),
+infra:d=>.3*cb(d,348,15,365),
+office:d=>-.35*cb(d,222,14,365)-.9*cb(d,360,5,365),
+retail:d=>.9*cb(d,350,12,365)+.25*cb(d,330,3,365),
+store:d=>.7*cb(d,352,10,365)-.2*cb(d,40,20,365),
+industry:d=>-.6*cb(d,215,10,365)-.8*cb(d,360,5,365)};
+const WD={office:[.05,.04,.03,.02,-.05,-1.6,-2],retail:[-.1,-.12,-.08,-.02,.12,.3,-.5],store:[-.15,-.15,-.1,0,.2,.45,-3],web:[0,-.03,-.03,-.05,-.1,.08,.15],industry:[.05,.05,.05,.05,0,-.6,-.9],infra:[0,0,0,-.02,-.05,.02,.05]};
+const ID={office:h=>-2.6+2.8*cb(h,11.5,2.6,24)-.35*cb(h,12.8,.5,24),retail:h=>-2.8+3*cb(h,15,3.4,24),store:h=>-6+6.2*cb(h,14.5,3,24),
+web:h=>-1.4+.9*cb(h,12.5,3,24)+1.4*cb(h,20.8,2.2,24),industry:h=>-.35+.35*cb(h,10,4,24)-.25*cb(h,3.5,2,24),infra:h=>-.8+.6*cb(h,13,3.5,24)+.8*cb(h,21,2.5,24)};
+// public holidays (German national + Easter-based), Dec 24/31 as half days
+const HOL=new Uint8Array(ND);
+function easter(Y){const a=Y%19,b=Math.floor(Y/100),c=Y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),q=Math.floor((b-f+1)/3),h=(19*a+b-d-q+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451),mo=Math.floor((h+l-7*m+114)/31),da=(h+l-7*m+114)%31+1;return Math.round((Date.UTC(Y,mo-1,da)-T0)/MS);}
+for(let y=0;y<NY;y++){const Y=Y0+y,dd=(m,d)=>Math.round((Date.UTC(Y,m,d)-T0)/MS);[dd(0,1),dd(4,1),dd(9,3),dd(11,25),dd(11,26)].forEach(d=>HOL[d]=1);const e=easter(Y);[-2,1,39,50].forEach(o=>HOL[e+o]=1);[dd(11,24),dd(11,31)].forEach(d=>HOL[d]=2);}
+const EURO=Math.round((Date.UTC(2002,0,1)-T0)/MS),DM=Math.log(1.95583);
+const LAUNCH={social:.9,reviews:1.4,security:2.1,app_events:2.6,cloud_infra:3.4,loyalty:4.2};
+const NT=TABLES.length,tGap=new Uint8Array(NT*ND),tDup=new Uint8Array(NT*ND),tPart=new Uint8Array(NT*ND);
+const dayV=new Float32Array(NC*ND),vol=new Float32Array(NC*ND),stuck=new Uint8Array(NC*ND),monV=new Float32Array(NC*NM),yearV=new Float32Array(NC*NY),intra=new Float32Array(NC*1440),hMean=new Float32Array(NC*24),iMean=new Float32Array(NC),sdH=new Float32Array(NC),sdM=new Float32Array(NC),launchD=new Int32Array(NC);
+function build(){
+  for(let t=0;t<NT;t++){
+    for(let i=0,n=1+Math.floor(rnd()*6);i<n;i++){const st=Math.floor(rnd()*ND),len=Math.ceil(Math.exp(rnd()*3.6));for(let d=st;d<Math.min(ND,st+len);d++)tGap[t*ND+d]=1;}
+    for(let i=0,n=Math.floor(rnd()*7);i<n;i++)tDup[t*ND+Math.floor(rnd()*ND)]=1;
+    for(let i=0,n=2+Math.floor(rnd()*10);i<n;i++)tPart[t*ND+Math.floor(rnd()*ND)]=1;
+  }
+  for(let c=0;c<NC;c++){
+    const C=COLS[c],ty=C.ty,avg=C.k==='a',amp=avg?.3*(rnd()<.35?-1:1):1,gm=.5+rnd(),wp=2+7*rnd(),wph=6.3*rnd(),sp=6.3*rnd(),sh=rnd()-.5,ss=.7+.6*rnd(),eur=/_eur$/.test(C.n);
+    const sdD=avg?.06:.18,sdMo=avg?.04:.09;sdH[c]=avg?.05:.16;sdM[c]=avg?.1:.4;
+    launchD[c]=Math.max(0,Math.round(((LAUNCH[C.t]??0)+(rnd()<.12?rnd()*6:0))*365.2425));
+    let im=0;
+    for(let m=0;m<1440;m++){const v=amp*ss*ID[ty]((m/60+sh+24)%24);intra[c*1440+m]=v;im+=v;hMean[c*24+(m/60|0)]+=v/60;}
+    iMean[c]=im/1440;
+    // regime shifts and campaign / incident bursts
+    const lvl=new Float32Array(ND);
+    for(let i=0,n=1+Math.floor(rnd()*5);i<n;i++){const st=Math.floor(rnd()*ND),j=(avg?.15:.4)*gR();for(let d=st;d<ND;d++)lvl[d]+=j;}
+    for(let i=0,n=10+Math.floor(rnd()*40);i<n;i++){const st=Math.floor(rnd()*ND),dur=1+(-Math.log(1-rnd())*5),mag=(avg?.35:1)*(rnd()<.78?1:-1)*(.25-Math.log(1-rnd())*.55);
+      for(let k=0;k<dur*4&&st+k<ND;k++)lvl[st+k]+=mag*Math.exp(-k/dur);}
+    const stuckIv=[];if(avg&&(ty==='industry'||ty==='infra'))for(let i=0,n=1+Math.floor(rnd()*4);i<n;i++){const st=Math.floor(rnd()*ND);stuckIv.push([st,st+3+Math.floor(rnd()*70)]);}
+    let rw=0,vv=0;
+    for(let d=0;d<ND;d++){
+      const mi=dMon[d],t=(d+.5)/365.2425,doy=d-mStart[mi-mi%12];
+      rw=.993*rw+(avg?.025:.05)*gR();vv=.96*vv+.28*gR();vol[c*ND+d]=Math.exp(.7*vv);
+      let wd=WD[ty][d%7];const ho=HOL[d];
+      if(ho===1)wd=(ty==='web'||ty==='infra')?.12:ty==='retail'?WD.retail[6]:WD[ty][6];
+      else if(ho===2&&(ty==='office'||ty==='store'||ty==='industry'))wd-=.7;
+      let x=amp*(gm*TR[ty](t+20)+.15*Math.sin(2*Math.PI*t/wp+wph)+SE[ty](doy)+.1*Math.sin(2*Math.PI*doy/365+sp)+wd)+lvl[d]+rw+sdD*vol[c*ND+d]*gau(hash(c*131+3,d))+sdMo*gau(hash(c*131+5,mi));
+      if(eur&&d<EURO)x+=DM;
+      if(!avg&&tDup[C.ti*ND+d])x+=Math.LN2;
+      if(tPart[C.ti*ND+d])x+=avg?.3*gau(hash(c,d)):Math.log(.08+.7*((hash(C.ti,d)&255)/255));
+      const spk=hash(c*131+13,d);if((spk&1023)<5)x+=((spk>>>10)&1?1:-1)*(avg?.4:1)*(1+((spk>>>11)&7)*.35);
+      if(d<launchD[c]||tGap[C.ti*ND+d])x=NaN;
+      dayV[c*ND+d]=x;
+    }
+    for(const [a,b] of stuckIv){const s0=dayV[c*ND+a];for(let d=a+1;d<Math.min(ND,b);d++){dayV[c*ND+d]=s0;stuck[c*ND+d]=1;}}
+    for(let mi=0;mi<NM;mi++){let s=0,n=0;for(let d=0;d<mLen[mi];d++){const x=dayV[c*ND+mStart[mi]+d];if(x===x){s+=x;n++;}}monV[c*NM+mi]=n?s/n+iMean[c]:NaN;}
+    for(let y=0;y<NY;y++){let s=0,n=0;for(let m=0;m<12;m++){const x=monV[c*NM+y*12+m];if(x===x){s+=x;n++;}}yearV[c*NY+y]=n>2?s/n:NaN;}
+  }
+}
+let usePois=false;
+function pois(c,x,mult,h){const C=COLS[c],lam=C.b*mult*Math.exp(x-med[c]),u=h/4294967296;let k=0;
+  if(lam<30){let p=Math.exp(-lam),F=p;while(u>F&&k<400){k++;p*=lam/k;F+=p;}}
+  else k=Math.max(0,Math.round(lam+Math.sqrt(lam)*gau(hash(h|0,7))));
+  return Math.log((k+.1)/(C.b*mult))+med[c];}
+function v(c,L,a,di,hr,mn){
+  if(L===0)return yearV[c*NY+a];
+  if(L===1)return monV[c*NM+a];
+  const d=dayV[c*ND+di];
+  if(d!==d)return NaN;
+  const x=d+iMean[c];
+  return usePois&&COLS[c].k==='n'&&!stuck[c*ND+di]?pois(c,x,1,hash(c*131+23,di)):x;
+}
+// ---------- global quantiles per level ----------
+const NL=3,K=65,KN=[],SR=[],SN=[],med=new Float32Array(NC);
+function knots(arr,out,off){arr.sort();const n=arr.length;if(!n){out.fill(0,off,off+K);return;}for(let i=0;i<K;i++){const p=i/(K-1)*(n-1),lo=Math.floor(p),f=p-lo;out[off+i]=arr[lo]+(lo+1<n?(arr[lo+1]-arr[lo])*f:0);}}
+function rank(kn,off,x){if(x!==x)return NaN;if(x<=kn[off])return 0;if(x>=kn[off+K-1])return 1;let lo=0,hi=K-1;while(hi-lo>1){const m=(lo+hi)>>1;if(kn[off+m]<=x)lo=m;else hi=m;}const a=kn[off+lo],b=kn[off+hi];return (lo+(b>a?(x-a)/(b-a):.5))/(K-1);}
+function quant(){
+  for(let c=0;c<NC;c++){const a=[];for(let d=0;d<ND;d++){const x=v(c,2,0,d,0,0);if(x===x)a.push(x);}a.sort((p,q)=>p-q);med[c]=a.length?a[a.length>>1]:0;}
+  usePois=true;
+  for(let L=0;L<NL;L++){
+    const S=[];
+    if(L===0)for(let y=0;y<NY;y++)S.push([y,0]);
+    else if(L===1)for(let m=0;m<NM;m++)S.push([m,0]);
+    else for(let d=0;d<ND;d++)S.push([0,d]);
+    const n=S.length,kn=new Float32Array(NC*K),raw=new Float32Array(n),sr=new Float32Array(n*NC);
+    for(let c=0;c<NC;c++){
+      const ok=[];for(let i=0;i<n;i++){const x=v(c,L,S[i][0],S[i][1],0,0);raw[i]=x;if(x===x)ok.push(x);}
+      knots(Float32Array.from(ok),kn,c*K);
+      for(let i=0;i<n;i++)sr[i*NC+c]=rank(kn,c*K,raw[i]);
+    }
+    KN[L]=kn;SR[L]=sr;SN[L]=n;
+  }
+}
+// ---------- blend weights ----------
+let W=new Float32Array(NC).fill(1),act=[],sumW=1,wVer=0,mode='all',theta=0;const SK=[],skVer=[-1,-1,-1,-1,-1];
+function setAct(){act=[];sumW=0;let mx=0;for(let c=0;c<NC;c++)mx=Math.max(mx,W[c]);for(let c=0;c<NC;c++)if(W[c]>mx*.02){act.push(c);sumW+=W[c];}wVer++;}
+function ensureSK(L){if(skVer[L]===wVer)return;const n=SN[L],sr=SR[L],a=[];for(let i=0;i<n;i++){let s=0,w=0;for(const c of act){const r=sr[i*NC+c];if(r===r){s+=W[c]*r;w+=W[c];}}if(w>0)a.push(s/w);}SK[L]=SK[L]||new Float32Array(K);knots(Float32Array.from(a),SK[L],0);skVer[L]=wVer;}
+const cache=new Map();
+function score(L,a,di,hr,mn){
+  let s=0,w=0;
+  if(act.length<=10){for(const c of act){const r=rank(KN[L],c*K,v(c,L,a,di,hr,mn));if(r===r){s+=W[c]*r;w+=W[c];}}}
+  else{const idx=L<2?a:L===2?di:L===3?di*24+hr:(di*24+hr)*60+mn,key=L*2e7+idx;let r=cache.get(key);
+    if(!r){r=new Uint16Array(NC);for(let c=0;c<NC;c++){const q=rank(KN[L],c*K,v(c,L,a,di,hr,mn));r[c]=q===q?q*65534:65535;}if(cache.size>160000)cache.clear();cache.set(key,r);}
+    for(const c of act)if(r[c]!==65535){s+=W[c]*r[c];w+=W[c];}s/=65534;}
+  return w>0?rank(SK[L],0,s/w):-1;
+}
+// ---------- 3D copula colour ----------
+let cmode='copula';const NODATA='#191b25';
+function ninv(p){const a=[-39.69683028665376,220.9460984245205,-275.9285104469687,138.357751867269,-30.66479806614716,2.506628277459239],b=[-54.47609879822406,161.5858368580409,-155.6989798598866,66.80131188771972,-13.28068155288572],c=[-.007784894002430293,-.3223964580411365,-2.400758277161838,-2.549732539343734,4.374664141464968,2.938163982698783],d=[.007784695709041462,.3224671290700398,2.445134137142996,3.754408661907416],pl=.02425;let q,r;
+  if(p<pl){q=Math.sqrt(-2*Math.log(p));return (((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q+c[5])/((((d[0]*q+d[1])*q+d[2])*q+d[3])*q+1);}
+  if(p>1-pl){q=Math.sqrt(-2*Math.log(1-p));return -(((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q+c[5])/((((d[0]*q+d[1])*q+d[2])*q+d[3])*q+1);}
+  q=p-.5;r=q*q;return (((((a[0]*r+a[1])*r+a[2])*r+a[3])*r+a[4])*r+a[5])*q/(((((b[0]*r+b[1])*r+b[2])*r+b[3])*r+b[4])*r+1);}
+const ZL=new Float32Array(1025);for(let i=0;i<=1024;i++)ZL[i]=ninv(Math.min(.998,Math.max(.002,i/1024)));
+const CORR=[];
+function corr(){
+  for(let L=0;L<NL;L++){const n=SN[L],sr=SR[L],z=new Float32Array(n*NC),C=new Float32Array(NC*NC);
+    for(let i=0;i<n*NC;i++){const r=sr[i];z[i]=r===r?ZL[Math.round(r*1024)]:NaN;}
+    for(let a=0;a<NC;a++)for(let b=a;b<NC;b++){let s=0,sa=0,sb=0,k=0;for(let i=0;i<n;i++){const x=z[i*NC+a],y=z[i*NC+b];if(x===x&&y===y){s+=x*y;sa+=x*x;sb+=y*y;k++;}}
+      const v=k>3&&sa>0&&sb>0?s/Math.sqrt(sa*sb):(a===b?1:0);C[a*NC+b]=C[b*NC+a]=v;}
+    CORR[L]=C;}
+}
+const PC=[],PK=[],pcVer=[-1,-1,-1,-1,-1];let axT=0,axL=-1;
+function ensurePC(L){
+  if(pcVer[L]===wVer)return;
+  const A=act,m=A.length,C=CORR[L],sw=A.map(c=>Math.sqrt(W[c])),M=new Float64Array(m*m);
+  for(let i=0;i<m;i++)for(let j=0;j<m;j++)M[i*m+j]=sw[i]*sw[j]*C[A[i]*NC+A[j]];
+  const vecs=[];
+  for(let k=0;k<3;k++){let v=new Float64Array(m).map((_,i)=>1+.3*Math.sin(i*(k+1)*1.7+k));
+    for(let it=0;it<60;it++){const w=new Float64Array(m);for(let i=0;i<m;i++){let s=0;for(let j=0;j<m;j++)s+=M[i*m+j]*v[j];w[i]=s;}
+      for(const u of vecs){let d=0;for(let i=0;i<m;i++)d+=w[i]*u[i];for(let i=0;i<m;i++)w[i]-=d*u[i];}
+      let nn=0;for(let i=0;i<m;i++)nn+=w[i]*w[i];nn=Math.sqrt(nn)||1;for(let i=0;i<m;i++)w[i]/=nn;v=w;}
+    let s=0,bi=0;for(let i=0;i<m;i++){s+=v[i];if(Math.abs(v[i])>Math.abs(v[bi]))bi=i;}
+    if(k===0?s<0:v[bi]<0)for(let i=0;i<m;i++)v[i]=-v[i];
+    vecs.push(v);}
+  PC[L]=vecs.map(v=>{const f=new Float32Array(NC);A.forEach((c,i)=>f[c]=v[i]*sw[i]);return f;});
+  const n=SN[L],sr=SR[L],arr=[[],[],[]],[P0,P1,P2]=PC[L];
+  for(let i=0;i<n;i++){let p0=0,p1=0,p2=0,any=false;for(const c of A){const r=sr[i*NC+c];if(r===r){any=true;const z=ZL[Math.round(r*1024)];p0+=P0[c]*z;p1+=P1[c]*z;p2+=P2[c]*z;}}if(any){arr[0].push(p0);arr[1].push(p1);arr[2].push(p2);}}
+  PK[L]=arr.map(a=>{const o=new Float32Array(K);knots(Float32Array.from(a),o,0);return o;});
+  pcVer[L]=wVer;
+  const now=performance.now();if(L!==axL||now-axT>400){axT=now;axL=L;showAxes(L);}
+}
+function ranks(L,a,di,hr,mn){const idx=L<2?a:L===2?di:L===3?di*24+hr:(di*24+hr)*60+mn,key=L*2e7+idx;let r=cache.get(key);
+  if(!r){r=new Uint16Array(NC);for(let c=0;c<NC;c++){const q=rank(KN[L],c*K,v(c,L,a,di,hr,mn));r[c]=q===q?q*65534:65535;}if(cache.size>160000)cache.clear();cache.set(key,r);}return r;}
+const useCop=()=>cmode==='copula'&&act.length>=3;
+let lastU=null;
+function cellFill(L,a,di,hr,mn){
+  if(!useCop()){const q=score(L,a,di,hr,mn);return q<0?NODATA:LUT[Math.min(255,q*256|0)];}
+  const r=ranks(L,a,di,hr,mn),[P0,P1,P2]=PC[L];let p0=0,p1=0,p2=0,any=false;
+  for(const c of act){const x=r[c];if(x!==65535){any=true;const z=ZL[(x*1024/65534+.5)|0];p0+=P0[c]*z;p1+=P1[c]*z;p2+=P2[c]*z;}}
+  if(!any){lastU=null;return NODATA;}
+  const u0=rank(PK[L][0],0,p0),u1=rank(PK[L][1],0,p1),u2=rank(PK[L][2],0,p2);lastU=[u0,u1,u2];return okColor(u0,u1,u2);
+}
+const OKC=new Map();
+function oklab(L,a,b){const l=(L+.3963377774*a+.2158037573*b)**3,m=(L-.1055613458*a-.0638541728*b)**3,s=(L-.0894841775*a-1.291485548*b)**3;
+  const f=x=>{x=Math.max(0,Math.min(1,x));return Math.round(255*(x<=.0031308?12.92*x:1.055*x**(1/2.4)-.055));};
+  return 'rgb('+f(4.0767416621*l-3.3077115913*m+.2309699292*s)+','+f(-1.2684380046*l+2.6097574011*m-.3413193965*s)+','+f(-.0041960863*l-.7034186147*m+1.707614701*s)+')';}
+function okColor(a,b,c){const q=40,i=Math.min(q-1,a*q|0),j=Math.min(q-1,b*q|0),k=Math.min(q-1,c*q|0),key=(i*q+j)*q+k;let s=OKC.get(key);
+  if(!s){s=oklab(.2+.72*(i+.5)/q,.16*((j+.5)/q*2-1),.16*((k+.5)/q*2-1));OKC.set(key,s);}return s;}
+function drawCLeg(){const c=$('cleg'),x=c.getContext('2d'),N=24,w=c.width/N;for(let i=0;i<N;i++)for(let j=0;j<N;j++){x.fillStyle=oklab(.68,.16*((i+.5)/N*2-1),.16*(1-(j+.5)/N*2));x.fillRect(i*w,j*w,w+1,w+1);}
+  $('lbar').style.background='linear-gradient(90deg,'+[0,.25,.5,.75,1].map(t=>oklab(.2+.72*t,0,0)).join(',')+')';}
+function showAxes(L){const nm=c=>COLS[c].t+'.'+COLS[c].n,P=PC[L];
+  const line=(k,pos,neg)=>{const o=act.map(c=>[c,P[k][c]]).sort((a,b)=>b[1]-a[1]);const hi=o.slice(0,2).filter(x=>x[1]>0).map(x=>nm(x[0])),lo=o.slice(-2).reverse().filter(x=>x[1]<0).map(x=>nm(x[0]));
+    return '<div class="ax"><b>'+pos+'</b> '+(hi.join(', ')||'–')+(k&&lo.length?'<br><b>'+neg+'</b> '+lo.join(', '):'')+'</div>';};
+  $('axes').innerHTML=line(0,'Brighter:','')+line(1,'Redder:','Greener:')+line(2,'Yellower:','Bluer:');}
+
+// ---------- palettes ----------
+const PALS={Ember:['#0a0614','#2b0f4c','#6b1d6e','#b3325f','#e8613a','#f9a23f','#fde7a0'],Glacier:['#050b1a','#0d2a52','#145a8a','#1f93a8','#5cc8c0','#b6ece0','#f4fbff'],Weather:['#0b1433','#2b3fb8','#3b8fd8','#4fc1c6','#f7e463','#f39a3b','#e8452c']};
+let LUT=[],pal='Ember';
+function setPal(p){pal=p;const st=PALS[p].map(h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16)));LUT=[];
+  for(let i=0;i<256;i++){const x=i/255*(st.length-1),j=Math.min(st.length-2,Math.floor(x)),f=x-j;LUT.push('rgb('+st[j].map((v,k)=>Math.round(v+(st[j+1][k]-v)*f)).join(',')+')');}
+  $('legend').style.background='linear-gradient(90deg,'+PALS[p].join(',')+')';
+  document.querySelectorAll('#pal button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.p===p));ask();}
+// ---------- layout ----------
+const LV=[{n:'year',cols:5,rows:2,gap:16},{n:'month',cols:4,rows:3,gap:5},{n:'day',cols:7,rows:6,gap:1}];
+const CW=[],CH=[];CW[2]=CH[2]=10;for(let L=1;L>=0;L--){const c=LV[L+1];CW[L]=c.cols*CW[L+1]+(c.cols-1)*c.gap;CH[L]=c.rows*CH[L+1]+(c.rows-1)*c.gap;}
+const WW=5*CW[0]+4*16,WH=2*CH[0]+16;
+const cv=$('map'),ctx=cv.getContext('2d');let vw=0,vh=0,dpr=1,cx=WW/2,cy=WH/2,s=.1,sMin=.1,busy=false,busyT=0;
+const padL=()=>vw>900?352:0;
+function fitAll(){return Math.min((vw-padL())/WW,vh/WH)*.94}
+function home(){const t=fitAll();return [WW/2-padL()/2/t,WH/2,t];}
+function resize(){dpr=Math.min(2,window.devicePixelRatio||1);vw=innerWidth;vh=innerHeight;cv.width=vw*dpr;cv.height=vh*dpr;sMin=fitAll()*.7;ask();}
+// ---------- labels ----------
+function name(L,P,long){
+  if(L===0)return String(Y0+P.y);
+  if(L===1)return MON[P.mi%12]+(long?' '+(Y0+Math.floor(P.mi/12)):'');
+  if(L===2){const d=P.di-mStart[dMon[P.di]]+1;return long?DOW[P.di%7]+' '+d+' '+MON[dMon[P.di]%12]:String(d);}
+  if(L===3)return pad(P.hr)+':00';
+  return (long?pad(P.hr):'')+':'+pad(P.mn);
+}
+// ---------- render ----------
+let need=false;const ask=()=>{if(!need){need=true;requestAnimationFrame(frame);}};
+let Lr=0,vx0,vy0,vx1,vy1;const P={y:0,mi:0,di:0,hr:0,mn:0},labels=[];
+function walk(L,ox,oy){
+  const lv=LV[L],sx=CW[L]+lv.gap,sy=CH[L]+lv.gap;
+  const c0=Math.max(0,Math.floor((vx0-ox)/sx)),c1=Math.min(lv.cols-1,Math.floor((vx1-ox)/sx)),r0=Math.max(0,Math.floor((vy0-oy)/sy)),r1=Math.min(lv.rows-1,Math.floor((vy1-oy)/sy));
+  for(let r=r0;r<=r1;r++)for(let c=c0;c<=c1;c++){
+    const i=r*lv.cols+c,bx=ox+c*sx,by=oy+r*sy;
+    const X0=Math.floor((bx-vx0)*s),Y0_=Math.floor((by-vy0)*s),X1=Math.floor((bx+CW[L]-vx0)*s),Y1=Math.floor((by+CH[L]-vy0)*s);
+    if(L===0){if(i>=NY)continue;P.y=i;}
+    else if(L===1)P.mi=P.y*12+i;
+    else if(L===2){const d=i-mDow[P.mi];if(d<0||d>=mLen[P.mi]){ctx.fillStyle='#10121a';ctx.fillRect(X0,Y0_,Math.max(1,X1-X0),Math.max(1,Y1-Y0_));continue;}P.di=mStart[P.mi]+d;}
+    else if(L===3)P.hr=i;else P.mn=i;
+    const w=X1-X0,h=Y1-Y0_;
+    if(L===Lr){ctx.fillStyle=cellFill(L,L===0?P.y:P.mi,P.di,P.hr,P.mn);ctx.fillRect(X0,Y0_,Math.max(1,w),Math.max(1,h));
+      if(w>=46&&h>=22)labels.push([name(L,P,false),X0+w/2,Y0_+h/2,Math.max(11,Math.min(26,w*.16,h*.4)),.92]);}
+    else{walk(L+1,bx,by);if(L===Lr-1&&w>=60)labels.push([name(L,P,true),X0+w/2,Y0_+h/2,Math.min(w*.16,h*.32,150),.26]);}
+  }
+}
+let last=performance.now(),leanT=0;
+function frame(now){
+  need=false;
+  if(mode==='wander'){theta+=(now-last)/1000*.22;for(let c=0;c<NC;c++)W[c]=Math.exp(6*(Math.cos(2*Math.PI*c/NC-theta)-1));setAct();if(now-leanT>300){leanT=now;showLean();}ask();}
+  last=now;
+  const thr=busy?6:3.2;Lr=0;for(let L=NL-1;L>=0;L--)if(Math.min(CW[L],CH[L])*s>=thr){Lr=L;break;}
+  ensureSK(Lr);if(useCop())ensurePC(Lr);
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle='#07080c';ctx.fillRect(0,0,vw,vh);
+  vx0=cx-vw/2/s;vx1=cx+vw/2/s;vy0=cy-vh/2/s;vy1=cy+vh/2/s;labels.length=0;
+  walk(0,0,0);
+  ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineJoin='round';
+  for(const [t,x,y,fs,a] of labels){ctx.font=(a<.5?'800 ':'700 ')+fs+'px "Red Hat Display",sans-serif';
+    if(a>.5){ctx.lineWidth=3;ctx.strokeStyle='rgba(0,0,0,.55)';ctx.strokeText(t,x,y);}ctx.fillStyle='rgba(255,255,255,'+a+')';ctx.fillText(t,x,y);}
+  crumb();
+}
+// ---------- picking ----------
+function pick(wx,wy){const out=[];let ox=0,oy=0;const Q={y:0,mi:0,di:0,hr:0,mn:0};
+  for(let L=0;L<NL;L++){const lv=LV[L],sx=CW[L]+lv.gap,sy=CH[L]+lv.gap,lx=wx-ox,ly=wy-oy,c=Math.floor(lx/sx),r=Math.floor(ly/sy);
+    if(c<0||r<0||c>=lv.cols||r>=lv.rows||lx-c*sx>=CW[L]||ly-r*sy>=CH[L])break;
+    const i=r*lv.cols+c;
+    if(L===0){if(i>=NY)break;Q.y=i;}else if(L===1)Q.mi=Q.y*12+i;else if(L===2){const d=i-mDow[Q.mi];if(d<0||d>=mLen[Q.mi])break;Q.di=mStart[Q.mi]+d;}else if(L===3)Q.hr=i;else Q.mn=i;
+    ox+=c*sx;oy+=r*sy;out.push({L,x:ox,y:oy,w:CW[L],h:CH[L],P:{...Q}});}
+  return out;}
+const pathText=(pk,upto)=>pk.filter(p=>p.L<=upto).map(p=>p.L===2?DOW[p.P.di%7]+' '+name(2,p.P,false):p.L===4?name(4,p.P,true):name(p.L,p.P,false)).join(' › ');
+function crumb(){const pk=pick(cx,cy);const el=$('crumb');el.textContent=pk.length?pathText(pk,Lr):'2016 – 2025';const sm=document.createElement('small');sm.textContent='cells are '+LV[Lr].n+'s';el.appendChild(sm);}
+const nf=new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1}),nf2=new Intl.NumberFormat('en',{maximumFractionDigits:2});
+function disp(c,L,Pp,val){const C=COLS[c];let x=C.b*Math.exp(val-med[c]);if(C.k==='n'){x*=L===2?1:L===1?mLen[Pp.mi]:(Date.UTC(Y0+Pp.y+1,0,1)-Date.UTC(Y0+Pp.y,0,1))/MS;if(L===2)x=Math.max(0,x-.1*C.b/C.b);}return x<10?nf2.format(x):nf.format(x);}
+function eurDM(c,L,Pp){const d=L===0?Pp.y*365:L===1?mStart[Pp.mi]:Pp.di;return /_eur$/.test(COLS[c].n)&&d<EURO;}
+function readout(px,py){
+  const pk=pick(vx0+px/s,vy0+py/s),cell=pk.find(p=>p.L===Lr),tip=$('tip');
+  if(!cell){tip.hidden=true;return;}
+  const Pp=cell.P,a=Lr===0?Pp.y:Pp.mi,q=score(Lr,a,Pp.di,Pp.hr,Pp.mn);if(useCop())cellFill(Lr,a,Pp.di,Pp.hr,Pp.mn);const U=useCop()&&q>=0?lastU:null;
+  const rs=act.map(c=>{const val=v(c,Lr,a,Pp.di,Pp.hr,Pp.mn);return [c,rank(KN[Lr],c*K,val),val];}).sort((x,y)=>y[1]-x[1]);
+  const ok=rs.filter(r=>r[1]===r[1]),miss=rs.length-ok.length;
+  const pick3=ok.length>5?[...ok.slice(0,3),ok[ok.length-1]]:ok;
+  const wrap=document.createElement('div'),hd=document.createElement('b');hd.textContent=pathText(pk,Lr);wrap.appendChild(hd);
+  const sub=document.createElement('div');sub.style.cssText='color:var(--mute);margin:2px 0 8px';sub.textContent=(q<0?'no data here':U?'position in quantile space: p'+U.map(u=>Math.round(u*100)).join(' / p'):'blended quantile p'+Math.round(q*100)+' among all '+LV[Lr].n+'s')+(miss?' · '+miss+' column'+(miss>1?'s':'')+' missing':'')+(Lr>=2&&HOL[Pp.di]?' · holiday':'');wrap.appendChild(sub);
+  for(const [c,r,val] of pick3){const row=document.createElement('div');row.className='row';const l=document.createElement('span');l.textContent=COLS[c].t+'.'+COLS[c].n;const rr=document.createElement('span');rr.textContent='p'+Math.round(r*100)+' · '+disp(c,Lr,Pp,val);row.append(l,rr);wrap.appendChild(row);}
+  $('read').replaceChildren(wrap.cloneNode(true));
+  tip.replaceChildren(wrap);tip.hidden=false;
+  tip.style.left=Math.min(vw-266,px+16)+'px';tip.style.top=Math.min(vh-tip.offsetHeight-10,py+16)+'px';
+}
+function showLean(){const top=[...act].sort((a,b)=>W[b]-W[a]).slice(0,3);$('lean').textContent='Drifting through '+top.map(c=>COLS[c].t+'.'+COLS[c].n).join(', ');}
+// ---------- interaction ----------
+function clampView(){s=Math.max(sMin,Math.min(24,s));cx=Math.max(-vw/2/s,Math.min(WW,cx));cy=Math.max(0,Math.min(WH,cy));}
+function zoomAt(px,py,f){const wx=vx0+px/s,wy=vy0+py/s;s*=f;clampView();cx=wx-(px-vw/2)/s;cy=wy-(py-vh/2)/s;clampView();poke();}
+function poke(){busy=true;clearTimeout(busyT);busyT=setTimeout(()=>{busy=false;ask();},160);ask();}
+let anim=0;
+function fly(tx,ty,ts){cancelAnimationFrame(anim);const sx=cx,sy=cy,ss=s,t0=performance.now();
+  const step=now=>{const k=Math.min(1,(now-t0)/550),e=k<.5?4*k*k*k:1-(-2*k+2)**3/2;s=Math.exp(Math.log(ss)+(Math.log(ts)-Math.log(ss))*e);cx=sx+(tx-sx)*e;cy=sy+(ty-sy)*e;clampView();poke();if(k<1)anim=requestAnimationFrame(step);};anim=requestAnimationFrame(step);}
+function dive(px,py){const pk=pick(vx0+px/s,vy0+py/s);for(const b of pk){if(Math.max(b.w*s/vw,b.h*s/vh)<.6){fly(b.x+b.w/2,b.y+b.h/2,Math.min(vw/b.w,vh/b.h)*.86);return;}}zoomAt(px,py,2);}
+const pts=new Map();let pinch=null,moved=0,lastTap=0,lastTapXY=[0,0];
+cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);moved=0;cv.classList.add('drag');if(pts.size===2){const [a,b]=[...pts.values()];pinch={d:Math.hypot(a[0]-b[0],a[1]-b[1])};}});
+cv.addEventListener('pointermove',e=>{
+  if(!pts.has(e.pointerId)){if(e.pointerType==='mouse')readout(e.clientX,e.clientY);return;}
+  const p=pts.get(e.pointerId),dx=e.clientX-p[0],dy=e.clientY-p[1];pts.set(e.pointerId,[e.clientX,e.clientY]);moved+=Math.abs(dx)+Math.abs(dy);
+  if(pts.size===1){cx-=dx/s;cy-=dy/s;clampView();poke();$('tip').hidden=true;}
+  else if(pts.size===2&&pinch){const [a,b]=[...pts.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);vx0=cx-vw/2/s;vy0=cy-vh/2/s;zoomAt((a[0]+b[0])/2,(a[1]+b[1])/2,d/pinch.d);pinch.d=d;}
+});
+const up=e=>{pts.delete(e.pointerId);if(pts.size<2)pinch=null;if(!pts.size)cv.classList.remove('drag');
+  if(e.type==='pointerup'&&moved<6){const now=performance.now();if(e.pointerType!=='mouse'){if(now-lastTap<320&&Math.hypot(e.clientX-lastTapXY[0],e.clientY-lastTapXY[1])<30)dive(e.clientX,e.clientY);else readout(e.clientX,e.clientY);lastTap=now;lastTapXY=[e.clientX,e.clientY];}}};
+cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+cv.addEventListener('pointerleave',()=>{$('tip').hidden=true;});
+cv.addEventListener('dblclick',e=>dive(e.clientX,e.clientY));
+cv.addEventListener('wheel',e=>{e.preventDefault();const k=e.deltaMode===1?40:e.deltaMode===2?400:1;zoomAt(e.clientX,e.clientY,Math.exp(-e.deltaY*k*.0016));},{passive:false});
+addEventListener('keydown',e=>{if(e.target.tagName==='SELECT')return;const m={'+':1.6,'=':1.6,'-':1/1.6}[e.key];if(m)zoomAt(vw/2,vh/2,m);const a={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];if(a){cx+=a[0]*vw*.2/s;cy+=a[1]*vh*.2/s;clampView();poke();}if(e.key==='0')fly(...home());});
+$('zin').onclick=()=>fly(cx,cy,s*2.5);$('zout').onclick=()=>fly(cx,cy,Math.max(sMin,s/2.5));$('reset').onclick=()=>fly(...home());
+$('toggle').onclick=()=>{const p=$('panel'),m=p.classList.toggle('min');$('toggle').textContent=m?'Show':'Hide';};
+addEventListener('resize',resize);
+// ---------- controls ----------
+const tsel=$('tsel'),csel=$('csel');
+tsel.innerHTML=TABLES.map((t,i)=>'<option value="'+i+'">'+t[0]+'</option>').join('');
+function fillCols(){const ti=+tsel.value;csel.innerHTML=COLS.map((c,i)=>c.ti===ti?'<option value="'+i+'">'+c.n+'</option>':'').join('');}
+function applyMode(){
+  document.querySelectorAll('#mode button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.m===mode));
+  tsel.hidden=!(mode==='table'||mode==='col');csel.hidden=mode!=='col';$('lean').textContent='';
+  if(mode==='all')W.fill(1);
+  cache.clear();
+  if(mode==='table'){const ti=+tsel.value;for(let c=0;c<NC;c++)W[c]=COLS[c].ti===ti?1:0;}
+  if(mode==='col'){W.fill(0);W[+csel.value]=1;}
+  if(mode==='all')$('lean').textContent='All '+NC+' columns';
+  setAct();ask();}
+document.querySelectorAll('#mode button').forEach(b=>b.onclick=()=>{mode=b.dataset.m;applyMode();});
+tsel.onchange=()=>{fillCols();applyMode();};csel.onchange=applyMode;
+$('pal').innerHTML=Object.keys(PALS).map(p=>'<button type="button" data-p="'+p+'" aria-label="'+p+'" title="'+p+'" style="background:linear-gradient(90deg,'+PALS[p].join(',')+')"></button>').join('');
+document.querySelectorAll('#pal button').forEach(b=>b.onclick=()=>setPal(b.dataset.p));
+$('schema').innerHTML=TABLES.map(t=>'<div><b>'+t[0]+'</b><br>'+t[2].map(c=>c[0]).join(', ')+'</div>').join('');
+$('sub').textContent='30 synthetic tables, '+NC+' numeric columns, '+ND.toLocaleString('en')+' days from 2016 to 2025.';
+document.querySelectorAll('#cm button').forEach(b=>b.onclick=()=>{cmode=b.dataset.c;document.querySelectorAll('#cm button').forEach(x=>x.setAttribute('aria-pressed',x===b));$('copbox').hidden=cmode!=='copula';$('rampbox').hidden=cmode==='copula';ask();});
+setTimeout(()=>{build();quant();corr();drawCLeg();fillCols();setPal('Ember');resize();[cx,cy,s]=home();applyMode();$('load').hidden=true;},30);
+}
+</script>

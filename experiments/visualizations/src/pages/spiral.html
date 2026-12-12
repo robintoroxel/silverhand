@@ -1,0 +1,116 @@
+<title>Ten turns of the sun</title>
+<meta name="claude:search" content="A ten-year business history wound into a spiral, one turn per year with 1 January at the top, so seasons, holidays and Christmas line up radially. Zoom in and each day's band splits into 30 table rings or 68 column strands like tree rings. Dark canvas with glowing colours, like a climate spiral or a tree-ring cross-section made of synthetic business data.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE occasion: an art print made of business data
+   IDEA a tree-ring cross-section / climate spiral: one turn per year
+   PICTURE the full-screen spiral, months as faint spokes, years marked at the top
+   COLOUR near-black #08070b, magma ramp or OKLab day colour, white type
+   TYPE Red Hat Display 800 + Red Hat Text
+   LAYOUT spiral centred right of a floating panel on laptop; bottom sheet on phone */
+:root{--bg:#08070b;--acc:#f9a23f}
+/*COMMON_CSS*/
+</style>
+<canvas class="stage" id="cv" aria-label="Spiral of ten years of days"></canvas>
+<div id="load">Winding ten years into a spiral…</div>
+<div id="tip" hidden></div>
+<aside class="panel" id="panel">
+  <button class="btn" id="toggle" type="button">Hide</button>
+  <h1>Ten turns of the sun</h1>
+  <p class="sub">Each turn is one year, running clockwise from 1 January at the top. Seasons, holidays and Christmas line up along the same spokes across all ten years.</p>
+  <div class="more">
+    <div class="lab">Each day's band shows</div>
+    <div class="seg" id="mode"><button data-v="day" aria-pressed="true">Day</button><button data-v="tables" aria-pressed="false">30 tables</button><button data-v="cols" aria-pressed="false">68 columns</button><button data-v="anom" aria-pressed="false">Unusual</button></div>
+    <p class="lede" id="ml"></p>
+    <div id="rampleg" hidden><div class="legend" style="background:linear-gradient(90deg,#0a0614,#2b0f4c,#6b1d6e,#b3325f,#e8613a,#f9a23f,#fde7a0)"></div><div class="ends"><span id="lo">low quantile</span><span id="hi">high</span></div></div>
+    <div class="lab">Marks</div>
+    <div class="seg" id="marks"><button data-v="none" aria-pressed="true">None</button><button data-v="hol" aria-pressed="false">Holidays</button><button data-v="prob" aria-pressed="false">Data problems</button></div>
+    <div class="bar"><button class="btn" id="zin" type="button">Zoom in</button><button class="btn" id="zout" type="button">Zoom out</button><button class="btn" id="reset" type="button">Whole spiral</button></div>
+    <p class="hint">Scroll or pinch to zoom, drag to pan, double-click to dive. Zoom in far on the ring modes to see every table or column as its own thin ring. Synthetic data, 2016 to 2025.</p>
+  </div>
+</aside>
+<script>
+{
+/*CORE_JS*/
+const C=CORE,R0=2.4,BW=.94,YR=365.2425,TAU=Math.PI*2;
+const ord=[...Array(C.NC).keys()].sort((a,b)=>Math.atan2(C.PCV[1][a],C.PCV[0][a])-Math.atan2(C.PCV[1][b],C.PCV[0][b]));
+const tord=[...Array(C.NT).keys()].sort((a,b)=>{const m=t=>{let x=0,y=0;C.COLS.forEach((c,i)=>{if(c.ti===t){x+=C.PCV[0][i];y+=C.PCV[1][i];}});return Math.atan2(y,x);};return m(a)-m(b);});
+const cs0=new Float32Array(C.ND),sn0=new Float32Array(C.ND),cs1=new Float32Array(C.ND),sn1=new Float32Array(C.ND);
+for(let d=0;d<C.ND;d++){const a0=TAU*d/YR-Math.PI/2,a1=TAU*(d+1)/YR-Math.PI/2+.0015;cs0[d]=Math.cos(a0);sn0[d]=Math.sin(a0);cs1[d]=Math.cos(a1);sn1[d]=Math.sin(a1);}
+let mode='day',marks='none',hov=-1;
+const LEDE={day:'One colour per day: its position in the 68-dimensional quantile space. Lightness, red–green and yellow–blue are the three main directions in which days differ.',
+tables:'The band splits into 30 thin rings, one per table, coloured by that table’s average quantile that day. Grey is missing data.',
+cols:'The band splits into 68 strands, one per column, ordered so related columns sit next to each other.',
+anom:'How badly the day fits the usual pattern between columns: bright days are the strange ones.'};
+const NODATA='rgb(25,27,37)';
+const cv=$('cv'),V=makeView(cv,{world:()=>[-R0-11.6,-R0-11.6,R0+11.6,R0+11.6],maxS:900,draw,hover});
+const ctx=V.ctx;
+function quad(ox,oy,s,d,ri,ro){const a=ri*s,b=(ri+1/YR)*s,c=(ro+1/YR)*s,e=ro*s;
+  g.beginPath();g.moveTo(ox+cs0[d]*a,oy+sn0[d]*a);g.lineTo(ox+cs1[d]*b,oy+sn1[d]*b);g.lineTo(ox+cs1[d]*c,oy+sn1[d]*c);g.lineTo(ox+cs0[d]*e,oy+sn0[d]*e);g.fill();}
+function drawBase(V){
+  const s=V.s,[ox,oy]=V.toS(0,0),W=V.vw,H=V.vh;
+  g.fillStyle='#08070b';g.fillRect(0,0,W,H);
+  const fine=!V.busy||mode==='day'||mode==='anom';
+  const n=mode==='tables'?C.NT:mode==='cols'?C.NC:1;
+  for(let d=0;d<C.ND;d++){
+    const r=R0+d/YR,mx=ox+cs0[d]*(r+BW/2)*s,my=oy+sn0[d]*(r+BW/2)*s,pad=(BW+.03*r)*s;
+    if(mx<-pad||my<-pad||mx>W+pad||my>H+pad)continue;
+    if(n===1||!fine||BW*s<n*.6){
+      g.fillStyle=mode==='anom'?C.RAMP[Math.round(C.ANOM[d]*255)]:n===1?C.DAYCOL[d]:avgCol(d);quad(ox,oy,s,d,r,r+BW);
+    }else{
+      const h=BW/n;
+      for(let j=0;j<n;j++){let q;if(mode==='tables')q=C.TRK[d*C.NT+tord[j]];else q=C.R[d*C.NC+ord[j]];
+        g.fillStyle=q===q?C.RAMP[Math.round(q*255)]:NODATA;quad(ox,oy,s,d,r+j*h,r+(j+1)*h+.0005);}
+    }
+  }
+  // marks
+  if(marks!=='none'){g.fillStyle=marks==='hol'?'#ffffff':'#ff3b6b';
+    for(let d=0;d<C.ND;d++){let on=false;if(marks==='hol')on=C.HOL[d]>0;else{for(let c=0;c<C.NC;c++){const f=C.flag[d*C.NC+c];if(f>1){on=true;break;}}}
+      if(!on)continue;const r=R0+d/YR+BW/2,x=ox+cs0[d]*r*s,y=oy+sn0[d]*r*s,rad=Math.max(1.5,Math.min(6,.12*s));
+      if(x<-9||y<-9||x>W+9||y>H+9)continue;g.beginPath();g.arc(x,y,rad,0,TAU);g.fill();}}
+  // month spokes and labels
+  const Rout=R0+C.NY+.15;g.strokeStyle='rgba(255,255,255,.14)';g.lineWidth=1;g.fillStyle='rgba(255,255,255,.78)';
+  g.textAlign='center';g.textBaseline='middle';g.font='700 '+Math.max(12,Math.min(22,.42*s))+'px "Red Hat Display",sans-serif';
+  const md=[0,31,59,90,120,151,181,212,243,273,304,334];
+  md.forEach((m0,i)=>{const a=TAU*m0/YR-Math.PI/2,am=TAU*(m0+15)/YR-Math.PI/2;g.beginPath();g.moveTo(ox+Math.cos(a)*(R0-.2)*s,oy+Math.sin(a)*(R0-.2)*s);g.lineTo(ox+Math.cos(a)*(Rout+.25)*s,oy+Math.sin(a)*(Rout+.25)*s);g.stroke();
+    g.fillText(C.MON[i],ox+Math.cos(am)*(Rout+.6)*s,oy+Math.sin(am)*(Rout+.6)*s);});
+  // year labels at the top of each turn
+  g.font='800 '+Math.max(10,Math.min(30,.36*s))+'px "Red Hat Display",sans-serif';g.textAlign='left';g.lineJoin='round';
+  for(let y=0;y<C.NY;y++){const r=R0+y+BW/2+.02,a=-Math.PI/2+.035,x=ox+Math.cos(a)*r*s,yy=oy+Math.sin(a)*r*s;
+    g.lineWidth=3;g.strokeStyle='rgba(0,0,0,.6)';g.strokeText(String(C.Y0+y),x,yy);g.fillStyle='#fff';g.fillText(String(C.Y0+y),x,yy);}
+}
+let buf=document.createElement('canvas'),g=buf.getContext('2d'),bkey='';
+function draw(V){
+  const key=[V.cx,V.cy,V.s,mode,marks,V.busy,V.vw,V.vh,V.dpr].join();
+  if(key!==bkey){bkey=key;buf.width=V.vw*V.dpr;buf.height=V.vh*V.dpr;g.setTransform(V.dpr,0,0,V.dpr,0,0);drawBase(V);}
+  ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(buf,0,0);ctx.setTransform(V.dpr,0,0,V.dpr,0,0);
+  const s=V.s,[ox,oy]=V.toS(0,0);
+  if(hov>=0){const r=R0+hov/YR;ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.beginPath();const a=r*s,b=(r+BW)*s;ctx.moveTo(ox+cs0[hov]*a,oy+sn0[hov]*a);ctx.lineTo(ox+cs1[hov]*a,oy+sn1[hov]*a);ctx.lineTo(ox+cs1[hov]*b,oy+sn1[hov]*b);ctx.lineTo(ox+cs0[hov]*b,oy+sn0[hov]*b);ctx.closePath();ctx.stroke();}
+  // centre
+  ctx.textAlign='center';ctx.textBaseline='middle';const cr=R0*s;
+  if(cr>40){ctx.fillStyle='rgba(255,255,255,.9)';ctx.font='800 '+Math.min(34,cr*.2)+'px "Red Hat Display",sans-serif';
+    if(hov>=0){ctx.fillText(C.dateText(hov).replace(/ \d{4}$/,''),ox,oy-cr*.1);ctx.font='600 '+Math.min(18,cr*.11)+'px "Red Hat Text",sans-serif';ctx.fillStyle='rgba(255,255,255,.6)';ctx.fillText(String(C.Y0+Math.floor(C.dMon[hov]/12)),ox,oy+cr*.14);}
+    else{ctx.fillText(C.Y0+' – '+(C.Y0+C.NY-1),ox,oy);}}
+}
+function avgCol(d){return C.DAYCOL[d];}
+function hover(px,py){
+  const [x,y]=V.toW(px,py),r=Math.hypot(x,y);let f=(Math.atan2(y,x)+Math.PI/2)/TAU;f-=Math.floor(f);
+  const k=Math.floor(r-R0-f),t=k+f,d=Math.floor(t*YR),off=r-(R0+t);
+  if(k<0||d<0||d>=C.ND||off<0||off>BW){hov=-1;hideTip();V.ask();return;}
+  hov=d;V.ask();
+  let title=C.dateText(d),sub=daySub(d),rows=dayRows(d,4);
+  if(mode==='cols'||mode==='tables'){const n=mode==='cols'?C.NC:C.NT,j=Math.min(n-1,Math.floor(off/BW*n));
+    if(mode==='cols'){const c=ord[j],q=C.R[d*C.NC+c];rows=[[C.name(c),(q===q?'p'+Math.round(q*100):'no data')+' · '+C.fmt(C.value(d,c)),C.ramp(q)],...rows.slice(0,3)];}
+    else{const t2=tord[j],q=C.TRK[d*C.NT+t2];rows=[[C.TABLES[t2][0]+' (table)',q===q?'p'+Math.round(q*100):'no data',C.ramp(q)],...rows.slice(0,3)];}}
+  showTip(px,py,title,sub,rows);
+}
+function setMode(m){mode=m;$('ml').textContent=LEDE[m];$('rampleg').hidden=m==='day';$('lo').textContent=m==='anom'?'fits the pattern':'low quantile';$('hi').textContent=m==='anom'?'strange':'high';V.ask();}
+segButtons('mode',setMode);segButtons('marks',v=>{marks=v;V.ask();});
+$('zin').onclick=()=>V.fly(V.cx,V.cy,V.s*2.5);$('zout').onclick=()=>V.fly(V.cx,V.cy,V.s/2.5);$('reset').onclick=V.reset;
+$('toggle').onclick=()=>{const m=$('panel').classList.toggle('min');$('toggle').textContent=m?'Show':'Hide';};
+cv.addEventListener('pointerleave',()=>{hov=-1;V.ask();});
+V.resize();[V.cx,V.cy,V.s]=V.home();setMode('day');$('load').hidden=true;
+}
+</script>

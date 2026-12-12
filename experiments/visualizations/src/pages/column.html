@@ -1,0 +1,101 @@
+<title>The column of twenty years</title>
+<meta name="claude:search" content="A turning 3D sculpture of twenty years of daily loads for 30 warehouse tables: a fluted column like a tree trunk or a carved monument, where height is time, each flute is one table in pipeline order, its thickness is the load volume and load problems glow as coloured scars. Orbit around it, hover a flute to read the table and week.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE occasion: a monument cast from a pipeline's history
+   IDEA a fluted classical column / tree trunk: every flute a table, every ring a year
+   PICTURE the full-height column on a dark plinth, turning slowly, year marks on a measuring pole
+   COLOUR black ground, magma stone for volume, signal colours burning where loads failed
+   TYPE Red Hat Display 800 + Red Hat Text
+   LAYOUT column fills the height right of the panel; bottom sheet on phone */
+:root{--bg:#000;--acc:#ff8a3d}
+/*COMMON_CSS*/
+#gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#labels{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+.lb{position:absolute;font:800 14px "Red Hat Display",sans-serif;color:#fff;white-space:nowrap;transform:translate(0,-50%);padding-left:6px}
+.chips{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12.5px;color:var(--mute);margin-top:8px}.chips span{white-space:nowrap}.chips i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.lanes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;margin-top:6px;font-size:12px;color:var(--mute)}.lanes div{border-top:3px solid;padding-top:3px}
+</style>
+<canvas id="gl" aria-label="Fluted column sculpture of twenty years of loads"></canvas>
+<div id="labels"></div>
+<div id="load">Casting the column…</div>
+<div id="tip" hidden></div>
+<aside class="panel" id="panel">
+  <button class="btn" id="toggle" type="button">Hide</button>
+  <h1>The column of twenty years</h1>
+  <p class="sub">All 30 tables and all 1,044 weeks in one object. Height is time, 2006 at the foot and 2025 at the top. Each flute around the column is one table; it swells with the number of new rows and burns where loads went wrong.</p>
+  <div class="more">
+    <div class="lanes"><div style="border-color:#6f86b8">10 source flutes</div><div style="border-color:#8aa36a">10 staging flutes</div><div style="border-color:#b9895a">10 mart flutes</div></div>
+    <p class="hint" style="margin-top:4px">Deep grooves separate the three layers; a thin ring marks each new year. A recessed, dark flute is a table that did not exist yet.</p>
+    <div class="lab">Colour</div>
+    <div class="seg" id="mode"><button data-v="prob" aria-pressed="true">Problems</button><button data-v="vol" aria-pressed="false">Volume</button><button data-v="dev" aria-pressed="false">Deviation</button></div>
+    <div class="chips" id="chips"></div>
+    <div class="lab">Motion</div>
+    <div class="seg" id="spin"><button data-v="on" aria-pressed="true">Turntable</button><button data-v="off" aria-pressed="false">Still</button></div>
+    <div class="bar"><button class="btn" id="whole" type="button">Whole column</button><button class="btn" id="close" type="button">Close up</button></div>
+    <p class="hint">Drag to orbit, scroll or pinch to zoom, right-drag to pan. Hover a flute to read table and week. Synthetic data.</p>
+  </div>
+</aside>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+/*UI_JS*/
+/*ROWS_JS*/
+/*BARS_JS*/
+/*SCULPT_JS*/
+const {R,NT,NW,WV,WD,WS,WP}=SC,SUB=5,GAPS=3,H=150,R0=16;
+// angular layout: 3 layers of 10 tables, each table SUB samples, a groove of GAPS samples after each layer
+const ANG=[];for(let l=0;l<3;l++){R.T.filter(t=>t.l===l).forEach(t=>{for(let k=0;k<SUB;k++)ANG.push({t:t.i,k});});for(let g=0;g<GAPS;g++)ANG.push({t:-1,k:g});}
+const NA=ANG.length,yOf=w=>-H/2+w/(NW-1)*H;
+const yearW=new Uint8Array(NW);for(let y=1;y<R.NY;y++)yearW[Math.floor(R.dayOf(R.Y0+y,0,1)/7)]=1;
+let mode='prob';
+const SV=new Float32Array(NT*NW).fill(NaN),SD=new Float32Array(NT*NW);
+for(let t=0;t<NT;t++)for(let w=0;w<NW;w++){let a=0,b=0,n=0;for(let k=-2;k<=2;k++){const ww=w+k;if(ww<0||ww>=NW)continue;const v=WV[t*NW+ww];if(v!==v)continue;const g=[.4,.75,1,.75,.4][k+2];a+=v*g;b+=WD[t*NW+ww]*g;n+=g;}if(n&&WV[t*NW+w]===WV[t*NW+w]){SV[t*NW+w]=a/n;SD[t*NW+w]=b/n;}}
+const S=SC.setup($('gl'),{bg:0x000000});const {scene,cam,ctl}=S;ctl.autoRotate=true;
+const pos=new Float32Array((NA+1)*NW*3),col=new Float32Array((NA+1)*NW*3),idx=[];
+for(let w=0;w<NW-1;w++)for(let a=0;a<NA;a++){const p=w*(NA+1)+a,q=p+NA+1;idx.push(p,q,p+1,p+1,q,q+1);}
+const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(pos,3));geo.setAttribute('color',new THREE.BufferAttribute(col,3));geo.setIndex(idx);
+const mesh=new THREE.Mesh(geo,new THREE.MeshPhongMaterial({vertexColors:true,shininess:30,specular:0x222222}));scene.add(mesh);
+function fill(){
+  for(let w=0;w<NW;w++){const ring=yearW[w];
+    for(let a=0;a<=NA;a++){const A=ANG[a%NA],th=a/NA*Math.PI*2;let r,c;
+      if(A.t<0){r=R0*.58;c=[.06,.06,.08];}
+      else{const i=A.t*NW+w,v=WV[i],flute=.93+.07*Math.sin(Math.PI*(A.k+.5)/SUB);
+        if(v!==v){r=R0*.64*flute;c=[.1,.1,.13];}
+        else{const sv=SV[i]===SV[i]?SV[i]:v,sd=SD[i];r=R0*(.7+.42*sv+.12*Math.max(-1,Math.min(1,sd))-(WS[i]>2?.06*Math.min(1,WS[i]/12):0))*flute;
+          if(mode==='vol')c=lerpC(MAGS,.1+.9*v);
+          else if(mode==='dev')c=lerpC(DIVS,.5+Math.max(-1,Math.min(1,WD[i]))/2);
+          else c=WS[i]>.5?SC.patCol(WP[i],WS[i]/6):lerpC([[38,40,52],[92,100,128]],v);}}
+      if(ring){r*=.95;c=c.map(x=>x*.45);}
+      const o=(w*(NA+1)+a)*3;pos[o]=Math.cos(th)*r;pos[o+1]=yOf(w);pos[o+2]=Math.sin(th)*r;col[o]=c[0];col[o+1]=c[1];col[o+2]=c[2];}}
+  geo.attributes.position.needsUpdate=true;geo.attributes.color.needsUpdate=true;geo.computeVertexNormals();
+  const ch=$('chips');ch.replaceChildren();const add=(c,t)=>{const s=document.createElement('span'),i=document.createElement('i');i.style.background=c;s.append(i,document.createTextNode(t));ch.appendChild(s);};
+  if(mode==='prob')[1,3,2,4,5,7].forEach(p=>add(R.PC[p],R.PN[p]));else if(mode==='vol'){add('#2b0f4c','few rows');add('#fde7a0','many rows (log, per table)');}else{add('#2f6eff','fewer than usual');add('#ffd65a','more than usual');}}
+// plinth, capital and a measuring pole
+const stone=new THREE.MeshPhongMaterial({color:0x1b1d24,shininess:8});
+const pl=new THREE.Mesh(new THREE.CylinderGeometry(R0*1.45,R0*1.6,4,64),stone);pl.position.y=-H/2-2.2;scene.add(pl);
+const cap=new THREE.Mesh(new THREE.CylinderGeometry(R0*1.35,R0*1.15,3,64),stone);cap.position.y=H/2+1.6;scene.add(cap);
+const pole=new THREE.Mesh(new THREE.CylinderGeometry(.15,.15,H,8),new THREE.MeshBasicMaterial({color:0x444852}));pole.position.set(R0*2.1,0,0);scene.add(pole);
+const LB=makeLabeler($('labels'),cam);
+for(let y=0;y<R.NY;y+=1){const w=Math.floor(R.dayOf(R.Y0+y,0,1)/7);const m=new THREE.Mesh(new THREE.BoxGeometry(1.2,.12,.12),new THREE.MeshBasicMaterial({color:0x888c99}));m.position.set(R0*2.1+.6,yOf(w),0);scene.add(m);LB.add(y%5===0?'free':'',String(R.Y0+y),[R0*2.1+1.3,yOf(w),0]);}
+S.onFrame(()=>LB.place());
+// the pole and labels stay still while the column turns: rotate the column instead of the camera
+ctl.autoRotate=false;let spin=true;S.onFrame(()=>{if(spin)mesh.rotation.y+=.0022;});
+// hover: raycast, then angle -> table, height -> week
+const ray=new THREE.Raycaster(),mv=new THREE.Vector2();let lastT=0;
+$('gl').addEventListener('pointermove',e=>{if(e.buttons||e.pointerType!=='mouse')return;const now=performance.now();if(now-lastT<50)return;lastT=now;
+  mv.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);ray.setFromCamera(mv,cam);const hit=ray.intersectObject(mesh)[0];if(!hit){hideTip();return;}
+  const p=mesh.worldToLocal(hit.point.clone());let th=Math.atan2(p.z,p.x);if(th<0)th+=Math.PI*2;const A=ANG[Math.floor(th/(Math.PI*2)*NA)%NA],w=Math.max(0,Math.min(NW-1,Math.round((p.y+H/2)/H*(NW-1))));
+  if(A.t<0){showTip(e.clientX,e.clientY,'Groove between layers',SC.weekTxt(w),[]);return;}
+  const i=A.t*NW+w,t=R.T[A.t],v=WV[i];
+  showTip(e.clientX,e.clientY,t.n,SC.weekTxt(w)+' · '+['source','staging','mart'][t.l],[['Load volume',v===v?'p'+Math.round(v*100)+' of its range':'not live yet'],['Problems',WS[i]>0?R.PN[WP[i]]+(SC.WX[i]>=0?' on '+R.dateTxt(SC.WX[i]).split(' ').slice(0,3).join(' '):''):'none'],['Deviation',(WD[i]>=0?'+':'')+WD[i].toFixed(2)]]);});
+$('gl').addEventListener('pointerleave',hideTip);
+segButtons('mode',v=>{mode=v;fill();});segButtons('spin',v=>{spin=v==='on';});
+$('whole').onclick=()=>flyCam(cam,ctl,[R0*11.5,H*.1,R0*15],[0,0,0]);$('close').onclick=()=>flyCam(cam,ctl,[R0*2.2,H*.3,R0*2.6],[0,H*.3,0]);
+$('toggle').onclick=()=>{const m=$('panel').classList.toggle('min');$('toggle').textContent=m?'Show':'Hide';};
+fill();cam.position.set(R0*11.5,H*.1,R0*15);ctl.target.set(0,0,0);$('load').hidden=true;
+}
+</script>
