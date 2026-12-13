@@ -16,6 +16,7 @@ parts = {
     "/*ROWS_JS*/": read("rows.js"),
     "/*BARS_JS*/": read("bars3d.js"),
     "/*SCULPT_JS*/": read("sculpt.js"),
+    "/*QUAL_JS*/": read("quality.js"),
 }
 HEAD = '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">\n'
 out = os.path.join(d, "..", "pages")

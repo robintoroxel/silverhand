@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Check map</title>
+<meta name="claude:search" content="A zoomable heat map of data-quality checks for a synthetic warehouse: 10 tables, 67 columns and 120 daily batches, each column tested 13 ways without knowing what it means (nulls, disguised nulls, mixed types, rare shapes, whitespace and encoding, spelling variants, new values, outliers, distribution shift, truncation, duplicate keys, orphan references, time order). New problems glow in their check family's colour; click a cell for the evidence, a chart, offending values, a proposed fix and a verdict. Like a data observability dashboard or a test matrix.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work with the look of the pipeline load map, one level down: from row counts to the values themselves
+   IDEA tables > columns > 13 check rows × 120 batches; a rule learned from each column, cells glow where batches break it
+   PICTURE the full-screen check matrix, table titles as watermarks, check names appearing when zoomed
+   COLOUR near-black ground; quiet slate for passing cells; six signal colours, one per check family
+   TYPE Red Hat Display 800 + Red Hat Text
+   LAYOUT map fills the screen; floating panel top-left; detail card bottom right; phone: bottom sheet */
+:root{--bg:#08090d;--acc:#ff5d8f}
+:root{color-scheme:dark;--ink:#eef0f6;--mute:#9aa1b4;--line:rgba(255,255,255,.12);--glass:rgba(12,14,22,.8)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 "Red Hat Text",system-ui,sans-serif;overflow:hidden}
+canvas.stage{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;display:block}
+canvas.stage.drag{cursor:grabbing}
+.panel{position:fixed;top:calc(16px + env(safe-area-inset-top,0px));left:max(16px,env(safe-area-inset-left,0px));width:320px;max-height:calc(100% - 32px - env(safe-area-inset-top,0px));overflow:auto;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:14px;padding:18px 18px 14px}
+h1{font:800 30px/1.05 "Red Hat Display",sans-serif;letter-spacing:-.02em;margin:0 0 6px}
+.sub{color:var(--mute);font-size:14px;margin:0 0 12px}
+.lab{font-size:13px;color:var(--mute);margin:14px 0 6px}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;background:rgba(255,255,255,.06);border-radius:10px;padding:4px}
+.seg button,.btn{font:600 14px "Red Hat Text",sans-serif;color:var(--ink);background:transparent;border:0;border-radius:7px;padding:9px 4px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:#0a0b10}
+.seg button:not([aria-pressed=true]):hover{background:rgba(255,255,255,.1)}
+.btn{background:rgba(255,255,255,.08);padding:9px 12px}
+.btn:hover{background:rgba(255,255,255,.16)}
+.bar{display:flex;gap:6px;margin-top:14px}.bar .btn{flex:1}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.rl{display:flex;justify-content:space-between;font-size:13px;color:var(--mute)}
+.legend{height:10px;border-radius:5px;margin-top:8px}
+.ends{display:flex;justify-content:space-between;font-size:13px;color:var(--mute);margin-top:4px}
+.hint{font-size:13px;color:var(--mute);margin:12px 0 0}
+.lede{font-size:14px;margin:10px 0 0}
+#tip{position:fixed;pointer-events:none;background:rgba(8,9,14,.93);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px;width:270px;z-index:5}
+#tip b{font:700 15px "Red Hat Display",sans-serif}
+.tsub{color:var(--mute);margin:2px 0 8px}
+.row{display:flex;justify-content:space-between;gap:10px}
+.row span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--mute)}
+.sw{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;vertical-align:0}
+#load{position:fixed;inset:0;display:grid;place-items:center;font:700 20px "Red Hat Display",sans-serif;color:var(--mute);pointer-events:none}
+#toggle{display:none}
+@media(max-width:600px){
+.panel{top:auto;bottom:max(12px,env(safe-area-inset-bottom,0px));left:12px;right:12px;width:auto;max-height:44%;padding:14px}
+.panel.min .more{display:none}
+h1{font-size:24px;padding-right:64px}
+#toggle{display:block;position:absolute;top:10px;right:10px;padding:6px 10px}
+#tip{width:auto;right:12px}
+}
+
+.panel{width:340px}
+.chips{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12.5px;color:var(--mute);margin-top:8px}.chips span{white-space:nowrap}
+.chips i,.list i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.list{margin-top:6px;display:grid;gap:2px;max-height:260px;overflow:auto}
+.list button{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 8px;text-align:left;font:500 13px "Red Hat Text",sans-serif;color:var(--ink);background:transparent;border:0;border-radius:6px;padding:6px 8px;cursor:pointer}
+.list button:hover{background:rgba(255,255,255,.08)}.list small{color:var(--mute);font-size:12px;grid-column:1/-1}.list .r{color:var(--mute);white-space:nowrap}
+.list .ok{color:#9fe07a}.list .no{color:#9aa1b4}
+#crumb{position:fixed;top:calc(16px + env(safe-area-inset-top,0px));right:max(16px,env(safe-area-inset-right,0px));background:var(--glass);border:1px solid var(--line);border-radius:999px;padding:8px 16px;font:700 15px "Red Hat Display",sans-serif;white-space:nowrap;pointer-events:none}
+#detail{position:fixed;right:max(16px,env(safe-area-inset-right,0px));bottom:max(16px,env(safe-area-inset-bottom,0px));width:400px;max-height:calc(100% - 80px);overflow:auto;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+#detail h2{font:800 18px/1.15 "Red Hat Display",sans-serif;margin:0;padding-right:30px;overflow-wrap:anywhere}
+#detail .dsub{font-size:13px;color:var(--mute);margin:2px 0 8px}
+#detail canvas{width:100%;height:110px;display:block}
+#detail .x{position:absolute;top:8px;right:8px;padding:4px 9px}
+.kv{display:grid;grid-template-columns:auto auto;gap:2px 14px;font-size:13px;margin-bottom:8px}.kv span:nth-child(odd){color:var(--mute)}
+.cause{background:rgba(255,93,143,.1);border:1px solid rgba(255,93,143,.35);border-radius:8px;padding:8px 10px;font-size:13px;margin-bottom:8px}
+.planted{font-size:12.5px;color:var(--mute);margin:-2px 0 8px}
+.off{font:13px/1.5 ui-monospace,Menlo,monospace;margin-top:6px}.off div{display:flex;justify-content:space-between;gap:10px}.off span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:pre}.off span:last-child{color:var(--mute);white-space:nowrap}
+.rule{font:13px/1.45 ui-monospace,Menlo,monospace;background:rgba(255,255,255,.06);border-radius:8px;padding:8px 10px;margin-top:6px;overflow-wrap:anywhere}
+@media(max-width:600px){#crumb{left:12px;right:12px;text-align:center;font-size:14px;overflow:hidden;text-overflow:ellipsis}#detail{left:12px;right:12px;width:auto;top:calc(60px + env(safe-area-inset-top,0px));bottom:auto;max-height:46%;padding:12px}#detail canvas{height:80px}}
+</style>
+<canvas class="stage" id="cv" aria-label="Zoomable matrix of data-quality checks per column and batch"></canvas>
+<div id="load">Profiling 550,000 values…</div>
+<div id="crumb">All tables</div>
+<div id="tip" hidden></div>
+<aside class="panel" id="panel">
+  <button class="btn" id="toggle" type="button">Hide</button>
+  <h1>Check map</h1>
+  <p class="sub">120 daily batches of 10 tables, every column checked 13 ways without knowing what it means. Each check first learns the column's own rule, such as its main type, usual shapes, main spellings, key columns it points to or dates it must follow, and then counts the values that break it.</p>
+  <div class="more">
+    <div class="lab">Colour shows</div>
+    <div class="seg" id="mode"><button data-v="new" aria-pressed="true">New problems</button><button data-v="std" aria-pressed="false">Standing dirt</button></div>
+    <p class="lede" id="ml"></p>
+    <div class="chips" id="chips"></div>
+    <div class="lab">Findings, biggest first</div>
+    <div class="seg" id="flt"><button data-v="all" aria-pressed="true">All</button><button data-v="open" aria-pressed="false">Unreviewed</button><button data-v="real" aria-pressed="false">Confirmed</button></div>
+    <div class="list" id="inc"></div>
+    <div class="bar"><button class="btn" id="zin" type="button">Zoom in</button><button class="btn" id="zout" type="button">Zoom out</button><button class="btn" id="reset" type="button">All tables</button></div>
+    <p class="hint">Scroll or pinch to zoom, drag to pan, double-click to dive. Each table has a strip of batch sizes on top and one block per column below it; inside a block, rows are the 13 checks and columns are batches. Click a cell for its evidence and a proposed fix. Synthetic data with 20 planted problems; verdicts stay in this browser.</p>
+  </div>
+</aside>
+<div id="detail" hidden>
+  <button class="btn x" id="dx" type="button" aria-label="Close">✕</button>
+  <h2 id="dt"></h2><div class="dsub" id="ds"></div>
+  <div id="cause"></div>
+  <div class="kv" id="kv"></div>
+  <canvas id="ch" width="760" height="220"></canvas>
+  <div class="lab" id="ol">Offending values in this batch</div><div class="off" id="off"></div>
+  <div id="rb"><div class="lab">Proposed rule</div><div class="rule" id="rule"></div></div>
+  <div id="vb"><div class="lab">Verdict</div><div class="seg" id="verd"><button data-v="" aria-pressed="true">Open</button><button data-v="real" aria-pressed="false">Real problem</button><button data-v="ok" aria-pressed="false">Expected</button></div></div>
+</div>
+<script>
+{
+// ===== shared UI: zoomable canvas view + tooltip =====
+const $=id=>document.getElementById(id);
+function makeView(cv,opt){
+  const V={cx:0,cy:0,s:1,vw:0,vh:0,dpr:1,busy:false,minS:.01},ctx=cv.getContext('2d');V.ctx=ctx;
+  let need=false,bt=0,anim=0;
+  V.ask=()=>{if(!need){need=true;requestAnimationFrame(t=>{need=false;ctx.setTransform(V.dpr,0,0,V.dpr,0,0);opt.draw(V,t);});}};
+  V.toW=(px,py)=>[V.cx+(px-V.vw/2)/V.s,V.cy+(py-V.vh/2)/V.s];
+  V.toS=(x,y)=>[(x-V.cx)*V.s+V.vw/2,(y-V.cy)*V.s+V.vh/2];
+  V.padL=()=>V.vw>900?352:0;
+  V.home=()=>{const [x0,y0,x1,y1]=opt.world(),s=Math.min((V.vw-V.padL()-48)/(x1-x0),(V.vh-64)/(y1-y0));return [(x0+x1)/2-V.padL()/2/s,(y0+y1)/2,s];};
+  const clamp=()=>{V.s=Math.max(V.minS,Math.min(opt.maxS,V.s));};
+  V.resize=()=>{V.dpr=Math.min(2,devicePixelRatio||1);V.vw=innerWidth;V.vh=innerHeight;cv.width=V.vw*V.dpr;cv.height=V.vh*V.dpr;V.minS=V.home()[2]*.4;V.ask();};
+  V.poke=()=>{V.busy=true;clearTimeout(bt);bt=setTimeout(()=>{V.busy=false;V.ask();},180);V.ask();};
+  V.zoomAt=(px,py,f)=>{const [wx,wy]=V.toW(px,py);V.s*=f;clamp();V.cx=wx-(px-V.vw/2)/V.s;V.cy=wy-(py-V.vh/2)/V.s;V.poke();};
+  V.fly=(tx,ty,ts)=>{cancelAnimationFrame(anim);const sx=V.cx,sy=V.cy,ss=V.s,t0=performance.now();
+    const step=now=>{const k=Math.min(1,(now-t0)/600),e=k<.5?4*k*k*k:1-(-2*k+2)**3/2;V.s=Math.exp(Math.log(ss)+(Math.log(ts)-Math.log(ss))*e);V.cx=sx+(tx-sx)*e;V.cy=sy+(ty-sy)*e;clamp();V.poke();if(k<1)anim=requestAnimationFrame(step);};anim=requestAnimationFrame(step);};
+  V.reset=()=>V.fly(...V.home());
+  const pts=new Map();let pinch=null,moved=0,lastTap=0;
+  cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);moved=0;cv.classList.add('drag');if(pts.size===2){const [a,b]=[...pts.values()];pinch=Math.hypot(a[0]-b[0],a[1]-b[1]);}});
+  cv.addEventListener('pointermove',e=>{
+    if(!pts.has(e.pointerId)){if(e.pointerType==='mouse')opt.hover(e.clientX,e.clientY);return;}
+    const p=pts.get(e.pointerId),dx=e.clientX-p[0],dy=e.clientY-p[1];pts.set(e.pointerId,[e.clientX,e.clientY]);moved+=Math.abs(dx)+Math.abs(dy);
+    if(pts.size===1){V.cx-=dx/V.s;V.cy-=dy/V.s;V.poke();hideTip();}
+    else if(pts.size===2&&pinch){const [a,b]=[...pts.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);V.zoomAt((a[0]+b[0])/2,(a[1]+b[1])/2,d/pinch);pinch=d;}});
+  const up=e=>{pts.delete(e.pointerId);if(pts.size<2)pinch=null;if(!pts.size)cv.classList.remove('drag');
+    if(e.type==='pointerup'&&moved<6&&e.pointerType!=='mouse'){const now=performance.now();if(now-lastTap<320)V.fly(...V.toW(e.clientX,e.clientY),V.s*2.5);else opt.hover(e.clientX,e.clientY);lastTap=now;}};
+  cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);cv.addEventListener('pointerleave',hideTip);
+  cv.addEventListener('dblclick',e=>{const [x,y]=V.toW(e.clientX,e.clientY);V.fly(x,y,V.s*2.5);});
+  cv.addEventListener('wheel',e=>{e.preventDefault();const k=e.deltaMode===1?40:e.deltaMode===2?400:1;V.zoomAt(e.clientX,e.clientY,Math.exp(-e.deltaY*k*.0016));},{passive:false});
+  addEventListener('keydown',e=>{if(/INPUT|SELECT/.test(e.target.tagName))return;const m={'+':1.6,'=':1.6,'-':1/1.6}[e.key];if(m)V.zoomAt(V.vw/2,V.vh/2,m);if(e.key==='0')V.reset();});
+  addEventListener('resize',V.resize);
+  return V;
+}
+function showTip(px,py,title,sub,rows){
+  const t=$('tip');if(!t)return;const w=document.createElement('div'),h=document.createElement('b');h.textContent=title;w.appendChild(h);
+  if(sub){const s=document.createElement('div');s.className='tsub';s.textContent=sub;w.appendChild(s);}
+  for(const [l,r,col] of rows||[]){const row=document.createElement('div');row.className='row';const a=document.createElement('span'),b=document.createElement('span');
+    if(col){const sw=document.createElement('i');sw.className='sw';sw.style.background=col;a.appendChild(sw);}a.appendChild(document.createTextNode(l));b.textContent=r;row.append(a,b);w.appendChild(row);}
+  t.replaceChildren(w);t.hidden=false;
+  if(innerWidth<=600){t.style.left='12px';t.style.top='calc(12px + env(safe-area-inset-top,0px))';return;}
+  t.style.left=Math.min(innerWidth-t.offsetWidth-12,px+16)+'px';t.style.top=Math.max(8,Math.min(innerHeight-t.offsetHeight-12,py+16))+'px';
+}
+function hideTip(){const t=$('tip');if(t)t.hidden=true;}
+function segButtons(id,cb){const bs=document.querySelectorAll('#'+id+' button');bs.forEach(b=>b.onclick=()=>{bs.forEach(x=>x.setAttribute('aria-pressed',x===b));cb(b.dataset.v);});}
+function dayRows(d,n){const C=CORE,rs=[];for(let c=0;c<C.NC;c++){const r=C.R[d*C.NC+c];if(r===r)rs.push([c,r]);}rs.sort((a,b)=>b[1]-a[1]);
+  const pick=rs.length>n+1?[...rs.slice(0,n),rs[rs.length-1]]:rs;
+  return pick.map(([c,r])=>[C.name(c),'p'+Math.round(r*100)+' · '+C.fmt(C.value(d,c))]);}
+function daySub(d){const C=CORE,b=[];if(C.HOL[d])b.push('holiday');if(C.MISS[d])b.push(C.MISS[d]+' of '+C.NC+' columns missing');const f=new Set();for(let c=0;c<C.NC;c++){const x=C.flag[d*C.NC+c];if(x>1)f.add(C.FLAGTXT[x]);}f.forEach(x=>b.push(x));b.push('unusualness p'+Math.round(C.ANOM[d]*100));return b.join(' · ');}
+
+// ===== shared 3D helpers: stepped strips, colours, labels, camera, charts =====
+const MAGS=[[10,6,20],[43,15,76],[107,29,110],[179,50,95],[232,97,58],[249,162,63],[253,231,160]];
+const DIVS=[[40,110,255],[70,120,200],[52,56,68],[230,120,50],[255,214,90]];
+const lerpC=(S,t)=>{const x=Math.max(0,Math.min(1,t))*(S.length-1),j=Math.min(S.length-2,Math.floor(x)),f=x-j;return S[j].map((v,k)=>(v+(S[j+1][k]-v)*f)/255);};
+const hex3=h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16)/255);
+const grad=S=>'linear-gradient(90deg,'+S.map(c=>'rgb('+c.join(',')+')').join(',')+')';
+// cells laid along one axis inside each strip; every cell is a flat top at height h, joined to the next cell by a step
+function buildStrips(nS,nC,cell,axis,walls){
+  const per=walls?8:4,V=nS*nC*per,pos=new Float32Array(V*3),col=new Float32Array(V*3),idx=[];
+  let v=0;const put=(x,y,z,c)=>{pos[v*3]=x;pos[v*3+1]=y;pos[v*3+2]=z;col[v*3]=c[0];col[v*3+1]=c[1];col[v*3+2]=c[2];return v++;};
+  for(let i=0;i<nS;i++){let prev=null;
+    for(let j=0;j<nC;j++){const k=cell(i,j);if(!k){prev=null;continue;}const {x0,x1,z0,z1,h,c}=k,dk=c.map(q=>q*.55);
+      const a=put(x0,h,z0,c),b=put(x1,h,z0,c),cc=put(x1,h,z1,c),d=put(x0,h,z1,c);idx.push(a,d,b,b,d,cc);
+      if(walls){const a0=put(x0,0,z0,dk),b0=put(x1,0,z0,dk),c0=put(x1,0,z1,dk),d0=put(x0,0,z1,dk);
+        if(axis==='x'){idx.push(a0,a,b0,b0,a,b, d,d0,cc,cc,d0,c0);}else{idx.push(a,a0,d,d,a0,d0, b0,b,c0,c0,b,cc);}}
+      if(prev&&!k.brk){if(axis==='x')idx.push(prev.b,prev.c,a,a,prev.c,d);else idx.push(prev.d,prev.c,a,a,prev.c,b);}
+      prev={a,b,c:cc,d};}}
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos.subarray(0,v*3),3));g.setAttribute('color',new THREE.BufferAttribute(col.subarray(0,v*3),3));
+  g.setIndex(v>65535?new THREE.Uint32BufferAttribute(idx,1):new THREE.Uint16BufferAttribute(idx,1));return g;}
+// HTML labels that follow 3D points
+function makeLabeler(box,cam){const L=[];return {
+  add(cls,text,p,dot,group){const el=document.createElement('div');el.className='lb '+cls;if(dot){const i=document.createElement('i');i.style.background=dot;el.appendChild(i);}el.appendChild(document.createTextNode(text));box.appendChild(el);L.push({el,p:new THREE.Vector3(...p),cls,group:group||''});return el;},
+  clear(group){for(let k=L.length-1;k>=0;k--)if(L[k].group===group){L[k].el.remove();L.splice(k,1);}},
+  place(){const w=innerWidth,h=innerHeight,v=new THREE.Vector3(),taken=[];for(const o of L){v.copy(o.p).project(cam);const x=(v.x+1)/2*w,y=(1-v.y)/2*h;let vis=v.z<1&&x>-60&&x<w+60&&y>-30&&y<h+30;
+    if(vis&&!o.cls.includes('free')){const key=o.cls;if(taken.some(t=>t[2]===key&&Math.abs(t[1]-y)<14&&Math.abs(t[0]-x)<(o.cls.includes('rot')?12:120)))vis=false;else taken.push([x,y,key]);}
+    o.el.hidden=!vis;if(vis){o.el.style.left=x+'px';o.el.style.top=y+'px';}}}};}
+function flyCam(cam,ctl,pos,tgt,ms){const f=cam.position.clone(),tf=ctl.target.clone(),to=new THREE.Vector3(...pos),tt=new THREE.Vector3(...tgt),t0=performance.now();
+  const st=now=>{const u=Math.min(1,(now-t0)/(ms||700)),e=u<.5?4*u*u*u:1-(-2*u+2)**3/2;cam.position.lerpVectors(f,to,e);ctl.target.lerpVectors(tf,tt,e);if(u<1)requestAnimationFrame(st);};requestAnimationFrame(st);}
+// small 2D line chart for detail cards
+function lineChart(cvs,n,series,opt){const g=cvs.getContext('2d'),W=cvs.width,H=cvs.height,pl=84,pr=20,pt=12,pb=34;g.clearRect(0,0,W,H);
+  let lo=0,hi=-Infinity;for(const s of series)for(const v of s.v)if(v===v)hi=Math.max(hi,v);if(!(hi>0))hi=1;
+  const X_=i=>pl+i/(n-1)*(W-pl-pr),Y_=v=>pt+(1-(v-lo)/(hi-lo))*(H-pt-pb);
+  g.strokeStyle='rgba(255,255,255,.12)';g.lineWidth=1;g.font='20px "Red Hat Text",sans-serif';g.fillStyle='rgba(255,255,255,.55)';g.textAlign='right';g.textBaseline='middle';
+  [lo,hi/2,hi].forEach(v=>{const y=Y_(v);g.beginPath();g.moveTo(pl,y);g.lineTo(W-pr,y);g.stroke();g.fillText(opt.fmt(v),pl-8,y);});
+  g.textAlign='center';g.textBaseline='top';(opt.ticks||[]).forEach(([i,t])=>g.fillText(t,X_(i),H-pb+8));
+  for(const s of series){g.strokeStyle=s.c;g.lineWidth=s.w||2.5;g.setLineDash(s.dash?[8,6]:[]);g.beginPath();let pen=false;s.v.forEach((v,i)=>{if(v!==v){pen=false;return;}pen?g.lineTo(X_(i),Y_(v)):g.moveTo(X_(i),Y_(v));pen=true;});g.stroke();}
+  g.setLineDash([]);(opt.dots||[]).forEach(([i,v,c])=>{if(v!==v)return;g.fillStyle=c;g.beginPath();g.arc(X_(i),Y_(v),6,0,6.283);g.fill();});
+  if(opt.mark>=0){g.strokeStyle='#ff8a3d';g.lineWidth=2;g.beginPath();g.moveTo(X_(opt.mark),pt);g.lineTo(X_(opt.mark),H-pb);g.stroke();}}
+const fmtN=v=>v!==v?'–':v>=1e6?(v/1e6).toFixed(v>=1e7?0:1)+'M':v>=1e4?Math.round(v/1e3)+'k':v>=1e3?(v/1e3).toFixed(1)+'k':String(Math.round(v));
+
+setTimeout(()=>{
+// ===== raw values for 10 tables over 120 daily batches, profiled without knowing what any column means =====
+// Every check infers its rule from the data itself (main type, typical shapes, main spelling, value range,
+// key-like columns, inclusion between columns, date order) and measures how many values break it per batch.
+const QUAL=(()=>{
+const ND=120,T0=Date.UTC(2026,7,3),MS=864e5;// 3 Aug 2026 is a Monday
+const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'],DOW=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+const dow=d=>((d%7)+7)%7,ymd=d=>{const t=new Date(T0+d*MS);return [t.getUTCFullYear(),t.getUTCMonth(),t.getUTCDate()];};
+const p2=n=>String(n).padStart(2,'0'),pad=(n,w)=>String(n).padStart(w,'0');
+const iso=d=>{const [y,m,dd]=ymd(d);return y+'-'+p2(m+1)+'-'+p2(dd);},deDate=d=>{const [y,m,dd]=ymd(d);return p2(dd)+'.'+p2(m+1)+'.'+y;};
+const dateTxt=d=>{const [y,m,dd]=ymd(d);return DOW[dow(d)]+' '+dd+' '+MON[m];},shortTxt=d=>{const [,m,dd]=ymd(d);return dd+' '+MON[m];};
+let sd=2026121;const rnd=()=>(sd=sd*16807%2147483647)/2147483647,gau=()=>Math.sqrt(-2*Math.log(1-rnd()))*Math.cos(6.2832*rnd());
+const pick=a=>a[Math.floor(rnd()*a.length)],ri=(a,b)=>a+Math.floor(rnd()*(b-a+1));
+const wp=(a,w)=>{let x=rnd()*w.reduce((p,c)=>p+c,0);for(let i=0;i<a.length;i++){if((x-=w[i])<0)return a[i];}return a[a.length-1];};
+const tsx=(d,h=ri(7,19),m=ri(0,59))=>iso(d)+' '+p2(Math.min(23,h))+':'+p2(m)+':'+p2(ri(0,59));
+const money=x=>(Math.round(x*100)/100).toFixed(2),deMoney=x=>(Math.round(x*100)/100).toLocaleString('de-DE',{minimumFractionDigits:2,maximumFractionDigits:2});
+const wk=d=>dow(d)<5,vol=(b,d,we)=>Math.max(0,Math.round(b*(wk(d)?1:we)*(1+.15*gau())));
+const hex=n=>{let s='';for(let i=0;i<n;i++)s+='0123456789abcdef'[ri(0,15)];return s;};
+const FIRST=['anna','jonas','lea','paul','mia','felix','emma','lukas','hannah','elias','sophie','noah','clara','ben','marie','tim','ayse','omar','julia','max'];
+const LAST=['schmidt','meyer','weber','wagner','becker','hoffmann','schulz','koch','richter','klein','wolf','neumann','krause','yilmaz','nowak','petrov'];
+const COMP=['Brandt','Nordlicht','Teuto','Weser','Lippe','Ravensberg','Senne','Holzwerk','Stahlbau','Kraftwerk','Lichtblick','Feldmann','Bergmann','Ostwind'];
+const CITY=[['Bielefeld',30],['Gütersloh',12],['Herford',9],['Paderborn',11],['Minden',7],['Detmold',7],['Bünde',5],['Münster',10],['Osnabrück',9]];
+const NOUN=['Kühlbox','Türdämpfer','Gartenschlauch','Akku-Bohrer','Größenadapter','Schraubensatz','Wäschekorb','Lötkolben','Fußmatte','Rasenmäher','Kabeltrommel','Wasserwaage','Spülbürste','Grillzange','Gießkanne'];
+const ADJ=['robust','kompakt','groß','klein','grün','schwarz','verzinkt','faltbar','extra lang','für außen'];
+const SUBJ=['Lieferung','Rechnung','Rücksendung','Passwort','Lieferadresse','Ersatzteil','Garantie','Bestellung'];
+const SUBJ2=['kam beschädigt an und muss ersetzt werden','stimmt nicht mit dem Angebot überein','ist seit drei Wochen offen, bitte um Rückmeldung','wurde doppelt verschickt, bitte stornieren','fehlt komplett, Kunde wartet','lässt sich im Portal nicht ändern'];
+const moji=s=>s.replace(/ä/g,'Ã¤').replace(/ö/g,'Ã¶').replace(/ü/g,'Ã¼').replace(/ß/g,'ÃŸ').replace(/Ä/g,'Ã„').replace(/Ö/g,'Ã–').replace(/Ü/g,'Ãœ');
+// ---- tables ----
+const T=[];
+function table(n,cols){const t={n,ti:T.length,cols,V:cols.map(()=>Array.from({length:ND},()=>[])),N:new Int32Array(ND)};T.push(t);return t;}
+const put=(t,d,row)=>{row.forEach((v,i)=>t.V[i][d].push(v));t.N[d]++;};
+const ACC=table('crm_accounts',['account_id','company','city','country','segment','created_at','updated_at','vat_id','phone']);
+const PRD=table('products',['sku','title','category','weight_kg','ean','active']);
+const ORD=table('erp_orders',['order_id','account_id','order_date','ship_date','status','currency','net_amount','discount_pct','channel']);
+const LIN=table('erp_order_lines',['line_id','order_id','sku','qty','unit_price','uom']);
+const INV=table('erp_invoices',['invoice_no','order_id','invoice_date','due_date','amount','paid_flag']);
+const PAY=table('payments_psp',['payment_id','invoice_no','amount','method','booked_at','fee']);
+const TIC=table('support_tickets',['ticket_id','account_id','opened_at','closed_at','priority','subject','agent']);
+const MOV=table('warehouse_moves',['move_id','sku','from_bin','to_bin','qty','moved_at']);
+const TSH=table('hr_timesheets',['entry_id','employee','work_date','hours','project','comment']);
+const SIG=table('web_signups',['signup_id','email','country','signup_ts','utm_source','referrer']);
+// ---- what really happened (for the page text; the checks never read this) ----
+const LOG=[
+ [ACC,'city',70,119,'New CRM import writes city names in lower case'],[ACC,'updated_at',90,92,'Bulk update with a wrong clock'],
+ [PRD,'title',40,119,'Snapshot export switched encoding'],[PRD,'ean',75,119,'Spreadsheet round trip drops leading zeros'],[PRD,'weight_kg',105,119,'Weights now sent in grams'],
+ [ORD,'order_id',30,30,'Batch loaded twice'],[ORD,'order_date',45,52,'Loader on German locale'],[ORD,'net_amount',45,52,'Loader on German locale'],[ORD,'ship_date',80,85,'Time zone bug'],
+ [LIN,'order_id',60,62,'Lines arrive before their orders'],[INV,'amount',95,100,'Placeholder 9999 for unknown amounts'],
+ [PAY,'booked_at',20,21,'Booking time missing'],[PAY,'payment_id',21,21,'Partial load'],[PAY,'amount',88,119,'Provider switched to cents'],
+ [TIC,'subject',55,119,'Field shortened to 40 characters'],[TIC,'priority',100,119,'New priority P0 introduced'],
+ [MOV,'move_id',66,67,'Failed load, caught up next day'],[TSH,'hours',10,14,'Decimal comma in a new form'],
+ [SIG,'email',30,35,'Form adds a trailing space'],[SIG,'signup_ts',77,77,'Server clock a year ahead']];
+// ---- generate ----
+const cnt={acc:0,ord:0,lin:0,inv:0,tic:0,mov:0,ts:0,sig:0,sku:0},accIds=[],ordByDay=[],invByDay=[],products=[];
+const newProduct=()=>{const ean=(rnd()<.12?'0':String(ri(1,9)))+pad(ri(0,99999999999),11)+ri(0,9);
+  return {sku:'SK-'+pad(++cnt.sku,5),title:pick(NOUN)+' '+pick(ADJ)+(rnd()<.4?', '+ri(2,50)+' Stück':''),cat:wp(['tools','garden','kitchen','outdoor','Garden','household'],[30,25,15,15,1,14]),w:Math.exp(.3+1.1*gau()),ean,active:wp(['true','false','TRUE'],[88,11,1])};};
+for(let i=0;i<300;i++)products.push(newProduct());
+const EMP=Array.from({length:24},()=>pick(FIRST)[0].toUpperCase()+'. '+pick(LAST).replace(/^./,c=>c.toUpperCase()));
+for(let d=0;d<ND;d++){
+  // crm_accounts: big initial load, then a few new accounts a day
+  const na=d===0?1200:vol(8,d,.2);
+  for(let i=0;i<na;i++){const id='A-'+pad(++cnt.acc,6);accIds.push(id);
+    let city=wp(CITY.map(c=>c[0]),CITY.map(c=>c[1]));const x=rnd();
+    if(d>=70&&x<.3)city=city.toLowerCase();else if(x<.006)city+=' ';else if(x<.01)city=city.toUpperCase();
+    const c0=d===0?-ri(30,2500):d,up=d===0?c0+ri(0,-c0):d,bad=d>=90&&d<=92&&rnd()<.25;
+    put(ACC,d,[id,pick(COMP)+' '+wp(['GmbH','AG','KG','GmbH & Co. KG','e.K.'],[50,8,12,20,10]),city,wp(['DE','AT','CH','NL','Germany'],[86,6,5,2,1]),wp(['A','B','C'],[25,45,30]),
+      iso(c0),iso(bad?c0-ri(1,30):up),rnd()<.3?'DE'+pad(ri(0,999999999),9):null,rnd()<.05?null:rnd()<.72?'+49 '+ri(200,999)+' '+ri(100000,999999):'0'+ri(200,999)+'/'+ri(100000,999999)]);}
+  // products: full daily snapshot
+  if(d&&rnd()<.3)products.push(newProduct());
+  for(const p of products)put(PRD,d,[p.sku,d>=40?moji(p.title):p.title,p.cat,d>=105?String(Math.round(p.w*1000)):p.w.toFixed(3),d>=75?p.ean.replace(/^0/,''):p.ean,p.active]);
+  // erp_orders (batch 30 loaded twice)
+  const no=vol(55,d,.25),ids=[],rows=[];
+  for(let i=0;i<no;i++){const id='SO-'+pad(++cnt.ord,7);ids.push(id);const od=d-ri(0,3),de=d>=45&&d<=52,f=de?deDate:iso;
+    let sh=rnd()<.6?od+ri(0,d-od):null;if(sh!==null&&d>=80&&d<=85&&rnd()<.4)sh=od-1;const amt=Math.exp(5.6+.7*gau());
+    rows.push([id,pick(accIds),f(od),sh===null?null:f(sh),wp(['open','shipped','cancelled','returned','Shipped'],[30,55,8,6,1]),wp(['EUR','CHF','eur'],[96,3,1]),
+      de?deMoney(amt):money(amt),wp(['0','5','10','2.5','15'],[60,15,12,8,5]),wp(['web','phone','edi','field'],[50,20,20,10])]);}
+  rows.forEach(r=>put(ORD,d,r));if(d===30)rows.forEach(r=>put(ORD,d,r.slice()));ordByDay[d]=ids;
+  // erp_order_lines
+  for(const oid of ids){const k=ri(1,5);for(let j=0;j<k;j++){const orphan=d>=60&&d<=62&&rnd()<.35;
+    put(LIN,d,['L-'+pad(++cnt.lin,8),orphan?'SO-'+pad(cnt.ord+ri(1,60),7):oid,pick(products).sku,wp(['1','2','3','5','10','12','20'],[40,20,10,10,10,5,5]),money(Math.exp(3+.9*gau())),wp(['pcs','kg','m','PCS','Stk'],[85,6,6,2,1])]);}}
+  // erp_invoices for orders of two days ago
+  invByDay[d]=[];
+  for(const oid of (ordByDay[d-2]||[])){if(rnd()<.05)continue;const no='INV-26-'+pad(++cnt.inv,6),a=Math.exp(5.7+.7*gau()),ph=rnd()<(d>=95&&d<=100?.12:.005);
+    put(INV,d,[no,oid,iso(d),iso(d+wp([14,30],[60,40])),ph?'9999':money(a),wp(['N','Y','y'],[80,19,1])]);invByDay[d].push([no,a]);}
+  // payments_psp for invoices of five days ago (batch 21 partial, booking time missing 20–21)
+  for(const [no,a] of (invByDay[d-5]||[])){if(rnd()>(d===21?.25:.8))continue;
+    put(PAY,d,['pay_'+hex(12),no,d>=88?String(Math.round(a*100)):money(a),wp(['card','sepa','paypal','transfer'],[35,30,20,15]),d===20||d===21?null:tsx(d),money(.25+a*.014)]);}
+  // support_tickets
+  const nt=vol(28,d,.3);
+  for(let i=0;i<nt;i++){const oh=ri(7,18),s=pick(SUBJ)+': '+pick(SUBJ2)+(rnd()<.5?' ('+pick(['dringend','Rückruf erbeten','Kunde verärgert','siehe Anhang'])+')':'');
+    put(TIC,d,['T-'+pad(++cnt.tic,6),pick(accIds),tsx(d,oh),rnd()<.55?tsx(d,oh+ri(1,4)):null,d>=100&&rnd()<.12?'P0':wp(['P1','P2','P3','P4'],[5,20,45,30]),d>=55?s.slice(0,40):s,
+      wp(['M. Krüger','S. Yilmaz','J. Becker','T. Nowak','A. Petrov','m.krüger'],[22,22,20,18,16,2])]);}
+  // warehouse_moves (no rows on day 66, double on 67)
+  const nm=d===66?0:vol(80,d,.5)*(d===67?2:1),bin=()=>rnd()<.02?'ABCDEF'[ri(0,5)]+ri(1,9)+'-'+ri(1,9):'ABCDEF'[ri(0,5)]+'-'+p2(ri(1,40))+'-'+p2(ri(1,12));
+  for(let i=0;i<nm;i++)put(MOV,d,['MV'+pad(++cnt.mov,8),pick(products).sku,bin(),bin(),rnd()<.002?'99999':String(wp([1,2,4,6,10,12,24,48],[20,15,15,10,15,10,10,5])),tsx(d,ri(5,22))]);
+  // hr_timesheets: weekdays only
+  const nh=wk(d)?vol(40,d,0):0;
+  for(let i=0;i<nh;i++){let h=wp(['8','8.5','7.5','6','4','10'],[50,12,15,8,8,7]);if(d>=10&&d<=14&&rnd()<.3)h=h.includes('.')?h.replace('.',','):h+',0';
+    put(TSH,d,['TS-'+pad(++cnt.ts,7),pick(EMP),iso(d-(rnd()<.2?1:0)),h,'PRJ-'+pad(ri(1,60),4),rnd()<.1?pick(['Workshop beim Kunden','Fahrtzeit','Schulung','Krankheitsvertretung','Inventur']):null]);}
+  // web_signups
+  const ns=vol(50,d,.7);
+  for(let i=0;i<ns;i++){let e=pick(FIRST)+'.'+pick(LAST)+(rnd()<.3?ri(1,99):'')+'@'+wp(['gmx.de','web.de','gmail.com','t-online.de','posteo.de'],[25,25,30,12,8]);
+    if(d>=30&&d<=35&&rnd()<.4)e+=' ';if(rnd()<.012)e=wp(['n/a','-',''],[2,1,1]);
+    put(SIG,d,['U'+pad(++cnt.sig,7),e,wp(['DE','AT','CH','NL','PL'],[70,10,10,5,5]),d===77&&rnd()<.3?tsx(d+365):tsx(d,ri(0,23)),
+      wp(['google','Google','GOOGLE','newsletter','Newsletter','linkedin','LinkedIn','(direct)',''],[30,8,2,15,3,10,4,25,3]),rnd()<.15?'https://'+pick(['heise.de','t3n.de','reddit.com','xing.com'])+'/'+hex(6):null]);}
+}
+// ================= profiling =================
+const CK=['null','hidden','type','shape','hygiene','variants','new','outlier','drift','trunc','dup','orphan','time'];
+const CKN=['True nulls','Disguised nulls','Mixed types','Rare shapes','Text hygiene','Spelling variants','New values','Outliers','Distribution shift','Truncation','Duplicate keys','Orphan references','Time order'];
+const FAM=[0,0,1,1,2,2,3,3,3,1,4,4,5],FN=['Completeness','Format','Text','Values','Keys','Time'],FC=['#ffb020','#ff5d8f','#b78cff','#5ee0ff','#ff3b5c','#9fe07a'];
+const NCK=CK.length;
+const HID=new Set(['','null','n/a','na','-','?','none','unknown','0000-00-00','1900-01-01','9999','-1','xxx','#n/a','nan','tbd']);
+const kind=v=>v==null?0:HID.has(v.trim().toLowerCase())?1:2;
+const SHC=new Map();
+const shape=v=>{let s=SHC.get(v);if(s===undefined){s=v.replace(/[A-ZÄÖÜ]+/g,'A').replace(/[a-zäöüß]+/g,'a').replace(/\d+/g,m=>m.length>6?'9{'+m.length+'}':'9'.repeat(m.length));if(SHC.size<300000)SHC.set(v,s);}return s;};
+const typ=v=>/^[-+]?\d+(\.\d+)?$/.test(v)?'num':/^[-+]?\d{1,3}(\.\d{3})*,\d+$|^[-+]?\d+,\d+$/.test(v)?'german number':/^\d{4}-\d\d-\d\d$/.test(v)?'date':/^\d{4}-\d\d-\d\d[ T]\d\d:\d\d/.test(v)?'timestamp':/^\d\d\.\d\d\.\d{4}$/.test(v)?'german date':/^(true|false|y|n|yes|no)$/i.test(v)?'flag':'text';
+const HYG=/^\s|\s$|\s\s|[\u0000-\u001f\u200b\ufeff]|Ã.|Â|\ufffd/;
+const key=v=>v.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[\s._\-\/]/g,'')||v;
+const dayNum=v=>{const t=typ(v);let ms;if(t==='date'||t==='timestamp'){ms=Date.UTC(+v.slice(0,4),+v.slice(5,7)-1,+v.slice(8,10));if(t==='timestamp')ms+=(+v.slice(11,13)*60+ +v.slice(14,16))*6e4;}
+  else if(t==='german date')ms=Date.UTC(+v.slice(6,10),+v.slice(3,5)-1,+v.slice(0,2));else return NaN;return (ms-T0)/MS;};
+const med=a=>{if(!a.length)return NaN;const s=Float64Array.from(a).sort(),m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2;};
+const C=[];
+const firstSeen=c=>{if(c._fs)return c._fs;const m=new Map();for(let d=0;d<ND;d++)for(const v of c.V[d])if(kind(v)===2&&!m.has(v))m.set(v,d);return c._fs=m;};
+for(const t of T)t.cols.forEach((n,ci)=>C.push({t,ti:t.ti,ci,n,full:t.n+'.'+n,V:t.V[ci]}));
+for(const c of C){
+  const tc=new Map(),lens=new Map(),keys=new Map(),raw=new Map(),uniq=[];let nv=0,nn=0,nh=0,nr=0;
+  c.SH=[];c.NUL=new Int32Array(ND);c.HIDN=new Int32Array(ND);
+  for(let d=0;d<ND;d++){const sh=new Map(),seen=new Set();let k=0;
+    for(const v of c.V[d]){nr++;const kd=kind(v);if(kd===0){nn++;c.NUL[d]++;continue;}if(kd===1){nh++;c.HIDN[d]++;continue;}
+      nv++;k++;seen.add(v);const ty=typ(v);tc.set(ty,(tc.get(ty)||0)+1);const s=shape(v);sh.set(s,(sh.get(s)||0)+1);lens.set(v.length,(lens.get(v.length)||0)+1);
+      if(keys.size<=60){const kk=key(v);keys.set(kk,(keys.get(kk)||0)+1);}if(raw.size<=120)raw.set(v,(raw.get(v)||0)+1);}
+    c.SH.push(sh);if(k>=5)uniq.push(seen.size/k);}
+  c.nv=nv;c.nn=nn;c.nh=nh;c.nr=nr;c.maj=[...tc].sort((a,b)=>b[1]-a[1])[0]?.[0]||'text';
+  // typical shapes: median daily share of at least 5%
+  const allS=new Map();c.SH.forEach(m=>m.forEach((n,s)=>allS.set(s,(allS.get(s)||0)+n)));
+  c.shapes=[...allS].sort((a,b)=>b[1]-a[1]);c.typical=new Set();
+  for(const [s] of c.shapes){const sh=[];c.SH.forEach(m=>{let t=0;m.forEach(n=>t+=n);if(t>=5)sh.push((m.get(s)||0)/t);});if(med(sh)>=.05)c.typical.add(s);}
+  c.fixed=nv>0&&Math.max(...lens.values())/nv>=.9;
+  c.cat=keys.size<=40&&raw.size<=80&&nv>0;
+  c.distinct=raw.size>120?null:raw.size;c.uniq=med(uniq);
+  const REF=21,refVals=[];for(let d=0;d<REF;d++)for(const v of c.V[d])if(kind(v)===2)refVals.push(v);
+  c.refMax=refVals.reduce((p,v)=>Math.max(p,v.length),0);
+  {let cov=0;for(const v of refVals)if(c.typical.has(shape(v)))cov++;c.shapeStable=refVals.length>0&&cov/refVals.length>=.8;}
+  if(c.cat){c.canon=new Map();const kb=new Map();for(const [v,n] of raw){const kk=key(v),b=kb.get(kk);if(!b||n>b[1])kb.set(kk,[v,n]);}kb.forEach(([v],kk)=>c.canon.set(kk,v));
+    c.first=new Set();for(let d=0;d<14;d++)for(const v of c.V[d])if(kind(v)===2)c.first.add(key(v));
+    c.dist=new Map();for(const v of refVals){const kk=key(v);c.dist.set(kk,(c.dist.get(kk)||0)+1/refVals.length);}
+    c.top=[...raw].sort((a,b)=>b[1]-a[1]).slice(0,3);}
+  if(c.maj==='num'){const xs=refVals.filter(v=>typ(v)==='num').map(Number);c.med=med(xs);
+    let mad=med(xs.map(x=>Math.abs(x-c.med)));if(!(mad>0))mad=xs.reduce((p,x)=>p+Math.abs(x-c.med),0)/xs.length/1.4826*1.2;c.sc=1.4826*mad||1;}
+  c.dateLike=['date','timestamp','german date'].includes(c.maj);
+  c.keyLike=!c.cat&&c.uniq>=.99&&(firstSeen(c).size>=.95*nv||med(c.V.map(a=>a.length))>=.8*firstSeen(c).size)&&!['num','date','timestamp','german date','german number'].includes(c.maj)&&nv>=100;
+  c.shapeDist=new Map();for(const v of refVals){const s=c.typical.has(shape(v))?shape(v):'other';c.shapeDist.set(s,(c.shapeDist.get(s)||0)+1/refVals.length);}
+}
+// inclusion between columns: values of X that first appeared in key column K no later than in X
+for(const x of C){if(x.cat||['num','date','timestamp','german date','german number'].includes(x.maj))continue;const fx=firstSeen(x);if(fx.size<20)continue;let best=null;
+  for(const k of C){if(!k.keyLike||k.ti===x.ti)continue;const fk=firstSeen(k);let hit=0;fx.forEach((d,v)=>{const e=fk.get(v);if(e!==undefined&&e<=d)hit++;});const sh=hit/fx.size;if(sh>=.9&&(!best||sh>best[1]))best=[k,sh];}
+  if(best){x.link=best[0];x.linkShare=best[1];}}
+// order rules between date-like columns of one table, and "never after the batch date" rules
+for(const t of T){const cs=C.filter(c=>c.ti===t.ti&&c.dateLike);
+  for(const b of cs){b.rules=[];for(const a of cs){if(a===b)continue;let le=0,lt=0,tot=0;
+    for(let d=0;d<ND;d++){const A=a.V[d],B=b.V[d];for(let i=0;i<A.length;i++){if(kind(A[i])!==2||kind(B[i])!==2)continue;const x=dayNum(A[i]),y=dayNum(B[i]);if(x!==x||y!==y)continue;tot++;if(x<=y)le++;if(x<y)lt++;}}
+    if(tot>=50&&le/tot>=.97&&lt/tot>=.05)b.rules.push(a);}
+    let fut=0,n=0;for(let d=0;d<ND;d++)for(const v of b.V[d]){if(kind(v)!==2)continue;const x=dayNum(v);if(x!==x)continue;n++;if(x>d+1)fut++;}b.future=n>0&&fut/n<.02;}}
+// ---- per-check predicates and rates ----
+for(const c of C){c.app=[1,1,1,c.shapeStable?1:0,1,c.cat?1:0,c.cat?1:0,c.maj==='num'?1:0,1,!c.fixed&&c.maj==='text'&&!c.cat&&c.refMax>=12?1:0,c.keyLike?1:0,c.link?1:0,c.dateLike&&(c.rules.length||c.future)?1:0];}
+function pred(c,k,d){
+  switch(k){
+    case 0:return v=>v==null;
+    case 1:return v=>kind(v)===1;
+    case 2:return v=>typ(v)!==c.maj;
+    case 3:return v=>!c.typical.has(shape(v));
+    case 4:return v=>HYG.test(v);
+    case 5:return v=>v!==c.canon.get(key(v));
+    case 6:return v=>!c.first.has(key(v));
+    case 7:return v=>typ(v)==='num'&&Math.abs(+v-c.med)/c.sc>10;
+    case 10:{const s=new Set();return v=>{if(s.has(v))return true;s.add(v);return false;};}
+    case 11:{const fk=firstSeen(c.link);return v=>!(fk.get(v)<=d);}
+    case 12:return (v,i)=>{const x=dayNum(v);if(x!==x)return false;if(c.future&&x>d+1)return true;for(const a of c.rules){const w=a.V[d][i];if(kind(w)===2){const y=dayNum(w);if(y===y&&y>x)return true;}}return false;};
+  }return null;}
+function drift(c,d){const arr=c.V[d].filter(v=>kind(v)===2);if(arr.length<5)return NaN;
+  if(c.maj==='num'){const xs=arr.filter(v=>typ(v)==='num').map(Number);if(xs.length<5)return NaN;return Math.min(1,Math.abs(med(xs)-c.med)/c.sc/6);}
+  const ref=c.cat?c.dist:c.shapeDist,m=new Map();for(const v of arr){const kk=c.cat?key(v):c.typical.has(shape(v))?shape(v):'other';m.set(kk,(m.get(kk)||0)+1/arr.length);}
+  let tv=0;new Set([...ref.keys(),...m.keys()]).forEach(kk=>tv+=Math.abs((ref.get(kk)||0)-(m.get(kk)||0)));return tv/2;}
+function truncInfo(c,d){const arr=c.V[d].filter(v=>kind(v)===2);if(arr.length<5)return null;let L=0;for(const v of arr)L=Math.max(L,v.length);
+  const at=arr.filter(v=>v.length===L),below=arr.filter(v=>v.length===L-1).length;return at.length>=8&&new Set(at).size>=3&&at.length>=3*below&&at.length>=.3*arr.length&&L<c.refMax?{L,at,n:arr.length}:null;}
+function rate(c,k,d){const arr=c.V[d],n=arr.length;if(!n||!c.app[k])return NaN;
+  if(k<2){const p=pred(c,k,d);let m=0;for(const v of arr)if(p(v))m++;return m/n;}
+  if(k===8)return drift(c,d);if(k===9){const t=truncInfo(c,d);return t?t.at.length/t.n:(arr.some(v=>kind(v)===2)?0:NaN);}
+  const p=pred(c,k,d);let m=0,nv=0;for(let i=0;i<n;i++){const v=arr[i];if(kind(v)!==2)continue;nv++;if(p(v,i))m++;}return nv?m/nv:NaN;}
+function offenders(c,k,d,max=8){const arr=c.V[d];
+  if(k===8){if(c.maj==='num'){const xs=arr.filter(v=>kind(v)===2&&typ(v)==='num').map(Number);return [['median this batch',String(Math.round(med(xs)*100)/100)],['usual median',String(Math.round(c.med*100)/100)]];}
+    const m=new Map();for(const v of arr)if(kind(v)===2){const kk=c.cat?(c.canon.get(key(v))||v):shape(v);m.set(kk,(m.get(kk)||0)+1);}return [...m].sort((a,b)=>b[1]-a[1]).slice(0,max).map(([v,n])=>[v,n+' ('+Math.round(100*n/arr.length)+'%)']);}
+  if(k===9){const t=truncInfo(c,d);if(!t)return [];const m=new Map();t.at.forEach(v=>m.set(v,(m.get(v)||0)+1));return [...m].slice(0,max).map(([v,n])=>[v,t.L+' chars']);}
+  const p=pred(c,k,d);if(!p)return [];const m=new Map();
+  arr.forEach((v,i)=>{if(k>=2&&kind(v)!==2)return;if(p(v,i))m.set(v===null?'(null)':v,(m.get(v===null?'(null)':v)||0)+1);});return [...m].sort((a,b)=>b[1]-a[1]).slice(0,max).map(([v,n])=>[v,'×'+n]);}
+const R=C.map(c=>{const a=new Float32Array(NCK*ND);for(let k=0;k<NCK;k++)for(let d=0;d<ND;d++)a[k*ND+d]=rate(c,k,d);return a;});
+const q25=v=>{const s=Float64Array.from(v).sort();return s.length?s[Math.floor((s.length-1)*.25)]:NaN;};
+const BASE=[],SPREAD=[];
+R.forEach(a=>{const b=new Float32Array(NCK),sp=new Float32Array(NCK);for(let k=0;k<NCK;k++){const v=[];for(let d=0;d<ND;d++){const x=a[k*ND+d];if(x===x)v.push(x);}
+  b[k]=v.length?q25(v):NaN;const m=med(v);sp[k]=v.length?med(v.map(x=>Math.abs(x-m))):0;}BASE.push(b);SPREAD.push(sp);});
+const SEV=R.map((a,ci)=>{const c=C[ci],s=new Float32Array(NCK*ND);for(let k=0;k<NCK;k++)for(let d=0;d<ND;d++){const r=a[k*ND+d],b=BASE[ci][k],e=r-b;
+  const n=k<2?c.V[d].length:c.V[d].length-c.NUL[d]-c.HIDN[d];let ok=r===r&&n>=5&&e>.03&&e>4*SPREAD[ci][k];
+  if(ok&&k!==8)ok=r*n>=3&&e/Math.sqrt(Math.max(b,.02)*(1-Math.min(b,.98))/n)>=4;if(ok&&k===8)ok=e>Math.max(.1,1.2/Math.sqrt(n),6*SPREAD[ci][k]);
+  s[k*ND+d]=ok?Math.min(1,.3+2.2*e):0;}return s;});
+// table volume against the median of the last four same weekdays
+const VOL=T.map(t=>{const e=new Float32Array(ND),cls=new Uint8Array(ND);// 1 no rows, 2 partial, 3 much more
+  for(let d=0;d<ND;d++){const p=[];for(let w=1;w<=4;w++)if(d-7*w>=0)p.push(t.N[d-7*w]);e[d]=p.length?med(p):NaN;if(p.length<2)continue;
+    const n=t.N[d],x=e[d],sd=3.5*Math.sqrt(Math.max(1,x));cls[d]=x>=3&&n===0?1:n<.6*x&&n<x-sd?2:n>1.7*Math.max(1,x)&&n>x+sd?3:0;}return {e,cls};});
+const VOLN=['','no rows','partial load','far more rows than usual'];
+// findings: runs of flagged batches per column and check
+const FIND=[];
+C.forEach((c,ci)=>{for(let k=0;k<NCK;k++){let a=-1,b=-1,pk=0,sum=0;const flush=()=>{if(a>=0)FIND.push({ci,k,a,b,peak:pk,sum,id:c.full+'|'+CK[k]+'|'+a});a=-1;pk=0;sum=0;};
+  for(let d=0;d<ND;d++){const s=SEV[ci][k*ND+d];if(s>0){if(a<0||d-b>4){flush();a=d;}b=d;pk=Math.max(pk,R[ci][k*ND+d]-BASE[ci][k]);sum+=s;}}flush();}});
+T.forEach((t,ti)=>{for(let d=0;d<ND;d++)if(VOL[ti].cls[d])FIND.push({ti,k:-1,a:d,b:d,peak:1,sum:3,id:t.n+'|volume|'+d});});
+FIND.sort((p,q)=>q.sum-p.sum);
+// semantics-free fix proposals for the control schema
+function proposal(c,k,d){const o=offenders(c,k,d,3).map(x=>x[0]);const q=v=>JSON.stringify(v);
+  switch(k){case 1:return c.n+': treat '+o.map(q).join(', ')+' as null';
+    case 2:return c.n+': parse '+(typ(o[0]||'')||'other')+' values as '+c.maj;
+    case 3:return c.n+': review shape '+q(shape(o[0]||''))+' (usual: '+[...c.typical].slice(0,2).map(q).join(', ')+')';
+    case 4:return c.n+': trim whitespace'+(o.some(v=>/Ã|Â/.test(v))?', repair UTF-8 decoded as Latin-1':'');
+    case 5:return c.n+': map '+o.map(v=>q(v)+' → '+q(c.canon.get(key(v)))).join(', ');
+    case 6:return c.n+': accept or map new value '+q(o[0]);
+    case 7:case 8:return c.maj==='num'?c.n+': check the scale; median moved from '+Math.round(c.med*100)/100+' to '+offenders(c,8,d)[0][1]:c.n+': review the changed value mix';
+    case 9:return c.n+': widen the field; values cut at '+(truncInfo(c,d)||{L:'?'}).L+' characters';
+    case 10:return c.t.n+': deduplicate on '+c.n;
+    case 11:return c.n+': hold rows until '+c.link.full+' has them';
+    case 12:return c.n+': enforce '+(c.rules.length?c.rules.map(a=>c.n+' ≥ '+a.n).join(', '):'')+(c.future?(c.rules.length?' and ':'')+'not after the batch date':'');
+    default:return c.n+': no fix needed for nulls; watch the rate';}}
+return {ND,T,C,SPREAD,CK,CKN,FAM,FN,FC,NCK,R,BASE,SEV,VOL,VOLN,FIND,LOG,dateTxt,shortTxt,dow,ymd,MON,DOW,offenders,proposal,kind,shape,typ,key,iso};
+})();
+
+const Q=QUAL,ND=Q.ND,NCK=Q.NCK;
+// ---------- layout ----------
+const VH=4,TT=10,GC=2,GT=10,LM=60,RM=34,TW=ND+LM+RM,NCOL=3;
+const LAY=[];const hgt=t=>TT+VH+1+t.cols.length*(Q.NCK+GC);let colH=new Array(NCOL).fill(0);
+Q.T.forEach(t=>{const j=colH.indexOf(Math.min(...colH));LAY[t.ti]={x:LM+j*TW,y:colH[j]};colH[j]+=hgt(t)+GT;});
+const CI=Q.T.map(t=>Q.C.filter(c=>c.ti===t.ti).map(c=>Q.C.indexOf(c)));
+const colY=(ti,j)=>LAY[ti].y+TT+VH+1+j*(NCK+GC);
+const WW=NCOL*TW-RM,WH=Math.max(...colH);
+// ---------- colours ----------
+const hx=h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16));
+const mix=(a,b,f)=>'rgb('+a.map((v,i)=>Math.round(v+(b[i]-v)*f)).join(',')+')';
+const QUIET=[24,27,36],NONE='#0c0d12',FCR=Q.FC.map(hx);
+const COL={new:[],std:[]},AGG={new:[],std:[]};
+Q.C.forEach((c,ci)=>{const R=Q.R[ci],S=Q.SEV[ci],n=new Array(NCK*ND),s=new Array(NCK*ND),an=new Array(ND),as=new Array(ND);
+  for(let d=0;d<ND;d++){let bs=0,bk=-1,br=0,bkr=-1,any=false;
+    for(let k=0;k<NCK;k++){const i=k*ND+d,r=R[i],f=FCR[Q.FAM[k]];
+      if(r!==r){n[i]=s[i]=NONE;continue;}any=true;
+      n[i]=S[i]>0?mix(QUIET,f,.35+.65*S[i]):'rgb(24,27,36)';
+      s[i]=r>.002?mix(QUIET,f,.25+.75*Math.min(1,Math.sqrt(r))):'rgb(24,27,36)';
+      if(S[i]>bs){bs=S[i];bk=k;}if(r>br&&r>.002){br=r;bkr=k;}}
+    an[d]=!any?NONE:bk<0?'rgb(24,27,36)':mix(QUIET,FCR[Q.FAM[bk]],.35+.65*bs);
+    as[d]=!any?NONE:bkr<0?'rgb(24,27,36)':mix(QUIET,FCR[Q.FAM[bkr]],.25+.75*Math.min(1,Math.sqrt(br)));}
+  COL.new.push(n);COL.std.push(s);AGG.new.push(an);AGG.std.push(as);});
+const VC=['','#ff3b5c','#ff9f43','#ffd166'];
+const VOLC=Q.T.map((t,ti)=>{const lg=[...t.N].filter(x=>x>0).map(Math.log1p).sort((a,b)=>a-b),lo=lg[0]||0,hi=lg[lg.length-1]||1;
+  return [...t.N].map((n,d)=>Q.VOL[ti].cls[d]?VC[Q.VOL[ti].cls[d]]:n?mix([29,34,48],[84,100,138],(Math.log1p(n)-lo)/(hi-lo||1)):NONE);});
+// ---------- verdicts (this browser only) ----------
+let VER={};try{VER=JSON.parse(localStorage.getItem('silverhand.checkmap.verdicts')||'{}');}catch(e){}
+const saveVer=()=>{try{localStorage.setItem('silverhand.checkmap.verdicts',JSON.stringify(VER));}catch(e){}};
+const findAt=(ci,k,d)=>Q.FIND.find(f=>f.k===k&&(k<0?f.ti===ci:f.ci===ci)&&d>=f.a&&d<=f.b);
+// ---------- view ----------
+const cv=$('cv');let mode='new',sel=null;
+const V=makeView(cv,{world:()=>[0,-2,WW,WH],maxS:120,draw,hover});const ctx=V.ctx;
+function draw(V){
+  const s=V.s;ctx.fillStyle='#08090d';ctx.fillRect(0,0,V.vw,V.vh);
+  const [vx0,vy0]=V.toW(0,0),[vx1,vy1]=V.toW(V.vw,V.vh),fine=s>=2.2&&NCK*s>=26,d0=Math.max(0,Math.floor(vx0)),gx=s>3?.12:0;
+  ctx.textBaseline='middle';
+  for(const t of Q.T){const L=LAY[t.ti],h=hgt(t);if(L.y>vy1||L.y+h<vy0||L.x>vx1||L.x+ND<vx0)continue;
+    const D0=Math.max(0,Math.floor(vx0-L.x)),D1=Math.min(ND-1,Math.ceil(vx1-L.x));
+    // title
+    const [tx,ty]=V.toS(L.x,L.y+3),fs=Math.max(12,Math.min(34,s*4.6));ctx.font='800 '+fs+'px "Red Hat Display",sans-serif';ctx.textAlign='left';ctx.fillStyle='#fff';ctx.fillText(t.n,tx,ty);
+    if(s>=2.5){ctx.font='600 '+Math.min(13,Math.max(10,s*1.4))+'px "Red Hat Text",sans-serif';ctx.fillStyle='rgba(255,255,255,.55)';
+      for(let d=D0;d<=D1;d++){const [,m,dd]=Q.ymd(d);if(s>=14){const [x,y]=V.toS(L.x+d+.5,L.y+TT-1.4);ctx.textAlign='center';ctx.fillText(String(dd),x,y);}else if(dd===1||d===0){const [x,y]=V.toS(L.x+d,L.y+TT-1.4);ctx.textAlign='left';ctx.fillText(Q.MON[m],x,y);}}}
+    // volume strip
+    for(let d=D0;d<=D1;d++){const [x,y]=V.toS(L.x+d,L.y+TT);ctx.fillStyle=VOLC[t.ti][d];ctx.fillRect(x,y,Math.max(1,s-gx*s),VH*s);}
+    // column blocks
+    CI[t.ti].forEach((ci,j)=>{const y0=colY(t.ti,j);if(y0>vy1||y0+NCK<vy0)return;const c=Q.C[ci];
+      if(!fine){const A=AGG[mode][ci];for(let d=D0;d<=D1;d++){const [x,y]=V.toS(L.x+d,y0);ctx.fillStyle=A[d];ctx.fillRect(x,y,Math.max(1,s-gx*s),NCK*s);}}
+      else{const Cc=COL[mode][ci],k0=Math.max(0,Math.floor(vy0-y0)),k1=Math.min(NCK-1,Math.ceil(vy1-y0));
+        for(let k=k0;k<=k1;k++)for(let d=D0;d<=D1;d++){const [x,y]=V.toS(L.x+d,y0+k);ctx.fillStyle=Cc[k*ND+d];ctx.fillRect(x,y,s-gx*s,s-gx*s);}
+        // verdict outlines
+        if(s>=3)for(const f of Q.FIND){if(f.ci!==ci||f.k<0||!VER[f.id])continue;const [x,y]=V.toS(L.x+f.a,y0+f.k);ctx.strokeStyle=VER[f.id]==='real'?'#fff':'rgba(255,255,255,.35)';ctx.setLineDash(VER[f.id]==='real'?[]:[4,3]);ctx.lineWidth=1.5;ctx.strokeRect(x-1,y-1,(f.b-f.a+1)*s+1,s+1);ctx.setLineDash([]);}
+        if(s>=9){ctx.font='500 '+Math.min(13,s*.85)+'px "Red Hat Text",sans-serif';ctx.textAlign='left';
+          for(let k=k0;k<=k1;k++){const [x,y]=V.toS(L.x+ND+.8,y0+k+.5);ctx.fillStyle=c.app[k]?'rgba(255,255,255,.7)':'rgba(255,255,255,.25)';ctx.fillText(Q.CKN[k],x,y);}}}
+      // column name
+      const bh=NCK*s;if(bh>=12){const f=Math.min(15,Math.max(10,bh*.32));ctx.font='700 '+f+'px "Red Hat Text",sans-serif';
+        if(s*LM>=c.n.length*f*.58+8){const [x,y]=V.toS(L.x-.8,y0+NCK/2);ctx.textAlign='right';ctx.fillStyle='rgba(255,255,255,.85)';ctx.fillText(c.n,x,y);}
+        else{const [x,y]=V.toS(Math.max(L.x,vx0)+.5,y0+NCK/2);ctx.textAlign='left';ctx.lineWidth=3;ctx.strokeStyle='rgba(0,0,0,.75)';ctx.strokeText(c.n,x+2,y);ctx.fillStyle='#fff';ctx.fillText(c.n,x+2,y);}}});
+    if(s*VH>=10&&s*LM>=60){const [x,y]=V.toS(L.x-.8,L.y+TT+VH/2);ctx.font='500 12px "Red Hat Text",sans-serif';ctx.textAlign='right';ctx.fillStyle='rgba(255,255,255,.5)';ctx.fillText('rows loaded',x,y);}}
+  if(sel){const L=LAY[sel.ti],y=sel.k<0?L.y+TT:colY(sel.ti,sel.j)+(fine?sel.k:0),hh=sel.k<0?VH:fine?1:NCK,[x,yy]=V.toS(L.x+sel.d,y);ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.strokeRect(x-1,yy-1,s+2,hh*s+2);}
+  crumb(fine);}
+function pick(wx,wy){for(const t of Q.T){const L=LAY[t.ti],d=Math.floor(wx-L.x);if(d<0||d>=ND)continue;
+    if(wy>=L.y+TT&&wy<L.y+TT+VH)return {ti:t.ti,k:-1,d};
+    const j=Math.floor((wy-L.y-TT-VH-1)/(NCK+GC));if(j<0||j>=CI[t.ti].length)continue;const k=Math.floor(wy-colY(t.ti,j));if(k<0||k>=NCK)continue;
+    return {ti:t.ti,j,ci:CI[t.ti][j],k,d};}return null;}
+function crumb(fine){const p=pick(V.cx,V.cy),el=$('crumb');el.textContent=p?Q.T[p.ti].n+(p.k>=0?' › '+Q.C[p.ci].n+(fine?' › '+Q.CKN[p.k]:''):'')+' · '+Q.shortTxt(p.d):'All tables';}
+const pct=x=>x!==x?'–':(x*100<1&&x>0?(x*100).toFixed(1):Math.round(x*100))+'%';
+function hover(px,py){const p=pick(...V.toW(px,py));if(!p){hideTip();return;}const fine=V.s>=2.2&&NCK*V.s>=26;
+  if(p.k<0){const t=Q.T[p.ti],e=Q.VOL[p.ti].e[p.d];showTip(px,py,t.n,Q.dateTxt(p.d)+' · '+(Q.VOLN[Q.VOL[p.ti].cls[p.d]]||'batch size as usual'),[['Rows loaded',t.N[p.d].toLocaleString('en')],['Usual',e===e?Math.round(e).toLocaleString('en'):'–']]);return;}
+  const c=Q.C[p.ci];
+  if(!fine){const rows=[];for(let k=0;k<NCK;k++){const s=Q.SEV[p.ci][k*ND+p.d],r=Q.R[p.ci][k*ND+p.d];if(mode==='new'?s>0:r>.002)rows.push([Q.CKN[k],pct(r)+(mode==='new'?' · usual '+pct(Q.BASE[p.ci][k]):''),Q.FC[Q.FAM[k]]]);}
+    showTip(px,py,c.full,Q.dateTxt(p.d)+' · '+c.V[p.d].length+' values · '+c.maj,rows.length?rows.slice(0,7):[[mode==='new'?'Nothing new':'Clean',' ']]);return;}
+  const r=Q.R[p.ci][p.k*ND+p.d],o=c.app[p.k]&&r===r?Q.offenders(c,p.k,p.d,2):[];
+  showTip(px,py,c.full,Q.CKN[p.k]+' · '+Q.dateTxt(p.d),c.app[p.k]?[['This batch',pct(r),Q.FC[Q.FAM[p.k]]],['Usual',pct(Q.BASE[p.ci][p.k])],...o.map(([v,n])=>['“'+v+'”',n])]:[['Not applicable','']]);}
+cv.addEventListener('click',e=>{const p=pick(...V.toW(e.clientX,e.clientY));if(!p)return;const fine=V.s>=2.2&&NCK*V.s>=26;
+  if(p.k>=0&&!fine){let bk=-1,bs=0;for(let k=0;k<NCK;k++){const s=Q.SEV[p.ci][k*ND+p.d];if(s>bs){bs=s;bk=k;}}if(bk<0){const L=LAY[p.ti];V.fly(L.x+p.d,colY(p.ti,p.j)+NCK/2,Math.max(V.s*2.5,4));return;}p.k=bk;}
+  sel=p;detail();V.ask();});
+// ---------- detail ----------
+function kvs(list){const kv=$('kv');kv.replaceChildren();list.forEach(([a,b])=>{const s1=document.createElement('span'),s2=document.createElement('span');s1.textContent=a;s2.textContent=b;kv.append(s1,s2);});}
+let curF=null;
+function detail(){const el=$('detail');if(!sel){el.hidden=true;return;}el.hidden=false;const p=sel,cz=$('cause');cz.replaceChildren();
+  const ticks=[[0,Q.shortTxt(0)],[p.d,'this batch'],[ND-1,Q.shortTxt(ND-1)]];
+  if(p.k<0){const t=Q.T[p.ti],v=Q.VOL[p.ti];$('dt').textContent=t.n;$('ds').textContent='Rows loaded · '+Q.dateTxt(p.d);
+    kvs([['Rows loaded',t.N[p.d].toLocaleString('en')],['Usual (last 4 same weekdays)',v.e[p.d]===v.e[p.d]?Math.round(v.e[p.d]).toLocaleString('en'):'–'],['Verdict',Q.VOLN[v.cls[p.d]]||'as usual']]);
+    lineChart($('ch'),ND,[{v:[...v.e],c:'rgba(255,255,255,.5)',dash:1,w:2},{v:[...t.N],c:'#fff',w:2}],{fmt:fmtN,mark:p.d,ticks,dots:[...t.N].map((n,d)=>[d,n,VC[v.cls[d]]]).filter(x=>x[2])});
+    $('ol').hidden=$('off').hidden=$('rb').hidden=true;curF=findAt(p.ti,-1,p.d);$('vb').hidden=!curF;setVerd();return;}
+  const c=Q.C[p.ci],R=Q.R[p.ci],k=p.k,r=R[k*ND+p.d],b=Q.BASE[p.ci][k],f=findAt(p.ci,k,p.d);curF=f;
+  $('dt').textContent=c.full;$('ds').textContent=Q.CKN[k]+' · '+Q.dateTxt(p.d)+' · learned type: '+c.maj;
+  if(f){const dv=document.createElement('div');dv.className='cause';dv.textContent='Flagged from '+Q.shortTxt(f.a)+' to '+Q.shortTxt(f.b)+' ('+(f.b-f.a+1)+' batch'+(f.b>f.a?'es':'')+'), up to '+Math.round(f.peak*100)+' points above usual.';cz.appendChild(dv);}
+  const lg=Q.LOG.find(([t,cn,a,z])=>t.ti===c.ti&&cn===c.n&&p.d>=a-1&&p.d<=z+1);if(lg){const pl=document.createElement('div');pl.className='planted';pl.textContent='Planted in the synthetic data: '+lg[4]+'.';cz.appendChild(pl);}
+  if(!c.app[k]){kvs([['Check','not applicable to this column']]);$('ch').getContext('2d').clearRect(0,0,760,220);$('ol').hidden=$('off').hidden=$('rb').hidden=$('vb').hidden=true;return;}
+  const off=Q.offenders(c,k,p.d,8);const vals=c.V[p.d],nv=k<2?vals.length:vals.filter(v=>Q.kind(v)===2).length;
+  kvs([['This batch',pct(r)],['Usual (lower quartile)',pct(b)],[k<2?'Values in batch':'Filled values',nv.toLocaleString('en')],['Rule learned',ruleText(c,k)]]);
+  const ser=[...Array(ND).keys()].map(d=>R[k*ND+d]*100),bs=new Array(ND).fill(b*100);
+  lineChart($('ch'),ND,[{v:bs,c:'rgba(255,255,255,.45)',dash:1,w:2},{v:ser,c:'#fff',w:2}],{fmt:v=>Math.round(v)+'%',mark:p.d,ticks,dots:ser.map((v,d)=>[d,v,Q.SEV[p.ci][k*ND+d]>0?Q.FC[Q.FAM[k]]:null]).filter(x=>x[2])});
+  $('ol').hidden=$('off').hidden=false;$('ol').textContent=k===8?'Value mix in this batch':'Offending values in this batch';
+  const box=$('off');box.replaceChildren();if(!off.length){const d=document.createElement('div');d.textContent='none';box.appendChild(d);}
+  off.forEach(([v,n])=>{const d=document.createElement('div'),a=document.createElement('span'),z=document.createElement('span');a.textContent=k===8?v:'“'+v+'”';z.textContent=n;d.append(a,z);box.appendChild(d);});
+  $('rb').hidden=!f||k===0;if(f)$('rule').textContent=Q.proposal(c,k,f.a+Math.min(f.b-f.a,Math.floor((f.b-f.a)/2)));$('vb').hidden=!f;setVerd();}
+function ruleText(c,k){switch(k){case 0:return 'share of nulls';case 1:return 'placeholders count as null';case 2:return 'values are '+c.maj;case 3:return [...c.typical].slice(0,3).join('  ')||'–';
+  case 4:return 'no stray spaces or broken encoding';case 5:return c.canon?c.canon.size+' main spellings':'–';case 6:return c.first?c.first.size+' values seen in the first two weeks':'–';
+  case 7:return 'within 10 spreads of '+(Math.round(c.med*100)/100);case 8:return c.maj==='num'?'median near '+(Math.round(c.med*100)/100):'same mix as the first three weeks';case 9:return 'values used to reach '+c.refMax+' chars';
+  case 10:return 'unique within a batch';case 11:return 'values exist in '+(c.link?c.link.full:'–');case 12:return (c.rules.map(a=>'≥ '+a.n).join(', ')||'')+(c.future?(c.rules.length?', ':'')+'not after batch date':'');}return '';}
+function setVerd(){const v=curF?VER[curF.id]||'':'';document.querySelectorAll('#verd button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v));}
+segButtons('verd',v=>{if(!curF)return;if(v)VER[curF.id]=v;else delete VER[curF.id];saveVer();list();V.ask();});
+$('dx').onclick=()=>{sel=null;detail();V.ask();};
+// ---------- panel ----------
+let flt='all';
+function list(){const box=$('inc');box.replaceChildren();
+  Q.FIND.filter(f=>flt==='all'||(flt==='open'?!VER[f.id]:VER[f.id]==='real')).slice(0,80).forEach(f=>{const b=document.createElement('button'),a=document.createElement('span'),r=document.createElement('span'),sm=document.createElement('small'),i=document.createElement('i');
+    const vol=f.k<0;i.style.background=vol?VC[Q.VOL[f.ti].cls[f.a]]:Q.FC[Q.FAM[f.k]];
+    a.append(i,document.createTextNode(vol?Q.T[f.ti].n+' · '+Q.VOLN[Q.VOL[f.ti].cls[f.a]]:Q.C[f.ci].full+' · '+Q.CKN[f.k].toLowerCase()));
+    r.className='r';r.textContent=vol?Q.T[f.ti].N[f.a]+' rows':'+'+Math.round(f.peak*100)+' pts';
+    sm.textContent=Q.shortTxt(f.a)+(f.b>f.a?' – '+Q.shortTxt(f.b):'')+(VER[f.id]?' · '+(VER[f.id]==='real'?'confirmed':'expected'):'');if(VER[f.id])sm.className=VER[f.id]==='real'?'ok':'no';
+    b.append(a,r,sm);b.onclick=()=>{const ti=vol?f.ti:Q.C[f.ci].ti,j=vol?0:CI[ti].indexOf(f.ci);sel={ti,j,ci:f.ci,k:f.k,d:f.a};detail();const L=LAY[ti];
+      const wide=V.vw>900,room=wide?V.vw-352-440:V.vw-40,ts=Math.min(24,Math.max(8,room/(f.b-f.a+14))),sx=wide?352+20:20;
+      V.fly(L.x+f.a-4-(sx-V.vw/2)/ts,vol?L.y+TT+VH/2:colY(ti,j)+f.k+(wide?0:-V.vh*.18/ts),ts);};box.appendChild(b);});}
+const ML={new:'Cells light up where a batch breaks the column’s own rule clearly more often than usual, brighter the bigger the jump. Chronic dirt stays dark.',std:'Every value that breaks a rule, including problems a column has always had, such as mixed spellings that were there from day one.'};
+function legend(){$('ml').textContent=ML[mode];const ch=$('chips');ch.replaceChildren();Q.FN.forEach((n,i)=>{const s=document.createElement('span'),d=document.createElement('i');d.style.background=Q.FC[i];s.append(d,document.createTextNode(n+': '+Q.CKN.filter((_,k)=>Q.FAM[k]===i).join(', ').toLowerCase()));ch.appendChild(s);});
+  [['#ff3b5c','no rows'],['#ff9f43','partial load'],['#ffd166','far more rows']].forEach(([c,n])=>{const s=document.createElement('span'),d=document.createElement('i');d.style.background=c;s.append(d,document.createTextNode('Batch: '+n));ch.appendChild(s);});}
+segButtons('mode',v=>{mode=v;legend();V.ask();});segButtons('flt',v=>{flt=v;list();});
+$('zin').onclick=()=>V.fly(V.cx,V.cy,V.s*2.5);$('zout').onclick=()=>V.fly(V.cx,V.cy,V.s/2.5);$('reset').onclick=V.reset;
+$('toggle').onclick=()=>{const m=$('panel').classList.toggle('min');$('toggle').textContent=m?'Show':'Hide';};
+V.resize();[V.cx,V.cy,V.s]=V.home();legend();list();V.ask();$('load').hidden=true;
+},30);
+}
+</script>
