@@ -1,0 +1,126 @@
+<title>Shape river</title>
+<meta name="claude:search" content="Every column of a synthetic warehouse drawn as a river of value shapes over 120 daily batches: each day is a stacked bar of patterns such as 9999-99-99 or A-99999, usual shapes in calm slate, new or rare shapes in hot colours, disguised nulls in amber and true nulls as dark gaps. Format switches, dropped leading zeros, cents instead of euros, broken encodings and truncated text appear as colour changes; click a column for its shape inventory. Like a stream graph or a stacked bar timeline.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE the ridgelines' sibling for raw values: what the strings look like, batch after batch
+   IDEA reduce every value to its shape (A for capitals, a for lower case, 9 for digits) and watch the mix flow
+   PICTURE 67 horizontal rivers grouped by table; calm slate water, hot colours where a new shape enters
+   COLOUR deep #090a10; slate ramp for usual shapes, warm hashed hues for rare ones, amber disguised nulls, black gaps for nulls
+   TYPE Red Hat Display 800 + Red Hat Text, shapes in monospace
+   LAYOUT rivers fill the screen; panel top-left; shape inventory card bottom right; phone: bottom sheet */
+:root{--bg:#090a10;--acc:#ff5d8f}
+/*COMMON_CSS*/
+.panel{width:330px}
+.chips{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12.5px;color:var(--mute);margin-top:8px}.chips span{white-space:nowrap}
+.chips i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+#card{position:fixed;right:max(16px,env(safe-area-inset-right,0px));bottom:max(16px,env(safe-area-inset-bottom,0px));width:420px;max-height:calc(100% - 32px);overflow:auto;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+#card h2{font:800 18px/1.15 "Red Hat Display",sans-serif;margin:0;padding-right:30px;overflow-wrap:anywhere}
+#card .dsub{font-size:13px;color:var(--mute);margin:2px 0 8px}
+#card .x{position:absolute;top:8px;right:8px;padding:4px 9px}
+.inv{display:grid;gap:4px;font-size:12.5px}
+.inv div{display:grid;grid-template-columns:12px minmax(0,1fr) auto;gap:2px 8px;align-items:center}
+.inv i{width:12px;height:12px;border-radius:3px}
+.inv code{font:12.5px ui-monospace,Menlo,monospace;overflow:hidden;text-overflow:ellipsis;white-space:pre}
+.inv small{grid-column:2/-1;color:var(--mute);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:pre}
+.inv em{font-style:normal;color:var(--mute);white-space:nowrap}
+#tip code{font:12.5px ui-monospace,Menlo,monospace}
+@media(max-width:600px){#card{left:12px;right:12px;width:auto;top:calc(12px + env(safe-area-inset-top,0px));bottom:auto;max-height:46%;padding:12px}}
+</style>
+<canvas class="stage" id="cv" aria-label="Rivers of value shapes per column over 120 batches"></canvas>
+<div id="load">Reading the shape of every value…</div>
+<div id="tip" hidden></div>
+<aside class="panel" id="panel">
+  <button class="btn" id="toggle" type="button">Hide</button>
+  <h1>Shape river</h1>
+  <p class="sub">Each value is reduced to its shape: A for capitals, a for lower case and 9 for each digit. Every column flows from left to right over 120 batches, and each batch is a stacked bar of its shapes.</p>
+  <div class="more">
+    <div class="lab">Show</div>
+    <div class="seg" id="mode"><button data-v="all" aria-pressed="true">All shapes</button><button data-v="sur" aria-pressed="false">Only surprises</button></div>
+    <p class="lede" id="ml"></p>
+    <div class="chips" id="chips"></div>
+    <div class="bar"><button class="btn" id="zin" type="button">Zoom in</button><button class="btn" id="zout" type="button">Zoom out</button><button class="btn" id="reset" type="button">All columns</button></div>
+    <p class="hint">Scroll or pinch to zoom, drag to pan, hover over a bar for that batch's shapes with examples, and click for the column's shape inventory. Usual shapes are learned per column as those that make up at least 5% of a typical batch. Synthetic data with 20 planted problems.</p>
+  </div>
+</aside>
+<div id="card" hidden>
+  <button class="btn x" id="cx" type="button" aria-label="Close">✕</button>
+  <h2 id="ct"></h2><div class="dsub" id="cs"></div>
+  <div class="inv" id="ci"></div>
+</div>
+<script>
+{
+/*UI_JS*/
+setTimeout(()=>{
+/*QUAL_JS*/
+const Q=QUAL,ND=Q.ND;
+// ---------- layout: three columns of tables, one river per column ----------
+const H=8,G=2.6,TT=7,GT=7,LM=40,RM=8,NCOL=3,TW=ND+LM+RM;
+const LAY=[],colH=new Array(NCOL).fill(0),hgt=t=>TT+t.cols.length*(H+G);
+Q.T.forEach(t=>{const j=colH.indexOf(Math.min(...colH));LAY[t.ti]={x:LM+j*TW,y:colH[j]};colH[j]+=hgt(t)+GT;});
+const CI=Q.T.map(t=>Q.C.filter(c=>c.ti===t.ti).map(c=>Q.C.indexOf(c)));
+const WW=NCOL*TW-RM,WH=Math.max(...colH);
+// ---------- colours per column ----------
+const SLATE=['#3a4766','#53628a','#6f80ab','#8c9cc6','#a9b6db','#c6cfea'];
+const HOT=['#ff5d8f','#ff9f43','#b78cff','#5ee0ff','#ff3b5c','#ffd166','#9fe07a','#ff7ae0'];
+const hash=s=>{let h=0;for(let i=0;i<s.length;i++)h=Math.imul(h^s.charCodeAt(i),16777619);return h>>>0;};
+const NUL='#000000',HIDC='#ffb020';
+const SC=Q.C.map(c=>{const m=new Map();let ti=0;
+  // shapes that are typical for this column get calm slate tones, in order of frequency
+  c.shapes.forEach(([s])=>{if(c.typical.has(s))m.set(s,SLATE[Math.min(SLATE.length-1,ti++)]);});
+  // with no stable shapes (hashes, free text) everything is slate: there is nothing to be surprised by
+  c.shapes.forEach(([s],i)=>{if(!m.has(s))m.set(s,c.app[3]?HOT[hash(s)%HOT.length]:SLATE[Math.min(SLATE.length-1,2+(i%4))]);});
+  return m;});
+const ORDER=Q.C.map(c=>{const typ=c.shapes.filter(([s])=>c.typical.has(s)).map(x=>x[0]),rare=c.shapes.filter(([s])=>!c.typical.has(s)).map(x=>x[0]);return [...typ,...rare];});
+// per column, per day: segments [colour, share, label]
+const SEG=Q.C.map((c,ci)=>Array.from({length:ND},(_,d)=>{const n=c.V[d].length;if(!n)return [];const out=[],sh=c.SH[d];
+  for(const s of ORDER[ci]){const k=sh.get(s);if(k)out.push([SC[ci].get(s),k/n,s,!c.typical.has(s)&&c.app[3]]);}
+  if(c.HIDN[d])out.push([HIDC,c.HIDN[d]/n,'disguised null',true]);if(c.NUL[d])out.push([NUL,c.NUL[d]/n,'null',false]);return out;}));
+let mode='all';
+const cv=$('cv'),V=makeView(cv,{world:()=>[0,-2,WW,WH],maxS:90,draw,hover}),ctx=V.ctx;let sel=-1,hv=null;
+function draw(V){const s=V.s;ctx.fillStyle='#090a10';ctx.fillRect(0,0,V.vw,V.vh);const [vx0,vy0]=V.toW(0,0),[vx1,vy1]=V.toW(V.vw,V.vh);
+  ctx.textBaseline='middle';const gap=s>4?.1:0;
+  for(const t of Q.T){const L=LAY[t.ti];if(L.y>vy1||L.y+hgt(t)<vy0||L.x>vx1||L.x+ND<vx0)continue;
+    const [tx,ty]=V.toS(L.x,L.y+2.4);ctx.font='800 '+Math.max(12,Math.min(32,s*3.6))+'px "Red Hat Display",sans-serif';ctx.textAlign='left';ctx.fillStyle='#fff';ctx.fillText(t.n,tx,ty);
+    if(s>=3){ctx.font='600 '+Math.min(13,s*.9)+'px "Red Hat Text",sans-serif';ctx.fillStyle='rgba(255,255,255,.5)';for(let d=0;d<ND;d++){const [,m,dd]=Q.ymd(d);if(dd===1||d===0){const [x,y]=V.toS(L.x+d,L.y+TT-1.4);ctx.fillText(Q.MON[m],x,y);}}}
+    const D0=Math.max(0,Math.floor(vx0-L.x)),D1=Math.min(ND-1,Math.ceil(vx1-L.x));
+    CI[t.ti].forEach((ci,j)=>{const y0=L.y+TT+j*(H+G);if(y0>vy1||y0+H<vy0)return;const c=Q.C[ci];
+      for(let d=D0;d<=D1;d++){const segs=SEG[ci][d];const [x,yt]=V.toS(L.x+d,y0),w=Math.max(1,s*(1-gap));
+        if(!segs.length){ctx.fillStyle='#14161f';ctx.fillRect(x,yt,w,H*s);continue;}let acc=0;
+        for(const [col,sh,lab,hot] of segs){const y=yt+acc*H*s,h=sh*H*s;acc+=sh;
+          ctx.fillStyle=mode==='sur'&&!hot&&col!==HIDC?(col===NUL?'#000':'#1f2330'):col;ctx.fillRect(x,y,w,Math.max(h,hot?Math.min(1.5,H*s*.2):0));}}
+      if(ci===sel){const [x,y]=V.toS(L.x,y0);ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.strokeRect(x-2,y-2,ND*s+4,H*s+4);}
+      const bh=H*s;if(bh>=11){const f=Math.min(14,Math.max(10,bh*.3));ctx.font='700 '+f+'px "Red Hat Text",sans-serif';
+        if(s*LM>=c.n.length*f*.58+8){const [x,y]=V.toS(L.x-.8,y0+H/2);ctx.textAlign='right';ctx.fillStyle='rgba(255,255,255,.85)';ctx.fillText(c.n,x,y);}
+        else{const [x,y]=V.toS(Math.max(L.x,vx0)+.5,y0+H/2);ctx.textAlign='left';ctx.lineWidth=3;ctx.strokeStyle='rgba(0,0,0,.8)';ctx.strokeText(c.n,x+2,y);ctx.fillStyle='#fff';ctx.fillText(c.n,x+2,y);}}});}
+  if(hv){const L=LAY[Q.C[hv.ci].ti],[x,y]=V.toS(L.x+hv.d,L.y+TT+hv.j*(H+G));ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.strokeRect(x-1,y-1,s+2,H*s+2);}}
+function pick(wx,wy){for(const t of Q.T){const L=LAY[t.ti],d=Math.floor(wx-L.x);if(d<0||d>=ND)continue;const j=Math.floor((wy-L.y-TT)/(H+G));if(j<0||j>=CI[t.ti].length)continue;
+  const yy=wy-L.y-TT-j*(H+G);if(yy>H)continue;return {ci:CI[t.ti][j],j,d};}return null;}
+const pct=x=>(x>0&&x<.01?(x*100).toFixed(1):Math.round(x*100))+'%';
+function example(c,d,lab){for(const v of c.V[d]){if(lab==='null'){if(v==null)return '';continue;}if(lab==='disguised null'){if(Q.kind(v)===1)return v;continue;}if(Q.kind(v)===2&&Q.shape(v)===lab)return v;}return '';}
+function hover(px,py){const p=pick(...V.toW(px,py));hv=p;V.ask();if(!p){hideTip();return;}const c=Q.C[p.ci],segs=SEG[p.ci][p.d];
+  const rows=segs.slice().sort((a,b)=>(b[3]-a[3])||(b[1]-a[1])).slice(0,7).map(([col,sh,lab,hot])=>{const ex=example(c,p.d,lab);return [(lab==='null'||lab==='disguised null'?lab:lab)+(ex&&ex!==lab?'  “'+ex.slice(0,28)+'”':''),pct(sh)+(hot?' · new':''),col===NUL?'#444':col];});
+  showTip(px,py,c.full,Q.dateTxt(p.d)+' · '+c.V[p.d].length+' values',rows.length?rows:[['no rows in this batch','']]);}
+cv.addEventListener('click',e=>{const p=pick(...V.toW(e.clientX,e.clientY));sel=p?p.ci:-1;card();V.ask();});
+function card(){const el=$('card');if(sel<0){el.hidden=true;return;}el.hidden=false;const c=Q.C[sel];
+  $('ct').textContent=c.full;$('cs').textContent=c.shapes.length+' shapes · '+c.typical.size+' usual · '+(c.app[3]?'shape is stable enough to check':'too varied to judge by shape');
+  const box=$('ci');box.replaceChildren();
+  const rows=[...ORDER[sel].map(s=>{let a=-1,b=-1,n=0;for(let d=0;d<ND;d++){const k=c.SH[d].get(s);if(k){if(a<0)a=d;b=d;n+=k;}}return {s,n,a,b,col:SC[sel].get(s),hot:!c.typical.has(s)&&c.app[3]};})];
+  if(c.nh){let a=-1,b=-1;for(let d=0;d<ND;d++)if(c.HIDN[d]){if(a<0)a=d;b=d;}rows.push({s:'disguised null',n:c.nh,a,b,col:HIDC,hot:true});}
+  if(c.nn){let a=-1,b=-1;for(let d=0;d<ND;d++)if(c.NUL[d]){if(a<0)a=d;b=d;}rows.push({s:'null',n:c.nn,a,b,col:'#444',hot:false});}
+  rows.slice(0,24).forEach(r=>{const d=document.createElement('div'),i=document.createElement('i'),code=document.createElement('code'),em=document.createElement('em'),sm=document.createElement('small');
+    i.style.background=r.col;code.textContent=r.s;em.textContent=r.n.toLocaleString('en')+' · '+pct(r.n/c.nr);const ex=r.s==='null'?'':example(c,r.a,r.s);
+    sm.textContent=(r.a===0&&r.b===ND-1?'every batch':r.a===r.b?Q.shortTxt(r.a):Q.shortTxt(r.a)+' – '+Q.shortTxt(r.b))+(r.hot?' · unusual':'')+(ex?'  “'+ex.slice(0,40)+'”':'');d.append(i,code,em,sm);box.appendChild(d);});
+  if(rows.length>24){const m=document.createElement('div');m.textContent='… and '+(rows.length-24)+' more shapes';m.style.color='var(--mute)';box.appendChild(m);}}
+$('cx').onclick=()=>{sel=-1;card();V.ask();};
+const ML={all:'Calm slate is a column’s usual shapes, lighter for less common ones. Hot colours are shapes that are rare for that column, amber marks placeholders like “n/a” or 9999, and black gaps are true nulls.',sur:'Usual shapes fade to grey, so only rare shapes and placeholders keep their colour.'};
+segButtons('mode',v=>{mode=v;$('ml').textContent=ML[v];V.ask();});$('ml').textContent=ML.all;
+const ch=$('chips');[[SLATE[0],'most common usual shape'],[SLATE[3],'less common usual shape'],[HOT[0],'rare shape (hue per shape)'],[HIDC,'disguised null'],['#000','null']].forEach(([c,n])=>{const s=document.createElement('span'),i=document.createElement('i');i.style.background=c;if(c==='#000')i.style.border='1px solid #555';s.append(i,document.createTextNode(n));ch.appendChild(s);});
+$('zin').onclick=()=>V.fly(V.cx,V.cy,V.s*2.5);$('zout').onclick=()=>V.fly(V.cx,V.cy,V.s/2.5);$('reset').onclick=V.reset;
+$('toggle').onclick=()=>{const m=$('panel').classList.toggle('min');$('toggle').textContent=m?'Show':'Hide';};
+cv.addEventListener('pointerleave',()=>{hv=null;V.ask();});
+V.resize();[V.cx,V.cy,V.s]=V.home();V.ask();$('load').hidden=true;
+},30);
+}
+</script>

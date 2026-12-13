@@ -1,0 +1,197 @@
+<title>Check map</title>
+<meta name="claude:search" content="A zoomable heat map of data-quality checks for a synthetic warehouse: 10 tables, 67 columns and 120 daily batches, each column tested 13 ways without knowing what it means (nulls, disguised nulls, mixed types, rare shapes, whitespace and encoding, spelling variants, new values, outliers, distribution shift, truncation, duplicate keys, orphan references, time order). New problems glow in their check family's colour; click a cell for the evidence, a chart, offending values, a proposed fix and a verdict. Like a data observability dashboard or a test matrix.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work with the look of the pipeline load map, one level down: from row counts to the values themselves
+   IDEA tables > columns > 13 check rows × 120 batches; a rule learned from each column, cells glow where batches break it
+   PICTURE the full-screen check matrix, table titles as watermarks, check names appearing when zoomed
+   COLOUR near-black ground; quiet slate for passing cells; six signal colours, one per check family
+   TYPE Red Hat Display 800 + Red Hat Text
+   LAYOUT map fills the screen; floating panel top-left; detail card bottom right; phone: bottom sheet */
+:root{--bg:#08090d;--acc:#ff5d8f}
+/*COMMON_CSS*/
+.panel{width:340px}
+.chips{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12.5px;color:var(--mute);margin-top:8px}.chips span{white-space:nowrap}
+.chips i,.list i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.list{margin-top:6px;display:grid;gap:2px;max-height:260px;overflow:auto}
+.list button{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 8px;text-align:left;font:500 13px "Red Hat Text",sans-serif;color:var(--ink);background:transparent;border:0;border-radius:6px;padding:6px 8px;cursor:pointer}
+.list button:hover{background:rgba(255,255,255,.08)}.list small{color:var(--mute);font-size:12px;grid-column:1/-1}.list .r{color:var(--mute);white-space:nowrap}
+.list .ok{color:#9fe07a}.list .no{color:#9aa1b4}
+#crumb{position:fixed;top:calc(16px + env(safe-area-inset-top,0px));right:max(16px,env(safe-area-inset-right,0px));background:var(--glass);border:1px solid var(--line);border-radius:999px;padding:8px 16px;font:700 15px "Red Hat Display",sans-serif;white-space:nowrap;pointer-events:none}
+#detail{position:fixed;right:max(16px,env(safe-area-inset-right,0px));bottom:max(16px,env(safe-area-inset-bottom,0px));width:400px;max-height:calc(100% - 80px);overflow:auto;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+#detail h2{font:800 18px/1.15 "Red Hat Display",sans-serif;margin:0;padding-right:30px;overflow-wrap:anywhere}
+#detail .dsub{font-size:13px;color:var(--mute);margin:2px 0 8px}
+#detail canvas{width:100%;height:110px;display:block}
+#detail .x{position:absolute;top:8px;right:8px;padding:4px 9px}
+.kv{display:grid;grid-template-columns:auto auto;gap:2px 14px;font-size:13px;margin-bottom:8px}.kv span:nth-child(odd){color:var(--mute)}
+.cause{background:rgba(255,93,143,.1);border:1px solid rgba(255,93,143,.35);border-radius:8px;padding:8px 10px;font-size:13px;margin-bottom:8px}
+.planted{font-size:12.5px;color:var(--mute);margin:-2px 0 8px}
+.off{font:13px/1.5 ui-monospace,Menlo,monospace;margin-top:6px}.off div{display:flex;justify-content:space-between;gap:10px}.off span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:pre}.off span:last-child{color:var(--mute);white-space:nowrap}
+.rule{font:13px/1.45 ui-monospace,Menlo,monospace;background:rgba(255,255,255,.06);border-radius:8px;padding:8px 10px;margin-top:6px;overflow-wrap:anywhere}
+@media(max-width:600px){#crumb{left:12px;right:12px;text-align:center;font-size:14px;overflow:hidden;text-overflow:ellipsis}#detail{left:12px;right:12px;width:auto;top:calc(60px + env(safe-area-inset-top,0px));bottom:auto;max-height:46%;padding:12px}#detail canvas{height:80px}}
+</style>
+<canvas class="stage" id="cv" aria-label="Zoomable matrix of data-quality checks per column and batch"></canvas>
+<div id="load">Profiling 550,000 values…</div>
+<div id="crumb">All tables</div>
+<div id="tip" hidden></div>
+<aside class="panel" id="panel">
+  <button class="btn" id="toggle" type="button">Hide</button>
+  <h1>Check map</h1>
+  <p class="sub">120 daily batches of 10 tables, every column checked 13 ways without knowing what it means. Each check first learns the column's own rule, such as its main type, usual shapes, main spellings, key columns it points to or dates it must follow, and then counts the values that break it.</p>
+  <div class="more">
+    <div class="lab">Colour shows</div>
+    <div class="seg" id="mode"><button data-v="new" aria-pressed="true">New problems</button><button data-v="std" aria-pressed="false">Standing dirt</button></div>
+    <p class="lede" id="ml"></p>
+    <div class="chips" id="chips"></div>
+    <div class="lab">Findings, biggest first</div>
+    <div class="seg" id="flt"><button data-v="all" aria-pressed="true">All</button><button data-v="open" aria-pressed="false">Unreviewed</button><button data-v="real" aria-pressed="false">Confirmed</button></div>
+    <div class="list" id="inc"></div>
+    <div class="bar"><button class="btn" id="zin" type="button">Zoom in</button><button class="btn" id="zout" type="button">Zoom out</button><button class="btn" id="reset" type="button">All tables</button></div>
+    <p class="hint">Scroll or pinch to zoom, drag to pan, double-click to dive. Each table has a strip of batch sizes on top and one block per column below it; inside a block, rows are the 13 checks and columns are batches. Click a cell for its evidence and a proposed fix. Synthetic data with 20 planted problems; verdicts stay in this browser.</p>
+  </div>
+</aside>
+<div id="detail" hidden>
+  <button class="btn x" id="dx" type="button" aria-label="Close">✕</button>
+  <h2 id="dt"></h2><div class="dsub" id="ds"></div>
+  <div id="cause"></div>
+  <div class="kv" id="kv"></div>
+  <canvas id="ch" width="760" height="220"></canvas>
+  <div class="lab" id="ol">Offending values in this batch</div><div class="off" id="off"></div>
+  <div id="rb"><div class="lab">Proposed rule</div><div class="rule" id="rule"></div></div>
+  <div id="vb"><div class="lab">Verdict</div><div class="seg" id="verd"><button data-v="" aria-pressed="true">Open</button><button data-v="real" aria-pressed="false">Real problem</button><button data-v="ok" aria-pressed="false">Expected</button></div></div>
+</div>
+<script>
+{
+/*UI_JS*/
+/*BARS_JS*/
+setTimeout(()=>{
+/*QUAL_JS*/
+const Q=QUAL,ND=Q.ND,NCK=Q.NCK;
+// ---------- layout ----------
+const VH=4,TT=10,GC=2,GT=10,LM=60,RM=34,TW=ND+LM+RM,NCOL=3;
+const LAY=[];const hgt=t=>TT+VH+1+t.cols.length*(Q.NCK+GC);let colH=new Array(NCOL).fill(0);
+Q.T.forEach(t=>{const j=colH.indexOf(Math.min(...colH));LAY[t.ti]={x:LM+j*TW,y:colH[j]};colH[j]+=hgt(t)+GT;});
+const CI=Q.T.map(t=>Q.C.filter(c=>c.ti===t.ti).map(c=>Q.C.indexOf(c)));
+const colY=(ti,j)=>LAY[ti].y+TT+VH+1+j*(NCK+GC);
+const WW=NCOL*TW-RM,WH=Math.max(...colH);
+// ---------- colours ----------
+const hx=h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16));
+const mix=(a,b,f)=>'rgb('+a.map((v,i)=>Math.round(v+(b[i]-v)*f)).join(',')+')';
+const QUIET=[24,27,36],NONE='#0c0d12',FCR=Q.FC.map(hx);
+const COL={new:[],std:[]},AGG={new:[],std:[]};
+Q.C.forEach((c,ci)=>{const R=Q.R[ci],S=Q.SEV[ci],n=new Array(NCK*ND),s=new Array(NCK*ND),an=new Array(ND),as=new Array(ND);
+  for(let d=0;d<ND;d++){let bs=0,bk=-1,br=0,bkr=-1,any=false;
+    for(let k=0;k<NCK;k++){const i=k*ND+d,r=R[i],f=FCR[Q.FAM[k]];
+      if(r!==r){n[i]=s[i]=NONE;continue;}any=true;
+      n[i]=S[i]>0?mix(QUIET,f,.35+.65*S[i]):'rgb(24,27,36)';
+      s[i]=r>.002?mix(QUIET,f,.25+.75*Math.min(1,Math.sqrt(r))):'rgb(24,27,36)';
+      if(S[i]>bs){bs=S[i];bk=k;}if(r>br&&r>.002){br=r;bkr=k;}}
+    an[d]=!any?NONE:bk<0?'rgb(24,27,36)':mix(QUIET,FCR[Q.FAM[bk]],.35+.65*bs);
+    as[d]=!any?NONE:bkr<0?'rgb(24,27,36)':mix(QUIET,FCR[Q.FAM[bkr]],.25+.75*Math.min(1,Math.sqrt(br)));}
+  COL.new.push(n);COL.std.push(s);AGG.new.push(an);AGG.std.push(as);});
+const VC=['','#ff3b5c','#ff9f43','#ffd166'];
+const VOLC=Q.T.map((t,ti)=>{const lg=[...t.N].filter(x=>x>0).map(Math.log1p).sort((a,b)=>a-b),lo=lg[0]||0,hi=lg[lg.length-1]||1;
+  return [...t.N].map((n,d)=>Q.VOL[ti].cls[d]?VC[Q.VOL[ti].cls[d]]:n?mix([29,34,48],[84,100,138],(Math.log1p(n)-lo)/(hi-lo||1)):NONE);});
+// ---------- verdicts (this browser only) ----------
+let VER={};try{VER=JSON.parse(localStorage.getItem('silverhand.checkmap.verdicts')||'{}');}catch(e){}
+const saveVer=()=>{try{localStorage.setItem('silverhand.checkmap.verdicts',JSON.stringify(VER));}catch(e){}};
+const findAt=(ci,k,d)=>Q.FIND.find(f=>f.k===k&&(k<0?f.ti===ci:f.ci===ci)&&d>=f.a&&d<=f.b);
+// ---------- view ----------
+const cv=$('cv');let mode='new',sel=null;
+const V=makeView(cv,{world:()=>[0,-2,WW,WH],maxS:120,draw,hover});const ctx=V.ctx;
+function draw(V){
+  const s=V.s;ctx.fillStyle='#08090d';ctx.fillRect(0,0,V.vw,V.vh);
+  const [vx0,vy0]=V.toW(0,0),[vx1,vy1]=V.toW(V.vw,V.vh),fine=s>=2.2&&NCK*s>=26,d0=Math.max(0,Math.floor(vx0)),gx=s>3?.12:0;
+  ctx.textBaseline='middle';
+  for(const t of Q.T){const L=LAY[t.ti],h=hgt(t);if(L.y>vy1||L.y+h<vy0||L.x>vx1||L.x+ND<vx0)continue;
+    const D0=Math.max(0,Math.floor(vx0-L.x)),D1=Math.min(ND-1,Math.ceil(vx1-L.x));
+    // title
+    const [tx,ty]=V.toS(L.x,L.y+3),fs=Math.max(12,Math.min(34,s*4.6));ctx.font='800 '+fs+'px "Red Hat Display",sans-serif';ctx.textAlign='left';ctx.fillStyle='#fff';ctx.fillText(t.n,tx,ty);
+    if(s>=2.5){ctx.font='600 '+Math.min(13,Math.max(10,s*1.4))+'px "Red Hat Text",sans-serif';ctx.fillStyle='rgba(255,255,255,.55)';
+      for(let d=D0;d<=D1;d++){const [,m,dd]=Q.ymd(d);if(s>=14){const [x,y]=V.toS(L.x+d+.5,L.y+TT-1.4);ctx.textAlign='center';ctx.fillText(String(dd),x,y);}else if(dd===1||d===0){const [x,y]=V.toS(L.x+d,L.y+TT-1.4);ctx.textAlign='left';ctx.fillText(Q.MON[m],x,y);}}}
+    // volume strip
+    for(let d=D0;d<=D1;d++){const [x,y]=V.toS(L.x+d,L.y+TT);ctx.fillStyle=VOLC[t.ti][d];ctx.fillRect(x,y,Math.max(1,s-gx*s),VH*s);}
+    // column blocks
+    CI[t.ti].forEach((ci,j)=>{const y0=colY(t.ti,j);if(y0>vy1||y0+NCK<vy0)return;const c=Q.C[ci];
+      if(!fine){const A=AGG[mode][ci];for(let d=D0;d<=D1;d++){const [x,y]=V.toS(L.x+d,y0);ctx.fillStyle=A[d];ctx.fillRect(x,y,Math.max(1,s-gx*s),NCK*s);}}
+      else{const Cc=COL[mode][ci],k0=Math.max(0,Math.floor(vy0-y0)),k1=Math.min(NCK-1,Math.ceil(vy1-y0));
+        for(let k=k0;k<=k1;k++)for(let d=D0;d<=D1;d++){const [x,y]=V.toS(L.x+d,y0+k);ctx.fillStyle=Cc[k*ND+d];ctx.fillRect(x,y,s-gx*s,s-gx*s);}
+        // verdict outlines
+        if(s>=3)for(const f of Q.FIND){if(f.ci!==ci||f.k<0||!VER[f.id])continue;const [x,y]=V.toS(L.x+f.a,y0+f.k);ctx.strokeStyle=VER[f.id]==='real'?'#fff':'rgba(255,255,255,.35)';ctx.setLineDash(VER[f.id]==='real'?[]:[4,3]);ctx.lineWidth=1.5;ctx.strokeRect(x-1,y-1,(f.b-f.a+1)*s+1,s+1);ctx.setLineDash([]);}
+        if(s>=9){ctx.font='500 '+Math.min(13,s*.85)+'px "Red Hat Text",sans-serif';ctx.textAlign='left';
+          for(let k=k0;k<=k1;k++){const [x,y]=V.toS(L.x+ND+.8,y0+k+.5);ctx.fillStyle=c.app[k]?'rgba(255,255,255,.7)':'rgba(255,255,255,.25)';ctx.fillText(Q.CKN[k],x,y);}}}
+      // column name
+      const bh=NCK*s;if(bh>=12){const f=Math.min(15,Math.max(10,bh*.32));ctx.font='700 '+f+'px "Red Hat Text",sans-serif';
+        if(s*LM>=c.n.length*f*.58+8){const [x,y]=V.toS(L.x-.8,y0+NCK/2);ctx.textAlign='right';ctx.fillStyle='rgba(255,255,255,.85)';ctx.fillText(c.n,x,y);}
+        else{const [x,y]=V.toS(Math.max(L.x,vx0)+.5,y0+NCK/2);ctx.textAlign='left';ctx.lineWidth=3;ctx.strokeStyle='rgba(0,0,0,.75)';ctx.strokeText(c.n,x+2,y);ctx.fillStyle='#fff';ctx.fillText(c.n,x+2,y);}}});
+    if(s*VH>=10&&s*LM>=60){const [x,y]=V.toS(L.x-.8,L.y+TT+VH/2);ctx.font='500 12px "Red Hat Text",sans-serif';ctx.textAlign='right';ctx.fillStyle='rgba(255,255,255,.5)';ctx.fillText('rows loaded',x,y);}}
+  if(sel){const L=LAY[sel.ti],y=sel.k<0?L.y+TT:colY(sel.ti,sel.j)+(fine?sel.k:0),hh=sel.k<0?VH:fine?1:NCK,[x,yy]=V.toS(L.x+sel.d,y);ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.strokeRect(x-1,yy-1,s+2,hh*s+2);}
+  crumb(fine);}
+function pick(wx,wy){for(const t of Q.T){const L=LAY[t.ti],d=Math.floor(wx-L.x);if(d<0||d>=ND)continue;
+    if(wy>=L.y+TT&&wy<L.y+TT+VH)return {ti:t.ti,k:-1,d};
+    const j=Math.floor((wy-L.y-TT-VH-1)/(NCK+GC));if(j<0||j>=CI[t.ti].length)continue;const k=Math.floor(wy-colY(t.ti,j));if(k<0||k>=NCK)continue;
+    return {ti:t.ti,j,ci:CI[t.ti][j],k,d};}return null;}
+function crumb(fine){const p=pick(V.cx,V.cy),el=$('crumb');el.textContent=p?Q.T[p.ti].n+(p.k>=0?' › '+Q.C[p.ci].n+(fine?' › '+Q.CKN[p.k]:''):'')+' · '+Q.shortTxt(p.d):'All tables';}
+const pct=x=>x!==x?'–':(x*100<1&&x>0?(x*100).toFixed(1):Math.round(x*100))+'%';
+function hover(px,py){const p=pick(...V.toW(px,py));if(!p){hideTip();return;}const fine=V.s>=2.2&&NCK*V.s>=26;
+  if(p.k<0){const t=Q.T[p.ti],e=Q.VOL[p.ti].e[p.d];showTip(px,py,t.n,Q.dateTxt(p.d)+' · '+(Q.VOLN[Q.VOL[p.ti].cls[p.d]]||'batch size as usual'),[['Rows loaded',t.N[p.d].toLocaleString('en')],['Usual',e===e?Math.round(e).toLocaleString('en'):'–']]);return;}
+  const c=Q.C[p.ci];
+  if(!fine){const rows=[];for(let k=0;k<NCK;k++){const s=Q.SEV[p.ci][k*ND+p.d],r=Q.R[p.ci][k*ND+p.d];if(mode==='new'?s>0:r>.002)rows.push([Q.CKN[k],pct(r)+(mode==='new'?' · usual '+pct(Q.BASE[p.ci][k]):''),Q.FC[Q.FAM[k]]]);}
+    showTip(px,py,c.full,Q.dateTxt(p.d)+' · '+c.V[p.d].length+' values · '+c.maj,rows.length?rows.slice(0,7):[[mode==='new'?'Nothing new':'Clean',' ']]);return;}
+  const r=Q.R[p.ci][p.k*ND+p.d],o=c.app[p.k]&&r===r?Q.offenders(c,p.k,p.d,2):[];
+  showTip(px,py,c.full,Q.CKN[p.k]+' · '+Q.dateTxt(p.d),c.app[p.k]?[['This batch',pct(r),Q.FC[Q.FAM[p.k]]],['Usual',pct(Q.BASE[p.ci][p.k])],...o.map(([v,n])=>['“'+v+'”',n])]:[['Not applicable','']]);}
+cv.addEventListener('click',e=>{const p=pick(...V.toW(e.clientX,e.clientY));if(!p)return;const fine=V.s>=2.2&&NCK*V.s>=26;
+  if(p.k>=0&&!fine){let bk=-1,bs=0;for(let k=0;k<NCK;k++){const s=Q.SEV[p.ci][k*ND+p.d];if(s>bs){bs=s;bk=k;}}if(bk<0){const L=LAY[p.ti];V.fly(L.x+p.d,colY(p.ti,p.j)+NCK/2,Math.max(V.s*2.5,4));return;}p.k=bk;}
+  sel=p;detail();V.ask();});
+// ---------- detail ----------
+function kvs(list){const kv=$('kv');kv.replaceChildren();list.forEach(([a,b])=>{const s1=document.createElement('span'),s2=document.createElement('span');s1.textContent=a;s2.textContent=b;kv.append(s1,s2);});}
+let curF=null;
+function detail(){const el=$('detail');if(!sel){el.hidden=true;return;}el.hidden=false;const p=sel,cz=$('cause');cz.replaceChildren();
+  const ticks=[[0,Q.shortTxt(0)],[p.d,'this batch'],[ND-1,Q.shortTxt(ND-1)]];
+  if(p.k<0){const t=Q.T[p.ti],v=Q.VOL[p.ti];$('dt').textContent=t.n;$('ds').textContent='Rows loaded · '+Q.dateTxt(p.d);
+    kvs([['Rows loaded',t.N[p.d].toLocaleString('en')],['Usual (last 4 same weekdays)',v.e[p.d]===v.e[p.d]?Math.round(v.e[p.d]).toLocaleString('en'):'–'],['Verdict',Q.VOLN[v.cls[p.d]]||'as usual']]);
+    lineChart($('ch'),ND,[{v:[...v.e],c:'rgba(255,255,255,.5)',dash:1,w:2},{v:[...t.N],c:'#fff',w:2}],{fmt:fmtN,mark:p.d,ticks,dots:[...t.N].map((n,d)=>[d,n,VC[v.cls[d]]]).filter(x=>x[2])});
+    $('ol').hidden=$('off').hidden=$('rb').hidden=true;curF=findAt(p.ti,-1,p.d);$('vb').hidden=!curF;setVerd();return;}
+  const c=Q.C[p.ci],R=Q.R[p.ci],k=p.k,r=R[k*ND+p.d],b=Q.BASE[p.ci][k],f=findAt(p.ci,k,p.d);curF=f;
+  $('dt').textContent=c.full;$('ds').textContent=Q.CKN[k]+' · '+Q.dateTxt(p.d)+' · learned type: '+c.maj;
+  if(f){const dv=document.createElement('div');dv.className='cause';dv.textContent='Flagged from '+Q.shortTxt(f.a)+' to '+Q.shortTxt(f.b)+' ('+(f.b-f.a+1)+' batch'+(f.b>f.a?'es':'')+'), up to '+Math.round(f.peak*100)+' points above usual.';cz.appendChild(dv);}
+  const lg=Q.LOG.find(([t,cn,a,z])=>t.ti===c.ti&&cn===c.n&&p.d>=a-1&&p.d<=z+1);if(lg){const pl=document.createElement('div');pl.className='planted';pl.textContent='Planted in the synthetic data: '+lg[4]+'.';cz.appendChild(pl);}
+  if(!c.app[k]){kvs([['Check','not applicable to this column']]);$('ch').getContext('2d').clearRect(0,0,760,220);$('ol').hidden=$('off').hidden=$('rb').hidden=$('vb').hidden=true;return;}
+  const off=Q.offenders(c,k,p.d,8);const vals=c.V[p.d],nv=k<2?vals.length:vals.filter(v=>Q.kind(v)===2).length;
+  kvs([['This batch',pct(r)],['Usual (lower quartile)',pct(b)],[k<2?'Values in batch':'Filled values',nv.toLocaleString('en')],['Rule learned',ruleText(c,k)]]);
+  const ser=[...Array(ND).keys()].map(d=>R[k*ND+d]*100),bs=new Array(ND).fill(b*100);
+  lineChart($('ch'),ND,[{v:bs,c:'rgba(255,255,255,.45)',dash:1,w:2},{v:ser,c:'#fff',w:2}],{fmt:v=>Math.round(v)+'%',mark:p.d,ticks,dots:ser.map((v,d)=>[d,v,Q.SEV[p.ci][k*ND+d]>0?Q.FC[Q.FAM[k]]:null]).filter(x=>x[2])});
+  $('ol').hidden=$('off').hidden=false;$('ol').textContent=k===8?'Value mix in this batch':'Offending values in this batch';
+  const box=$('off');box.replaceChildren();if(!off.length){const d=document.createElement('div');d.textContent='none';box.appendChild(d);}
+  off.forEach(([v,n])=>{const d=document.createElement('div'),a=document.createElement('span'),z=document.createElement('span');a.textContent=k===8?v:'“'+v+'”';z.textContent=n;d.append(a,z);box.appendChild(d);});
+  $('rb').hidden=!f||k===0;if(f)$('rule').textContent=Q.proposal(c,k,f.a+Math.min(f.b-f.a,Math.floor((f.b-f.a)/2)));$('vb').hidden=!f;setVerd();}
+function ruleText(c,k){switch(k){case 0:return 'share of nulls';case 1:return 'placeholders count as null';case 2:return 'values are '+c.maj;case 3:return [...c.typical].slice(0,3).join('  ')||'–';
+  case 4:return 'no stray spaces or broken encoding';case 5:return c.canon?c.canon.size+' main spellings':'–';case 6:return c.first?c.first.size+' values seen in the first two weeks':'–';
+  case 7:return 'within 10 spreads of '+(Math.round(c.med*100)/100);case 8:return c.maj==='num'?'median near '+(Math.round(c.med*100)/100):'same mix as the first three weeks';case 9:return 'values used to reach '+c.refMax+' chars';
+  case 10:return 'unique within a batch';case 11:return 'values exist in '+(c.link?c.link.full:'–');case 12:return (c.rules.map(a=>'≥ '+a.n).join(', ')||'')+(c.future?(c.rules.length?', ':'')+'not after batch date':'');}return '';}
+function setVerd(){const v=curF?VER[curF.id]||'':'';document.querySelectorAll('#verd button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v));}
+segButtons('verd',v=>{if(!curF)return;if(v)VER[curF.id]=v;else delete VER[curF.id];saveVer();list();V.ask();});
+$('dx').onclick=()=>{sel=null;detail();V.ask();};
+// ---------- panel ----------
+let flt='all';
+function list(){const box=$('inc');box.replaceChildren();
+  Q.FIND.filter(f=>flt==='all'||(flt==='open'?!VER[f.id]:VER[f.id]==='real')).slice(0,80).forEach(f=>{const b=document.createElement('button'),a=document.createElement('span'),r=document.createElement('span'),sm=document.createElement('small'),i=document.createElement('i');
+    const vol=f.k<0;i.style.background=vol?VC[Q.VOL[f.ti].cls[f.a]]:Q.FC[Q.FAM[f.k]];
+    a.append(i,document.createTextNode(vol?Q.T[f.ti].n+' · '+Q.VOLN[Q.VOL[f.ti].cls[f.a]]:Q.C[f.ci].full+' · '+Q.CKN[f.k].toLowerCase()));
+    r.className='r';r.textContent=vol?Q.T[f.ti].N[f.a]+' rows':'+'+Math.round(f.peak*100)+' pts';
+    sm.textContent=Q.shortTxt(f.a)+(f.b>f.a?' – '+Q.shortTxt(f.b):'')+(VER[f.id]?' · '+(VER[f.id]==='real'?'confirmed':'expected'):'');if(VER[f.id])sm.className=VER[f.id]==='real'?'ok':'no';
+    b.append(a,r,sm);b.onclick=()=>{const ti=vol?f.ti:Q.C[f.ci].ti,j=vol?0:CI[ti].indexOf(f.ci);sel={ti,j,ci:f.ci,k:f.k,d:f.a};detail();const L=LAY[ti];
+      const wide=V.vw>900,room=wide?V.vw-352-440:V.vw-40,ts=Math.min(24,Math.max(8,room/(f.b-f.a+14))),sx=wide?352+20:20;
+      V.fly(L.x+f.a-4-(sx-V.vw/2)/ts,vol?L.y+TT+VH/2:colY(ti,j)+f.k+(wide?0:-V.vh*.18/ts),ts);};box.appendChild(b);});}
+const ML={new:'Cells light up where a batch breaks the column’s own rule clearly more often than usual, brighter the bigger the jump. Chronic dirt stays dark.',std:'Every value that breaks a rule, including problems a column has always had, such as mixed spellings that were there from day one.'};
+function legend(){$('ml').textContent=ML[mode];const ch=$('chips');ch.replaceChildren();Q.FN.forEach((n,i)=>{const s=document.createElement('span'),d=document.createElement('i');d.style.background=Q.FC[i];s.append(d,document.createTextNode(n+': '+Q.CKN.filter((_,k)=>Q.FAM[k]===i).join(', ').toLowerCase()));ch.appendChild(s);});
+  [['#ff3b5c','no rows'],['#ff9f43','partial load'],['#ffd166','far more rows']].forEach(([c,n])=>{const s=document.createElement('span'),d=document.createElement('i');d.style.background=c;s.append(d,document.createTextNode('Batch: '+n));ch.appendChild(s);});}
+segButtons('mode',v=>{mode=v;legend();V.ask();});segButtons('flt',v=>{flt=v;list();});
+$('zin').onclick=()=>V.fly(V.cx,V.cy,V.s*2.5);$('zout').onclick=()=>V.fly(V.cx,V.cy,V.s/2.5);$('reset').onclick=V.reset;
+$('toggle').onclick=()=>{const m=$('panel').classList.toggle('min');$('toggle').textContent=m?'Show':'Hide';};
+V.resize();[V.cx,V.cy,V.s]=V.home();legend();list();V.ask();$('load').hidden=true;
+},30);
+}
+</script>
