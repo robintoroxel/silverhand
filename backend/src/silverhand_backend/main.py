@@ -6,6 +6,7 @@ import base64
 import json
 import os
 from functools import lru_cache
+from urllib.parse import parse_qs
 from pathlib import Path
 from typing import Any
 
@@ -22,25 +23,58 @@ from . import scan as scan_mod
 from . import stats
 from . import loom as loom_mod
 from . import shapes as shapes_mod
-from .counts import count_cells, fine_cells, plan as counts_plan
+from . import datasets as datasets_mod
+from .datasets import Dataset, Registry
+from .counts import count_cells, fine_cells, grain_cells, plan as counts_plan
 from .store import BASE_MS, TILE_BINS, TOP_K, Store
 from .tiles import TileCache, quantile_tile, raw_tile
 
-DATA_DIR = Path(os.environ.get("SILVERHAND_DATA", "data")).resolve()
-CONTROL_PATH = Path(os.environ.get("SILVERHAND_CONTROL", DATA_DIR / "control.sqlite"))
+DATA_ROOT = Path(os.environ.get("SILVERHAND_DATA", "data")).resolve()
 FRONTEND_DIST = Path(os.environ.get("SILVERHAND_FRONTEND", Path(__file__).resolve().parents[3] / "frontend" / "dist"))
 
-app = FastAPI(title="Silver Hand", version="0.2.0")
+app = FastAPI(title="Silver Hand", version="0.3.0")
+registry = Registry(DATA_ROOT, os.environ.get("SILVERHAND_CONTROL"))
 
 
-@lru_cache(maxsize=1)
+class DatasetMiddleware:
+    """Sets the request's dataset (X-Silverhand-Dataset header, or ?ds=) for store(), control() and scanner()."""
+
+    def __init__(self, app: Any):
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        name = None
+        if scope["type"] == "http":
+            name = dict(scope.get("headers") or []).get(b"x-silverhand-dataset", b"").decode() or None
+            if name is None:
+                qs = parse_qs((scope.get("query_string") or b"").decode())
+                name = (qs.get("ds") or [None])[0]
+            if name and name not in {d.name for d in registry.all()}:
+                await JSONResponse({"detail": f"unknown dataset {name!r}"}, status_code=404)(scope, receive, send)
+                return
+        token = datasets_mod.current.set(name)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            datasets_mod.current.reset(token)
+
+
+app.add_middleware(DatasetMiddleware)
+
+
+def dataset() -> Dataset:
+    try:
+        return registry.get()
+    except datasets_mod.UnknownDataset:
+        raise HTTPException(404, "no dataset; run silverhand-synth")
+
+
 def store() -> Store:
-    return Store(DATA_DIR)
+    return dataset().store
 
 
-@lru_cache(maxsize=1)
 def control() -> Control:
-    return Control(CONTROL_PATH)
+    return dataset().control
 
 
 cache = TileCache()
@@ -58,11 +92,19 @@ def _binary(data: bytes) -> Response:
 
 
 # ------------------------------------------------------------------- catalog
+@app.get("/api/datasets")
+def list_datasets() -> dict[str, Any]:
+    """Every dataset under SILVERHAND_DATA, with what the picker shows, and the default."""
+    return {"default": registry.default_name(), "datasets": [d.info() for d in registry.all()]}
+
+
 @app.get("/api/catalog")
 def catalog() -> dict[str, Any]:
-    s = store()
+    d = dataset()
+    s = d.store
     s.refresh()
     return {
+        "dataset": d.name,
         "generation": s.generation,
         "origin_ms": s.origin_ms(),
         "base_ms": BASE_MS,
@@ -74,7 +116,7 @@ def catalog() -> dict[str, Any]:
 
 @app.get("/api/truth")
 def truth() -> dict[str, Any]:
-    p = DATA_DIR / "truth.json"
+    p = dataset().dir / "truth.json"
     if not p.exists():
         raise HTTPException(404, "no truth.json; run silverhand-synth")
     return json.loads(p.read_text())
@@ -111,13 +153,8 @@ def sample(table: str, start: float, end: float, first: str = "") -> dict[str, A
 
 
 def reporting_tz() -> str:
-    """Time zone for calendar cells: env SILVERHAND_TZ, else meta.json, else Europe/Berlin."""
-    if os.environ.get("SILVERHAND_TZ"):
-        return os.environ["SILVERHAND_TZ"]
-    meta = DATA_DIR / "meta.json"
-    if meta.exists():
-        return json.loads(meta.read_text()).get("reporting_tz", "Europe/Berlin")
-    return "Europe/Berlin"
+    """Time zone for calendar cells: env SILVERHAND_TZ, else the dataset's meta.json, else Europe/Berlin."""
+    return dataset().reporting_tz()
 
 
 @app.get("/api/counts/{table}")
@@ -154,6 +191,22 @@ def counts_fine(table: str, day: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$"
     if data is None:
         try:
             data = json.dumps(fine_cells(store(), t, tz, day, step)).encode()
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        cache.put(key, data)
+    return Response(content=data, media_type="application/json")
+
+
+@app.get("/api/counts/{table}/grain")
+def counts_grain(table: str, step: int = 60) -> Response:
+    """Rows per `step`-minute cell of every day of the table's span, in one go (no baseline)."""
+    t = _table(table)
+    tz = reporting_tz()
+    key = ("cg", store().generation, table, step, tz)
+    data = cache.get(key)
+    if data is None:
+        try:
+            data = json.dumps(grain_cells(store(), t, tz, step)).encode()
         except ValueError as e:
             raise HTTPException(400, str(e))
         cache.put(key, data)
@@ -219,9 +272,8 @@ def _known(pred: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
-@lru_cache(maxsize=1)
 def scanner() -> scan_mod.Scan:
-    return scan_mod.Scan(DATA_DIR / "scan.json")
+    return dataset().scan
 
 
 @app.get("/api/scan")
@@ -443,8 +495,8 @@ def thumbnail(aid: str) -> Response:
 
 
 @lru_cache(maxsize=8)
-def _silver_df(table: str, mtime: float) -> pd.DataFrame:
-    return pd.read_parquet(DATA_DIR / "silver" / f"{table}.parquet")
+def _silver_df(path: Path, mtime: float) -> pd.DataFrame:
+    return pd.read_parquet(path)
 
 
 @app.post("/api/anomalies/{aid}/dryrun")
@@ -453,8 +505,8 @@ def dryrun(aid: str) -> dict[str, Any]:
     cm = control().countermeasure_for(aid)
     if cm is None:
         raise HTTPException(409, "anomaly has no countermeasure")
-    path = DATA_DIR / "silver" / f"{a['table_name']}.parquet"
-    df = _silver_df(a["table_name"], path.stat().st_mtime)
+    path = dataset().dir / "silver" / f"{a['table_name']}.parquet"
+    df = _silver_df(path, path.stat().st_mtime)
     try:
         out, report = apply_countermeasures(df, a["table_name"], [cm])
     except (KeyError, ValueError, TypeError) as e:

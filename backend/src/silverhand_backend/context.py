@@ -8,6 +8,10 @@ example rows. Recomputed from the data on request (one table, a few grouped quer
   weeks     the metric over the finding's window and the same window 1…6 weeks earlier (and one later)
   breakdown values (histogram), categories, entities or new values: during the finding vs those earlier weeks
   examples  a few rows from the finding: the anomalous ones where the test singles rows out
+
+Rule tests (rules.py: key reuse, column order, rules, references, sequence, column swap, time precision,
+digits, pile-up) carry their rule in the finding; their number is the share of the rows the rule speaks about
+that break it. Gaps between time columns carry their expression. Clock shift and relation judge whole days.
 """
 
 from __future__ import annotations
@@ -19,10 +23,14 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+import re
+
+from . import rules as rules_mod
 from . import shapes as shapes_mod
 from .classify import entity_column
-from .scan import DAY_MS, MIN_HISTORY, NEW_WARMUP_DAYS, TOP_CATS, WEEKS, _grid, _series, _slog
-from .store import Store, TableInfo, q
+from .scan import (DAY_MS, DAY_TESTS, MIN_HISTORY, NEW_WARMUP_DAYS, TOP_CATS, WEEKS, _grid, _hour_sql, _series, _slog,
+                   clock_offsets, clock_sql, relation_sql)
+from .store import ColumnInfo, Store, TableInfo, q
 
 WEEK_MS = 7 * DAY_MS
 HIST_BINS = 36
@@ -88,10 +96,19 @@ def _num(v: Any) -> float | None:
 class Ctx:
     def __init__(self, store: Store, t: TableInfo, f: dict[str, Any], tz: str, grid: tuple[Any, str] | None = None):
         self.store, self.t, self.f, self.tz = store, t, f, tz
-        self.g, self.bin_sql = grid or _grid(store, t, tz)
         self.test = f["test"]
-        self.col = t.col(f["column"]) if f.get("column") else None
-        self.cq = q(f["column"]) if f.get("column") else None
+        day = f.get("grid") == "day" or self.test in DAY_TESTS
+        self.g, self.bin_sql = grid if grid and not day else _grid(store, t, tz, "day" if day else None)
+        self.rule = f.get("rule")
+        names = {c.name for c in t.columns}
+        col = f.get("column")
+        if f.get("expr"):  # a derived column: the gap b − a
+            self.col = ColumnInfo(name=col, kind="numeric", log=bool(f.get("log")))
+            self.cq = f["expr"]
+        elif col in names:
+            self.col, self.cq = t.col(col), q(col)
+        else:  # a rule's label ("a ≤ b"): no column of its own
+            self.col, self.cq = None, None
         ents = f.get("entities") or []
         self.ent_col = f.get("entity_column")
         self.scope = f"{q(self.ent_col)}::VARCHAR IN ({', '.join(map(_lit, ents))})" if ents and self.ent_col else "TRUE"
@@ -141,9 +158,44 @@ class Ctx:
         cond = f"(_first >= bin - INTERVAL 1 DAY AND _first > TIMESTAMP '{warm}')"
         return cte, cond
 
+    def _rule_cond(self) -> tuple[str, str]:
+        """(rows the rule speaks about, rows that break it), as SQL."""
+        if not hasattr(self, "_rc"):
+            self._rc = (self.rule["applies"], rules_mod.cond_sql(self.store, self.rule))
+        return self._rc
+
+    def _rule_sel(self, share: bool = True) -> str:
+        app, cond = self._rule_cond()
+        k = f"count(*) FILTER (WHERE ({app}) AND {cond})"
+        n = f"count(*) FILTER (WHERE {app})"
+        return (f"{k}::DOUBLE / nullif({n}, 0) v, " if share else "") + f"{k} k, {n} n"
+
+    def _clock(self, where: str = "TRUE") -> tuple[np.ndarray, np.ndarray]:
+        df = self.store.df(clock_sql(self.t, self.tz, self.bin_sql, self.ent_col, where))
+        return clock_offsets(self.g, df, (self.f.get("entities") or [None])[0])
+
+    def _pair(self) -> tuple[str, str]:
+        return tuple(self.f.get("pair") or self.f["column"].split(" ~ "))  # type: ignore[return-value]
+
     def metric(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, str]:
         """(value per bin, k per bin, n per bin, unit): the number the test watches."""
         g, test = self.g, self.test
+        if test == "clock shift":
+            off, n = self._clock()
+            return off, off, n, "value"
+        if test == "relation":
+            a, b = self._pair()
+            s = _series(g, self.store.df(relation_sql(self.t, self.bin_sql, a, b, None, self.scope)), ["n", "r"])
+            n = np.nan_to_num(s["n"])
+            return np.where(n >= 30, s["r"], np.nan), s["r"], n, "value"
+        if self.rule:
+            s = _series(g, self._per_bin(self._rule_sel(share=False), self.scope), ["k", "n"], fill=0)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                return np.where(s["n"] > 0, s["k"] / s["n"], np.nan), s["k"], s["n"], "share"
+        if test == "distinct values":
+            s = _series(g, self._per_bin(f"count(DISTINCT {self.cq}) k, count({self.cq}) n", self.scope), ["k", "n"], fill=0)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                return np.where(s["n"] > 0, s["k"] / s["n"], np.nan), s["k"], s["n"], "share"
         if test == "rows":
             s = _series(g, self._per_bin("count(*) n", self.scope), ["n"], fill=0)
             return s["n"], s["n"], s["n"], "rows"
@@ -227,7 +279,28 @@ class Ctx:
         case = wexpr or self._window_case(wins)
         test, cq = self.test, self.cq
         src = f"(SELECT {case} AS w, * FROM {self.base} WHERE {self.scope})"
-        if test == "rows":
+        if test == "clock shift":
+            h = _hour_sql(self.tz)
+            allsrc = f"(SELECT {case} AS w, * FROM {self.base})"
+            df = self.store.df(
+                f"SELECT w, avg(sin(2 * pi() * {h} / 24)) FILTER (WHERE {self.scope}) s1, avg(cos(2 * pi() * {h} / 24)) FILTER (WHERE {self.scope}) c1, "
+                f"avg(sin(2 * pi() * {h} / 24)) s0, avg(cos(2 * pi() * {h} / 24)) c0, count(*) FILTER (WHERE {self.scope}) n "
+                f"FROM {allsrc} WHERE w IS NOT NULL GROUP BY 1"
+            )
+            ang = np.arctan2(df["s1"].astype(float), df["c1"].astype(float)) - np.arctan2(df["s0"].astype(float), df["c0"].astype(float))
+            df["v"] = ((ang + np.pi) % (2 * np.pi) - np.pi) * 24 / (2 * np.pi)
+            df["k"] = None
+            return self._weeks_out(wins, df)
+        if test == "relation":
+            a, b = self._pair()
+            sel = f"corr({_slog(q(a))}, {_slog(q(b))}) v, NULL k, count(*) n"
+            df = self.store.df(f"SELECT w, {sel} FROM {src} WHERE w IS NOT NULL AND {q(a)} IS NOT NULL AND {q(b)} IS NOT NULL GROUP BY 1")
+            return self._weeks_out(wins, df)
+        if self.rule:
+            sel = self._rule_sel()
+        elif test == "distinct values":
+            sel = f"count(DISTINCT {cq})::DOUBLE / nullif(count({cq}), 0) v, count(DISTINCT {cq}) k, count({cq}) n"
+        elif test == "rows":
             sel = "count(*) v, count(*) k, count(*) n"
         elif test == "duplicates":
             cols = ", ".join(q(c.name) for c in self.t.columns)
@@ -285,6 +358,46 @@ class Ctx:
         src = f"(SELECT {side} AS side, * FROM {self.base} WHERE {self.scope})"
         test, cq = self.test, self.cq
         n_before = len(earlier)
+
+        if test == "clock shift":
+            h = f"lpad(floor({_hour_sql(self.tz)})::INT::VARCHAR, 2, '0')"
+            df = self.store.df(f"SELECT side, {h} v, count(*) c FROM {src} WHERE side IS NOT NULL GROUP BY 1, 2")
+            tot = df.groupby("side")["c"].sum()
+            items = []
+            for hh in [f"{i:02d}" for i in range(24)]:
+                get = lambda sd: float(df[(df["side"] == sd) & (df["v"] == hh)]["c"].sum()) / max(float(tot.get(sd, 0)), 1.0)  # noqa: E731
+                items.append({"label": f"{hh}:00", "during": get("during"), "before": get("before"), "flagged": False})
+            return {"kind": "cats", "unit": "share", "items": items, "weeks": n_before, "title": "Hour of day"}
+        if test in ("relation", "distinct values"):
+            return None
+        if self.rule and (self.rule.get("expr") or self.f.get("pile")):
+            app, _ = self._rule_cond()
+            if self.f.get("pile") == "length":
+                e, hl = f"'length ' || length({q(self.f['column'])})::VARCHAR", self.f.get("value")
+            elif self.f.get("pile"):
+                e, hl = f"{q(self.f['column'])}::VARCHAR", self.f.get("value")
+            else:
+                e, hl = self.rule["expr"], self.f.get("value")
+            df = self.store.df(f"SELECT side, {e} v, count(*) c FROM {src} WHERE side IS NOT NULL AND {app} GROUP BY 1, 2")
+            out = self._cats(df, "v", highlight=hl, weeks=n_before)
+            if self.f.get("pile") == "value":  # one value among thousands: the top values and the rest
+                out["items"] = out["items"][:BREAKDOWN_TOP + 1]
+            return out
+        if self.rule:
+            ent = self.ent_col or entity_column(self.t, self.store)
+            if not ent:
+                return None
+            src_all = f"(SELECT {side} AS side, * FROM {self.base})"
+            app, cond = self._rule_cond()
+            df = self.store.df(f"SELECT side, {q(ent)}::VARCHAR ent, (count(*) FILTER (WHERE ({app}) AND {cond}))::DOUBLE / "
+                               f"nullif(count(*) FILTER (WHERE {app}), 0) v FROM {src_all} WHERE side IS NOT NULL AND {q(ent)} IS NOT NULL GROUP BY 1, 2")
+            if df.empty:
+                return None
+            piv = df.pivot(index="ent", columns="side", values="v").reindex(columns=["during", "before"]).fillna(0.0)
+            piv["score"] = np.abs(piv["during"] - piv["before"])
+            piv = piv.sort_values("score", ascending=False).head(BREAKDOWN_TOP)
+            return {"kind": "entities", "column": ent, "unit": "share", "weeks": n_before, "what": "share of rows that break the rule",
+                    "items": [{"label": k, "during": float(r["during"]), "before": float(r["before"]), "flagged": False} for k, r in piv.iterrows()]}
 
         if test in NUMERIC_TESTS:
             v = _slog(cq) if self.log else cq
@@ -388,7 +501,8 @@ class Ctx:
         t, test, cq = self.t, self.test, self.cq
         during = f"_x >= {self.start!r} AND _x < {self.end!r}"
         cols = [c.name for c in t.columns]
-        first = [t.x] + ([self.ent_col or ""] if self.ent_col else []) + ([self.f["column"]] if self.f.get("column") else [])
+        named = self.columns_named()
+        first = [t.x] + ([self.ent_col or ""] if self.ent_col else []) + named
         order_cols = list(dict.fromkeys([c for c in first if c in cols] + cols))[:EXAMPLE_COLS]
         sel = ", ".join(q(c) for c in order_cols)
         where = f"{during} AND {self.scope}"
@@ -422,6 +536,12 @@ class Ctx:
             cte, cond = self._new_sql()
             note = f"rows with values of {self.f['column']} not seen before"
             sql = f"{cte} SELECT {sel} FROM j WHERE {where} AND {cond} ORDER BY hash(_rid) LIMIT {EXAMPLES}"
+        elif self.rule and self.f.get("direction") != "down":
+            app, cond = self._rule_cond()
+            where += f" AND ({app}) AND {cond}"
+            note = f"rows that break the rule: {self.rule['text']}" if test not in ("time precision", "digits", "pile-up") else \
+                f"rows with {self.f['column']} at {self.f.get('value')}"
+            sql = f"SELECT {sel} FROM {q(t.name)} WHERE {where} ORDER BY hash(_rid) LIMIT {EXAMPLES}"
         else:
             sql = f"SELECT {sel} FROM {q(t.name)} WHERE {where} ORDER BY hash(_rid) LIMIT {EXAMPLES}"
         df = self.store.df(sql)
@@ -429,7 +549,16 @@ class Ctx:
             df = df.sort_values(t.x)
         names = order_cols + ([extra] if extra else [])
         rows = [[_cell(v) for v in r] for r in df[names].itertuples(index=False)]
-        return {"columns": names, "rows": rows, "note": note, "highlight": self.f.get("column")}
+        return {"columns": names, "rows": rows, "note": note, "highlight": named[0] if named else self.f.get("column"), "highlights": named}
+
+    def columns_named(self) -> list[str]:
+        """The table's columns a finding is about: its column, or the ones in a rule's label ("a ≤ b", "x → t.y")."""
+        cols = [c.name for c in self.t.columns]
+        label = self.f.get("column") or ""
+        if label in cols:
+            return [label]
+        parts = re.split(r" ≤ | ↔ | → | within | ~ | − ", label)
+        return [p for p in parts if p in cols]
 
     # ------------------------------------------------------------- all
     def build(self) -> dict[str, Any]:
@@ -503,6 +632,8 @@ class Ctx:
 
     @property
     def metric_unit(self) -> str:
+        if self.test in ("clock shift", "relation"):
+            return "value"
         return "rows" if self.test in ("rows", "new values") else "share"
 
     @property
@@ -547,9 +678,12 @@ def _row_set(c: Ctx) -> str | None:
     """SQL condition over the table's columns (and bin, _x) for the rows this finding singles out. None where
     the test singles out no rows (level, spread: every row moves a little) or the flagged rows are missing
     (a drop: fewer rows, fewer nulls, a category going quiet)."""
-    if c.test in ("level", "spread") or c.f.get("direction") == "down":
+    if c.test in ("level", "spread", "distinct values", "clock shift", "relation") or c.f.get("direction") == "down":
         return None
     win = f"_x >= {c.start!r} AND _x < {c.end!r} AND {c.scope}"
+    if c.rule:
+        app, cond = c._rule_cond()
+        return f"{win} AND ({app}) AND {cond}"
     if c.test == "rows":
         return win
     if c.test == "nulls":

@@ -1,0 +1,169 @@
+/* Daily Counts, map look: the canvas fills the page, the panel floats over it as glass. */
+
+.look-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 8px;
+  padding: 3px;
+}
+.look-switch button,
+.map-seg button {
+  font: inherit;
+  font-weight: 600;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  padding: 5px 4px;
+  cursor: pointer;
+}
+.look-switch button:hover,
+.map-seg button:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+.look-switch button[aria-pressed="true"],
+.map-seg button[aria-pressed="true"] {
+  background: var(--text);
+  color: #0a0b10;
+}
+
+.page-canvas.map {
+  position: relative;
+  grid-template-columns: minmax(0, 1fr);
+  background: #07080c;
+}
+.page-canvas.map .canvas-wrap {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.map-panel {
+  --glass: rgba(12, 14, 22, 0.82);
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  width: 340px;
+  max-height: calc(100% - 32px);
+  background: var(--glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  padding: 16px 16px 14px;
+  z-index: 4;
+  font-family: "Red Hat Text", Inter, system-ui, sans-serif;
+  font-size: 14px;
+}
+.map-panel.min > :not(.map-head) {
+  display: none;
+}
+.map-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.map-head h1 {
+  font: 800 28px/1.05 "Red Hat Display", system-ui, sans-serif;
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+.map-head button,
+.map-bar button {
+  font: 600 13px "Red Hat Text", system-ui, sans-serif;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.08);
+  border: 0;
+  border-radius: 7px;
+  padding: 7px 10px;
+  cursor: pointer;
+}
+.map-head button:hover,
+.map-bar button:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+.map-lab {
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: -4px;
+}
+.map-seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 10px;
+  padding: 4px;
+}
+.map-seg button {
+  padding: 8px 4px;
+}
+.map-ends {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: -6px;
+}
+.map-check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+  cursor: pointer;
+}
+.map-bar {
+  display: flex;
+  gap: 6px;
+}
+.map-bar button {
+  flex: 1;
+  padding: 8px 6px;
+}
+.map-about summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text);
+  margin-bottom: 8px;
+}
+.map-about[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.map-panel .side-sel {
+  border-top-color: rgba(255, 255, 255, 0.12);
+}
+.map-panel .side-sel h3 {
+  font: 700 18px "Red Hat Display", system-ui, sans-serif;
+}
+
+.map-crumb {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  background: rgba(12, 14, 22, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  padding: 8px 16px;
+  font: 700 15px "Red Hat Display", system-ui, sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 3;
+}
+.map-crumb small {
+  font: 500 13px "Red Hat Text", system-ui, sans-serif;
+  color: var(--muted);
+  margin-left: 8px;
+}
+.page-canvas.map .tip {
+  background: rgba(8, 9, 14, 0.92);
+  border-color: rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  font-family: "Red Hat Text", system-ui, sans-serif;
+}
+.map-seg.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}

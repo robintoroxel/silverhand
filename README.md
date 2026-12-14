@@ -1,6 +1,6 @@
 # Silver Hand
 
-Version 0.2.1. There is no stable version yet: expect breaking changes. 0.2 replaced 0.1's Explore page (every column as a track on one time axis) with three pages: Daily Counts, Week Loom and Value Shapes. 0.2.1 shows the tables in every day of Daily Counts from the first view, keeps stray placeholder timestamps (1970-01-01, 1900-01-01) from stretching any page, keeps the zoomable views from being dragged out of sight, and turns each row's status on the Anomalies page into the control for its next step (rejected anomalies now show as dismissed, and can be reopened).
+Version 0.3.0. There is no stable version yet: expect breaking changes. 0.3 adds three alternative datasets next to the original one, with a switch in the header, and twelve new generic tests that learn rules from the data itself (key reuse, column order, rules, references, sequences, column swaps, time precision, digits, pile-ups, distinct values, clock shifts, relations). 0.2 replaced 0.1's Explore page (every column as a track on one time axis) with three pages: Daily Counts, Week Loom and Value Shapes. 0.2.1 shows the tables in every day of Daily Counts from the first view, keeps stray placeholder timestamps (1970-01-01, 1900-01-01) from stretching any page, keeps the zoomable views from being dragged out of sight, and turns each row's status on the Anomalies page into the control for its next step (rejected anomalies now show as dismissed, and can be reopened).
 
 Anomaly management, integrated into the ETL silver layer. See [docs/plan.md](docs/plan.md).
 
@@ -10,10 +10,29 @@ It runs fully locally on synthetic data with planted anomalies.
 
 ```bash
 uv sync --all-packages                 # Python workspace: lib, synth, backend
-uv run silverhand-synth                # data/raw, data/silver, data/clean, truth.json, meta.json
+uv run silverhand-synth                # all four datasets into data/<name>/ (raw, silver, clean, truth.json, meta.json)
 (cd frontend && npm install && npm run build)
 uv run silverhand-api                  # http://127.0.0.1:8000 (serves the built frontend)
 ```
+
+`silverhand-synth --dataset atelier,freight` generates only some datasets (`--seed`, `--scale` as before). Generating `stream` takes about 3 minutes and 800 MB on disk. A `data/` from 0.2 (one dataset directly in `data/`) is moved into `data/warehouse/` on the first run, recorded anomalies, dismissals and scan results included.
+
+### Datasets
+
+A dataset is everything the app reads: one directory with `raw/`, `silver/`, `clean/`, `meta.json`, `truth.json`, `dataset.json`, and its own `control.sqlite` and `scan.json`. They differ in size and in which kind of finding dominates. Every planted anomaly is meant to be found without domain knowledge or column semantics.
+
+| Dataset | Size | Span | What dominates |
+|---|---|---|---|
+| `warehouse` (default) | 3M rows, 10 tables | 6 months | row counts, shares, levels, formats (the original data) |
+| `atelier` | 12k rows, 4 tables | 9 months | rules learned from the data: a key that restarts, start and end swapped, a course with the old price, truncated names, rounded amounts, dangling references |
+| `freight` | 1.5M rows, 3 tables | 1 year | relationships: weight and volume swapped, a depot in two cities, references that arrive before their target, a status sequence that goes backwards, a price that follows the wrong column, a clock-cut timestamp |
+| `stream` | 27M rows, 5 tables | 5 years | time, volume and cardinality: one platform's clock 5 h off, a constant user id, one session id per event, a replay, an ingest lag, INT_MAX durations, a missing week, timestamps in 2099 |
+
+The header's dataset picker switches between them; the choice is in the page URL (`?ds=freight`) and remembered in the browser. The backend picks the dataset per request from the `X-Silverhand-Dataset` header (or `?ds=`); `GET /api/datasets` lists them. At most two datasets stay loaded (`SILVERHAND_MAX_LOADED`); `SILVERHAND_DATASET` sets the default. If `SILVERHAND_DATA` points at a single dataset directory (it has a `meta.json`), the app serves just that one, as before.
+
+DuckDB's memory is capped at 40 % of the machine's (`SILVERHAND_MEMORY`, e.g. `6GB`), and it spills to a temporary directory beyond that (`SILVERHAND_TMP`).
+
+`uv run silverhand-eval [--data data] [atelier freight …]` scans each dataset and holds the findings against its `truth.json`: which planted anomalies were found and by which test (✓ by the test meant for it, ~ by another), the findings by test, the decoys that fired, and the findings that match nothing (`--json out.json` writes the same).
 
 For frontend development, run `npm run dev` in `frontend/` (Vite on :5173, proxies `/api` to :8000).
 
@@ -48,7 +67,21 @@ The end-to-end loop:
      - spread change: the IQR;
      - category mix: also for numeric columns whose top 12 values hold 99 % of rows;
      - new values: categories first seen after a two-week warm-up;
-     - format shape: values in a shape the column rarely has (see Value Shapes), such as free-text countries, sentinels or a sign flip.
+     - format shape: values in a shape the column rarely has (see Value Shapes), such as free-text countries, sentinels or a sign flip;
+     - pile-up: the share of rows at one single value (or text length, for text) the column usually spreads out over: a default, a cap, a truncation;
+     - distinct values: distinct values per row, for columns with many values (a constant id, or one new id per row);
+     - time precision and digits: the share of timestamps at whole seconds, minutes, hours or midnight, and of numbers with a given number of decimals or trailing zeros;
+     - gaps between time columns: extremes, level and spread of `b − a` for every pair of timestamps where `a` usually comes first;
+     - clock shift: the hour of day at which one category's rows arrive, against all rows, per day;
+     - relation: how closely two related numeric columns follow each other per day (correlation of signed logs), overall and per category.
+
+     Six tests learn a rule from the data first (`backend/.../rules.py`), and then count the rows that break it. A rule must hold for nearly all rows (or break only on a few days) before it is tested:
+     - key reuse: a column that was unique for the first 30 % of the data; rows that repeat an earlier key with different content;
+     - column order: time column `a` before `b`;
+     - rules: each value of A goes with one value of B (a functional dependency, learned week by week);
+     - references: the values of a column appear in another table's column (and not later than the row itself);
+     - sequence: the steps between states within a group;
+     - column swap: two numeric columns that live in ranges that never overlap.
 
      Rows go into hour bins (≥ 40 rows/hour on average) or day bins in the reporting time zone. Each bin is compared with the median of the same weekday (and hour) over the previous six weeks, and with the same day of month / days-before-month-end, so month-end habits don't fire. Where a categorical column splits a table evenly (devices), rows, nulls, level and spread also run per entity, level relative to the other entities so shared swings such as weather cancel.
 
@@ -83,9 +116,9 @@ The end-to-end loop:
      - **Dismiss…** records that it is ordinary, with an optional reason: who, when and why are kept in `data/scan.json` by finding id, so the decision survives reruns on the same data. **Reopen** withdraws it.
      - **Daily Counts ↗** and **Week Loom ↗** (row-count findings), **Week Loom ↗** (duplicate rows) or **Value Shapes ↗** (format-shape findings) show the finding on that page. A finding that folded such a test in ("+1") opens there too.
 
-     The context comes from `GET /api/scan/findings/{id}/context`.
+     The context comes from `GET /api/scan/findings/{id}/context`. For the rule tests, the number is the share of the rows the rule speaks about that break it, the example rows are the breaking ones, and the finding carries its rule.
 
-     Results, dismissals and attachments persist in `data/scan.json`; open findings never go into `data/control.sqlite`. On the planted data, 20 of the 22 anomalies are found in ~30 s (half of it the format-shape test's one pass over every value). The two misses, a correlation break and scattered fat-finger rows, need relationships or semantics.
+     Results, dismissals and attachments persist in `data/scan.json`; open findings never go into `data/control.sqlite`. On `warehouse`, 23 of the 24 planted anomalies are found in about a minute (the placeholder timestamps as strays); the miss, 31 scattered fat-finger rows, is too small for any bin. `atelier` (10 of 10, 4 s), `freight` (9 of 9, 23 s) and `stream` (11 of 11, about 3.5 minutes and 7 GB at most) are each found by the test meant for every anomaly.
    - Recorded anomalies come first, ordered by status (proposed, confirmed, deployed, rejected), then newest first; **▸ N findings** unfolds the scan findings under each. Open findings follow, most severe first, then dismissed ones.
    - The list fills the page until a row is selected; then a bar splits it from the detail view. Drag the bar to share the height (remembered in the browser); double-click it to reset.
    - The status buttons above the list show or hide each status (rejected and dismissed are hidden by default; the choice is remembered), next to a table filter.
@@ -102,15 +135,17 @@ The end-to-end loop:
 | Path | What |
 |---|---|
 | `lib/silverhand/` | ETL library: predicates, 9 declarative countermeasures, control schema, `sh.connect(...).apply(df, table=...)` |
-| `synth/` | `silverhand-synth`: seeded generator with 22 planted anomalies and 4 decoys |
-| `backend/` | FastAPI: catalog, day/hour/minute count cells and the calendar plan, the week loom, value shapes, generic scan (background job), contrast with distributions, PCA, anomaly CRUD and workflow, dry run |
+| `synth/` | `silverhand-synth`: seeded generators for the four datasets (`generate.py` is warehouse, then `atelier.py`, `freight.py`, `stream.py`, sharing `common.py`), each with planted anomalies and decoys in its `truth.json` |
+| `backend/` | FastAPI: datasets (`datasets.py`), catalog, day/hour/minute count cells and the calendar plan, the week loom, value shapes, generic scan (background job) with rules learned from the data (`rules.py`), `silverhand-eval` (`evaluate.py`), contrast with distributions, PCA, anomaly CRUD and workflow, dry run |
 | `frontend/` | Vite + React + TS: Daily Counts, Week Loom and Value Shapes (canvas, `src/pages/`), Anomalies (`src/manage/`) |
 | `examples/etl_job.py` | Demo silver job |
-| `tests/` | Ground-truth tests: contrast ranks the planted column first, Q catches the correlation break, `apply` restores clean values and is idempotent |
+| `tests/` | Ground-truth tests: contrast ranks the planted column first, Q catches the correlation break, `apply` restores clean values and is idempotent; each new dataset's anomalies are found by the test meant for them, and every finding has a detail view (`test_datasets.py`) |
 
 `uv run pytest` runs the tests. The fixture generates its own data, so you don't need to run the generator first.
 
 ## The synthetic data
+
+This section describes `warehouse`; the other datasets describe themselves in their `dataset.json` and `truth.json`.
 
 There are ten tables in three databases. The planted anomalies are in the first three; the others are supporting tables with ordinary business rhythms and no planted anomalies (`synth/.../extra.py`, on their own random stream, so the main tables don't change):
 

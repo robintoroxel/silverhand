@@ -32,6 +32,8 @@ export interface TableInfo {
 }
 
 export interface Catalog {
+  /** The dataset these tables belong to (see /api/datasets). */
+  dataset: string;
   generation: number;
   origin_ms: number;
   base_ms: number;
@@ -123,7 +125,7 @@ export interface CategoricalDist {
 export interface Finding {
   id: string;
   table: string;
-  test: string; // rows | duplicates | nulls | extremes | level | spread | mix | new values | shape
+  test: string; // rows | duplicates | nulls | extremes | level | spread | mix | new values | shape | key reuse | column order | rules | references | sequence | column swap | time precision | digits | pile-up | distinct values | clock shift | relation
   test_label: string;
   column: string | null;
   entity_column: string | null;
@@ -136,7 +138,7 @@ export interface Finding {
   severity: number; // "× normal": one scale for every test
   direction: "up" | "down";
   text: string;
-  also: { test: string; severity: number; text: string }[];
+  also: { test: string; severity: number; text: string; entities?: string[] | null }[];
   predicate: Predicate;
   dismissed: boolean;
   /** a person's decision that the finding is ordinary */
@@ -145,6 +147,15 @@ export interface Finding {
   anomaly_id: string | null;
   /** taken out of its automatic group by a person */
   solo: boolean;
+  /** rule tests: the rule the data kept until the finding, learned from the data alone */
+  rule?: { test: string; column: string; text: string; applies: string; value?: string | null; expr?: string | null };
+  /** gaps between two time columns: the SQL of the derived column */
+  expr?: string;
+  log?: boolean;
+  /** clock shift and relation judge whole days */
+  grid?: "day";
+  pair?: [string, string];
+  pile?: "value" | "length";
 }
 
 /** A finding's number over its window with and without another finding's rows, next to its earlier weeks. */
@@ -189,7 +200,7 @@ export interface FindingContext {
   t: number[];
   t_end: number[];
   /** counting tests: the metric per bin (rows, or a share of rows) and its usual median and 10–90 % range */
-  series?: { unit: "rows" | "share"; value: Num[]; k: Num[]; n: Num[]; usual: Num[]; lo: Num[]; hi: Num[] };
+  series?: { unit: "rows" | "share" | "value"; value: Num[]; k: Num[]; n: Num[]; usual: Num[]; lo: Num[]; hi: Num[] };
   /** numeric tests: quantiles of the column per bin; usual_* the same slot in earlier weeks; peer_* the other entities' medians */
   fan?: Record<string, Num[]>;
   log?: boolean;
@@ -198,7 +209,7 @@ export interface FindingContext {
   /** extremes: the usual range, beyond which a value counts as far out */
   range?: [number, number];
   weeks: {
-    unit: "rows" | "share" | "median" | "IQR";
+    unit: "rows" | "share" | "median" | "IQR" | "value";
     windows: { k: number; start: number; end: number; partial?: boolean; value: Num; count: Num; n: Num; peers: Num }[];
   };
   /** the same number per week (or several weeks per point) over all the data, weeks aligned on the finding's start */
@@ -210,9 +221,9 @@ export interface FindingContext {
   breakdown:
     | null
     | { kind: "hist"; edges: number[]; log: boolean; during: number[]; before: number[]; weeks: number; range?: [number, number]; stats: Record<string, { median: Num; p25: Num; p75: Num }> }
-    | { kind: "cats" | "entities"; unit: "rows" | "share"; column?: string; weeks: number; items: { label: string; during: number; before: number; flagged: boolean }[] }
+    | { kind: "cats" | "entities"; unit: "rows" | "share"; column?: string; title?: string; what?: string; weeks: number; items: { label: string; during: number; before: number; flagged: boolean }[] }
     | { kind: "new"; values: { value: string; rows: number; first: number }[]; distinct: number; rows: number };
-  examples: { columns: string[]; rows: (string | number | boolean | null)[][]; note: string; highlight: string | null };
+  examples: { columns: string[]; rows: (string | number | boolean | null)[][]; note: string; highlight: string | null; highlights?: string[] };
 }
 
 export type RefMode = "auto" | "rest" | "around" | "weekly";
@@ -382,6 +393,15 @@ export interface FineCells {
   value: (number | null)[];
 }
 
+/** Rows per `step`-minute cell of every day of a table's span, day-major (Daily Counts, map look). */
+export interface GrainCells {
+  table: string;
+  step: number;
+  first: string; // the first local day, YYYY-MM-DD
+  days: number;
+  n: number[];
+}
+
 export interface ShapeInfo {
   shape: string;
   usual: boolean;
@@ -453,6 +473,62 @@ export interface Anomaly {
   last_apply?: { run_id: string; rows_touched: number; applied_at: string; version: number } | null;
 }
 
+// ------------------------------------------------------------ datasets
+// Every request names its dataset (X-Silverhand-Dataset). The choice lives in the page URL (?ds=…), so a copied
+// link opens the same dataset, and in localStorage for the next visit. Switching reloads the page: every page
+// and cache starts over on the new data.
+
+export interface DatasetInfo {
+  name: string;
+  title: string;
+  description: string;
+  /** the test families whose findings dominate this dataset */
+  dominant: string[];
+  rows: number | null;
+  tables: number | null;
+  span: string | null;
+  tz: string;
+  loaded: boolean;
+}
+
+const DATASET_KEY = "sh.dataset";
+
+/** The dataset requests go to; null: the server's default. */
+export let currentDataset: string | null = new URLSearchParams(window.location.search).get("ds") ?? localStorage.getItem(DATASET_KEY);
+
+function setUrlDataset(name: string | null): URL {
+  const u = new URL(window.location.href);
+  if (name) u.searchParams.set("ds", name);
+  else u.searchParams.delete("ds");
+  return u;
+}
+
+/** Called once the list of datasets is known: drops a stale choice, and writes the one in use into the URL. */
+export function settleDataset(list: { default: string | null; datasets: DatasetInfo[] }): string | null {
+  if (currentDataset && !list.datasets.some((d) => d.name === currentDataset)) {
+    localStorage.removeItem(DATASET_KEY);
+    currentDataset = null;
+  }
+  const name = currentDataset ?? list.default;
+  if (name && list.datasets.length > 1) history.replaceState(null, "", setUrlDataset(name).toString());
+  return name;
+}
+
+/** Switch to another dataset: the page reloads on it, on the same page without a selection. */
+export function switchDataset(name: string): void {
+  localStorage.setItem(DATASET_KEY, name);
+  const u = setUrlDataset(name);
+  u.hash = (window.location.hash || "#/counts").split("?")[0];
+  window.location.assign(u.toString());
+}
+
+function fetch(input: string, init: RequestInit = {}): Promise<Response> {
+  if (!currentDataset) return window.fetch(input, init);
+  const headers = new Headers(init.headers);
+  headers.set("X-Silverhand-Dataset", currentDataset);
+  return window.fetch(input, { ...init, headers });
+}
+
 async function json<T>(r: Response): Promise<T> {
   if (!r.ok) {
     let msg = `${r.status} ${r.statusText}`;
@@ -468,6 +544,7 @@ async function json<T>(r: Response): Promise<T> {
 }
 
 export const api = {
+  datasets: () => window.fetch("/api/datasets").then((r) => json<{ default: string | null; datasets: DatasetInfo[] }>(r)),
   catalog: () => fetch("/api/catalog").then((r) => json<Catalog>(r)),
   truth: () => fetch("/api/truth").then((r) => (r.ok ? json<Truth>(r) : { anomalies: [], decoys: [] })),
   scan: () => fetch("/api/scan").then((r) => json<ScanState>(r)),
@@ -524,6 +601,7 @@ export const api = {
   calendar: () => fetch("/api/calendar").then((r) => json<CalendarPlan>(r)),
   countsFine: (table: string, day: string, step: number) =>
     fetch(`/api/counts/${encodeURIComponent(table)}/fine?day=${day}&step=${step}`).then((r) => json<FineCells>(r)),
+  countsGrain: (table: string, step: number) => fetch(`/api/counts/${encodeURIComponent(table)}/grain?step=${step}`).then((r) => json<GrainCells>(r)),
   shapes: () => fetch("/api/shapes").then((r) => json<ShapeProfile>(r)),
   loom: () => fetch("/api/loom").then((r) => json<Loom>(r)),
 };

@@ -1905,3 +1905,83 @@ svg.loom-bars {
   display: block;
   margin: 2px 0 4px;
 }
+
+/* dataset picker (header) */
+.ds-picker {
+  position: relative;
+}
+.ds-button {
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text);
+  padding: 4px 10px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+.ds-button:hover,
+.ds-button.active {
+  background: var(--bg3);
+}
+.ds-label {
+  color: var(--muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.ds-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  width: 440px;
+  max-height: 80vh;
+  overflow: auto;
+  background: #16181d;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  z-index: 50;
+  padding: 6px;
+}
+.ds-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: var(--text);
+  padding: 8px 10px;
+  cursor: pointer;
+  font: inherit;
+}
+.ds-item:hover {
+  background: var(--bg3);
+}
+.ds-item.current {
+  background: rgba(90, 162, 240, 0.1);
+}
+.ds-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+.ds-on {
+  margin-left: auto;
+  font-size: 11px;
+  color: #5aa2f0;
+}
+.ds-dom {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  margin-top: 5px;
+}
+.ds-foot {
+  padding: 8px 10px 4px;
+  border-top: 1px solid var(--line);
+  margin-top: 4px;
+}

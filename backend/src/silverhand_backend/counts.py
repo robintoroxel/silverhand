@@ -197,6 +197,29 @@ def plan(store: Store, tz: str = "UTC") -> dict[str, Any]:
     return {"top": "year" if hi - lo > 3 * 365.25 * 86_400_000 else "month", "start": lo, "end": hi, "tables": out, "strays": strays}
 
 
+def grain_cells(store: Store, t: TableInfo, tz: str, step: int) -> dict[str, Any]:
+    """Rows per `step`-minute cell of every local day of the table's span, in one go: day-major, 24·60/step cells
+    a day. Counts only (no baseline): the map look of Daily Counts draws the finest grain from the first view."""
+    if step not in FINE_STEPS:
+        raise ValueError(f"step must be one of {FINE_STEPS}")
+    lo = pd.Timestamp(t.x_min, unit="ms", tz="UTC").tz_convert(tz).tz_localize(None).normalize()
+    hi = pd.Timestamp(t.x_max, unit="ms", tz="UTC").tz_convert(tz).tz_localize(None).normalize()
+    days = (hi - lo).days + 1
+    slots = 24 * 60 // step
+    local = f"timezone('{tz}', to_timestamp(_x / 1000))"
+    df = store.df(
+        f"SELECT date_diff('day', DATE '{lo.date()}', CAST({local} AS DATE)) d, "
+        f"floor((hour({local}) * 60 + minute({local})) / {step})::INT s, count(*) n "
+        f"FROM {q(t.name)} WHERE CAST({local} AS DATE) BETWEEN DATE '{lo.date()}' AND DATE '{hi.date()}' GROUP BY 1, 2"
+    )
+    n = np.zeros(days * slots, dtype=np.int64)
+    d = df["d"].to_numpy(dtype=np.int64)
+    s = df["s"].to_numpy(dtype=np.int64)
+    ok = (d >= 0) & (d < days) & (s >= 0) & (s < slots)
+    n[d[ok] * slots + s[ok]] = df["n"].to_numpy(dtype=np.int64)[ok]
+    return {"table": t.name, "step": step, "first": str(lo.date()), "days": days, "n": n.tolist()}
+
+
 def fine_cells(store: Store, t: TableInfo, tz: str, day: str, step: int) -> dict[str, Any]:
     """Rows per `step`-minute cell of one local day, against the median of the same cell on the same weekday
     within ±WEEKS weeks (days outside the data are left out, days inside it count as 0 where empty)."""

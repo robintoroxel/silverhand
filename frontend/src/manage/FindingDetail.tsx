@@ -27,6 +27,18 @@ const TEST_HELP: Record<string, string> = {
   mix: "Watches the share of rows with this value among all rows of the column.",
   "new values": "Counts rows whose value was first seen within a day, after a two-week warm-up.",
   shape: "Counts values whose shape (A capitals, a lower case, 9 digits) the column rarely has: under 5 % of its values and seen on fewer than half of its days.",
+  "key reuse": "The column was unique over the first 30 % of the data; counts rows that repeat an earlier key with different content.",
+  "column order": "One time column came before the other in nearly every row; counts the rows where it does not.",
+  rules: "A rule learned from the data (each value of one column goes with one value of another) held almost always; counts the rows that break it.",
+  references: "Nearly every value of this column also appears in the other table's column; counts the rows whose value does not (or not yet).",
+  sequence: "Within each group, the order of states follows a few usual steps; counts rows that take a step the data almost never takes.",
+  "column swap": "Two numeric columns live in ranges that never overlap; counts rows where each value sits in the other column's range.",
+  "time precision": "Watches the share of timestamps with a given precision (whole seconds, minutes, hours, midnight).",
+  digits: "Watches the share of numbers with a given number of decimals or trailing zeros.",
+  "pile-up": "Watches the share of rows that take one single value (or text length) the column usually spreads out.",
+  "distinct values": "Watches how many different values the column has per bin, as a share of its rows.",
+  "clock shift": "Watches the hour of day the rows of one category arrive at, against all rows, per day.",
+  relation: "Watches how closely two numeric columns follow each other per day (correlation of their signed logs).",
 };
 
 interface Props {
@@ -919,6 +931,24 @@ export function metricName(f: F): string {
       return `share of far-out ${f.column}`;
     case "mix":
       return `share of ${f.column} = ${f.value}`;
+    case "time precision":
+    case "digits":
+      return `share of ${f.column} with ${f.value}`;
+    case "pile-up":
+      return `share of ${f.column} at ${f.value}`;
+    case "distinct values":
+      return `distinct ${f.column} per row`;
+    case "clock shift":
+      return `hours later than all rows${f.entities?.length ? ` (${f.entities.join(", ")})` : ""}`;
+    case "relation":
+      return `correlation of ${f.column}`;
+    case "key reuse":
+    case "column order":
+    case "rules":
+    case "references":
+    case "sequence":
+    case "column swap":
+      return `share breaking ${f.rule?.text ?? f.column}`;
     default:
       return f.column ?? f.test;
   }
@@ -1096,9 +1126,10 @@ export function Paired({ b, f }: { b: Extract<NonNullable<FindingContext["breakd
   const VW = 104;
   const bw = W - LW - VW;
   const rowH = 24;
-  const title = b.kind === "cats" ? `Values of ${f.column}` : `By ${b.column}`;
-  const sub =
-    b.kind === "cats"
+  const title = b.title ?? (b.kind === "cats" ? `Values of ${f.column}` : `By ${b.column}`);
+  const sub = b.what
+    ? b.what
+    : b.kind === "cats"
       ? "share of rows"
       : b.unit === "rows"
         ? "rows per window"
