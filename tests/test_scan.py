@@ -52,7 +52,7 @@ def _hits(f: dict, truth: dict) -> set[str]:
         ("A05", "mix", "source_system", None),  # web goes quiet for three hours
         ("A11", "new values", "country", None),  # free-text countries
         ("A15", "nulls", "humidity", "dev-04"),
-        ("A16", "spread", "power", "dev-07"),  # a frozen meter
+        ("A16", "spread", "power", "dev-07"),  # a frozen meter (pile-up on the frozen value, its spread folded in)
         ("A18", "level", "humidity", "dev-02"),  # a drifting sensor, relative to the others
         ("A07", "extremes", "amount", None),  # negative amounts
     ],
@@ -61,9 +61,12 @@ def test_finds_planted_anomaly(findings: list[dict], truth: dict, aid: str, test
     def tests(f: dict) -> set[str]:
         return {f["test"]} | {a["test"] for a in f["also"]}
 
+    def entities(f: dict) -> set[str]:
+        return set(f["entities"] or []) | {e for a in f["also"] if a["test"] == test for e in (a.get("entities") or [])}
+
     match = [
         f for f in findings
-        if aid in _hits(f, truth) and test in tests(f) and f["column"] == column and (entity is None or entity in (f["entities"] or []))
+        if aid in _hits(f, truth) and test in tests(f) and f["column"] == column and (entity is None or entity in entities(f))
     ]
     assert match, f"{aid}: no {test} finding on {column or 'rows'}"
 

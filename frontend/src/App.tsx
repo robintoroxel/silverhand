@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type Anomaly, type Catalog } from "./api";
+import { api, settleDataset, type Anomaly, type Catalog } from "./api";
+import { DatasetPicker } from "./shared/DatasetPicker";
 import { ManagePage } from "./manage/ManagePage";
 import { DailyCounts } from "./pages/DailyCounts";
 import { ValueShapes } from "./pages/ValueShapes";
@@ -8,7 +9,7 @@ import { useScan } from "./scan";
 import { findingStatus } from "./shared/findings";
 import { anomalyHash, findingHash, groupHash, navigate, parseRange } from "./links";
 
-const VERSION = "0.2.1";
+const VERSION = "0.3.0";
 
 function useHash() {
   const [hash, setHash] = useState(window.location.hash || "#/counts");
@@ -50,10 +51,23 @@ export function App() {
           }
         })
         .catch((e) => setErr(String(e.message ?? e)));
-    poll();
-    reload();
-    const t = setInterval(poll, 4000);
-    return () => clearInterval(t);
+    // a dataset remembered from an earlier visit may be gone: settle the choice before the first request
+    let t: ReturnType<typeof setInterval> | undefined;
+    let live = true;
+    api
+      .datasets()
+      .then(settleDataset)
+      .catch(() => {})
+      .finally(() => {
+        if (!live) return;
+        poll();
+        reload();
+        t = setInterval(poll, 4000);
+      });
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
   }, [reload]);
 
   const scan = useScan(catalog?.generation);
@@ -92,15 +106,7 @@ export function App() {
           </a>
         </nav>
         <span className="spacer" />
-        {catalog ? (
-          <span className="muted small">
-            <span title={catalog.tables.map((t) => `${t.database ?? "default"}.${t.schema ?? "main"}.${t.name}: ${t.rows.toLocaleString()} rows`).join("\n")}>
-              {new Set(catalog.tables.map((t) => t.database ?? "default")).size} databases · {catalog.tables.length} tables ·{" "}
-              {new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(catalog.tables.reduce((a, t) => a + t.rows, 0))} rows
-            </span>{" "}
-            · data gen {catalog.generation}
-          </span>
-        ) : null}
+        <DatasetPicker catalog={catalog} />
       </header>
       {err && !catalog ? (
         <div className="empty">

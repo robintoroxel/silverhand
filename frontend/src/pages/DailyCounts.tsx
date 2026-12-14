@@ -4,14 +4,19 @@
 // Click a day to read it, see the scan findings and count events on it, and propose an anomaly.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, ROWS_TRACK, type Anomaly, type CalendarPlan, type Catalog, type CountEvent, type Counts, type FineCells, type ScanState } from "../api";
+import { api, ROWS_TRACK, type Anomaly, type CalendarPlan, type Catalog, type CountEvent, type Counts, type FineCells, type GrainCells, type ScanState } from "../api";
 import { countCss, legendGradient, legendPos } from "../shared/countScale";
 import { fmtSeverity, STATUS_COLORS, toMarks, type Mark } from "../shared/findings";
 import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
 import { clampCam, fit, fly, prepare, useSize, zoomAt, type Box, type Camera } from "../shared/canvas";
 import { countsHash, dayOf, findingHash, fitsCounts, navigate } from "../links";
 import { fmtNum, isoNoZ } from "../format";
-import { daysIn, dayKey, fmtDay, fmtMult, hourKey, localToUtc, MONTHS, pad2, parseDay, weekday } from "./time";
+import { daysIn, dayKey, fmtDay, fmtMult, hourKey, localToUtc, MONTHS, pad2, parseDay, weekday, WEEKDAYS } from "./time";
+import "@fontsource/red-hat-display/700.css";
+import "@fontsource/red-hat-display/800.css";
+import "@fontsource/red-hat-text/400.css";
+import "@fontsource/red-hat-text/600.css";
+import "./countsMap.css";
 
 // ------------------------------------------------------------------ layout (world units)
 const D = 10; // day cell
@@ -34,6 +39,134 @@ const BG = "#0f1114";
 const EMPTY = "#1b1f24"; // a cell with no rows where none are expected
 const OUT = "#14161a"; // a day outside the data
 const OPEN = "#121418"; // behind the children of a cell that is opened up
+
+// ------------------------------------------------------------------ the map look
+// The whole canvas is the picture: every cell coloured by its rank among the cells of its level (so the whole
+// ramp is used and rhythm shows everywhere), one level coloured at a time, large faint labels for the level
+// above, findings only on request.
+const MAP_BG = "#07080c";
+const MAP_NONE = "#191b25"; // a cell with no data
+const MAP_OUT = "#0e1016"; // a day outside the data
+const MAP_NEST = 70; // px a day needs before "All tables" splits it into its tables (smaller: one blended colour)
+const DISPLAY = `"Red Hat Display", system-ui, sans-serif`;
+export const EMBER = ["#0a0614", "#2b0f4c", "#6b1d6e", "#b3325f", "#e8613a", "#f9a23f", "#fde7a0"];
+const EMBER_LUT = (() => {
+  const st = EMBER.map((h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)));
+  const out: string[] = [];
+  for (let i = 0; i < 256; i++) {
+    const x = (i / 255) * (st.length - 1);
+    const j = Math.min(st.length - 2, Math.floor(x));
+    const f = x - j;
+    out.push(`rgb(${st[j].map((v, k) => Math.round(v + (st[j + 1][k] - v) * f)).join(",")})`);
+  }
+  return out;
+})();
+const ember = (u: number) => EMBER_LUT[Math.max(0, Math.min(255, Math.floor(u * 256)))];
+const EMBER_RGB = EMBER_LUT.map((c) => c.slice(4, -1).split(",").map(Number));
+const GRAIN_NEST = 16; // px a day needs before "All tables" splits it into its tables, when the finest grain shows
+const GRAIN_HOUR = 40; // px an hour needs before it becomes a cell of its own (smaller: part of its day's picture)
+const GRAIN_FINE = 10; // px a finer cell needs before it becomes a cell of its own (smaller: part of its hour's picture)
+
+/**
+ * The finest grain of a table, for the map look: rows per cell of every day of its span, ranked among all of
+ * them. A day is drawn as one small picture, a pixel per cell: its 24 hours as 4 × 6 blocks with a pixel of gap
+ * around each, every hour a block of its finer cells (an hour-only table: a 4 × 4 block of one colour).
+ */
+interface Grain {
+  g: GrainCells;
+  step: number;
+  c: number; // cells across an hour block
+  r: number; // and down
+  slots: number; // cells a day
+  first: number; // UTC ms of the first day (calendar arithmetic, not an instant)
+  rank: (x: number) => number;
+  pics: Map<string, HTMLCanvasElement>;
+}
+const dayNum = (k: string) => {
+  const [y, m, d] = parseDay(k);
+  return Date.UTC(y, m, d) / 864e5;
+};
+function makeGrain(g: GrainCells): Grain {
+  const [c, r] = g.step === 60 ? [4, 4] : FINE_GRID[g.step];
+  return { g, step: g.step, c, r, slots: (24 * 60) / g.step, first: dayNum(g.first), rank: ranker(g.n), pics: new Map() };
+}
+/** index of the day in the grain, or -1 */
+const grainDay = (gr: Grain, k: string) => {
+  const i = dayNum(k) - gr.first;
+  return i >= 0 && i < gr.g.days ? i : -1;
+};
+const picSize = (gr: Grain) => ({ w: 4 * gr.c + 5, h: 6 * gr.r + 7 });
+/** hour h inside a day's box, on the picture's pixel grid */
+function grainHourBox(gr: Grain, b: Box, h: number): Box {
+  const { w, h: hh } = picSize(gr);
+  const ux = b.w / w;
+  const uy = b.h / hh;
+  return { x: b.x + ux * (1 + (h % 4) * (gr.c + 1)), y: b.y + uy * (1 + Math.floor(h / 4) * (gr.r + 1)), w: gr.c * ux, h: gr.r * uy };
+}
+function grainPic(gr: Grain, k: string): HTMLCanvasElement | null {
+  const di = grainDay(gr, k);
+  if (di < 0) return null;
+  let cv = gr.pics.get(k);
+  if (cv) return cv;
+  const { w, h } = picSize(gr);
+  cv = document.createElement("canvas");
+  cv.width = w;
+  cv.height = h;
+  const ctx = cv.getContext("2d")!;
+  const img = ctx.createImageData(w, h);
+  const per = 60 / gr.step; // cells an hour
+  const put = (x: number, y: number, rgb: number[]) => {
+    const o = (y * w + x) * 4;
+    img.data[o] = rgb[0];
+    img.data[o + 1] = rgb[1];
+    img.data[o + 2] = rgb[2];
+    img.data[o + 3] = 255;
+  };
+  for (let hr = 0; hr < 24; hr++) {
+    const x0 = 1 + (hr % 4) * (gr.c + 1);
+    const y0 = 1 + Math.floor(hr / 4) * (gr.r + 1);
+    for (let j = 0; j < per; j++) {
+      const rgb = EMBER_RGB[Math.max(0, Math.min(255, Math.floor(gr.rank(gr.g.n[di * gr.slots + hr * per + j]) * 256)))];
+      if (per === 1) {
+        for (let y = 0; y < gr.r; y++) for (let x = 0; x < gr.c; x++) put(x0 + x, y0 + y, rgb);
+      } else put(x0 + (j % gr.c), y0 + Math.floor(j / gr.c), rgb);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  gr.pics.set(k, cv);
+  return cv;
+}
+
+/** Rank of x among the values, 0…1 (ties share their middle rank; the lowest value is 0). */
+function ranker(values: ArrayLike<number>): (x: number) => number {
+  const a = Float64Array.from(Array.from(values).filter((v) => Number.isFinite(v))).sort();
+  const n = a.length;
+  const lower = (x: number) => {
+    let lo = 0;
+    let hi = n;
+    while (lo < hi) {
+      const m = (lo + hi) >> 1;
+      if (a[m] < x) lo = m + 1;
+      else hi = m;
+    }
+    return lo;
+  };
+  return (x: number) => {
+    if (n < 2 || !Number.isFinite(x)) return 0.5;
+    if (x <= a[0]) return 0;
+    if (x >= a[n - 1]) return 1;
+    const lo = lower(x); // values below x
+    let hi = lo;
+    while (hi < n && a[hi] === x) hi++; // values up to x
+    if (hi > lo) return (lo + hi - 1) / 2 / (n - 1);
+    return (lo - 1 + (x - a[lo - 1]) / (a[lo] - a[lo - 1])) / (n - 1);
+  };
+}
+
+type Look = "classic" | "map";
+type GrainLevel = "finest" | "coarser" | "days";
+const GRAIN_KEY = "silverhand.counts.grain";
+const LOOK_KEY = "silverhand.counts.look";
 
 interface MonthBox {
   y: number;
@@ -154,9 +287,9 @@ function hourBox(b: Box, h: number): Box {
   return { x: b.x + p + (h % 4) * (w + g), y: b.y + p + Math.floor(h / 4) * (hh + g), w, h: hh };
 }
 
-function fineBox(b: Box, j: number, step: number): Box {
+function fineBox(b: Box, j: number, step: number, gap = 0.012): Box {
   const [c, r] = FINE_GRID[step];
-  const g = b.w * 0.012;
+  const g = b.w * gap;
   const w = (b.w - (c - 1) * g) / c;
   const h = (b.h - (r - 1) * g) / r;
   return { x: b.x + (j % c) * (w + g), y: b.y + Math.floor(j / c) * (h + g), w, h };
@@ -221,6 +354,42 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   const [cam, setCam] = useState<Camera | null>(null);
   const [hover, setHover] = useState<{ n: Node; x: number; y: number } | null>(null);
   const [proposal, setProposal] = useState<Proposal | null>(null);
+  const [look, setLookState] = useState<Look>(() => (localStorage.getItem(LOOK_KEY) === "map" ? "map" : "classic"));
+  const setLook = (l: Look) => {
+    localStorage.setItem(LOOK_KEY, l);
+    setLookState(l);
+    setCam(null); // refit to the new canvas
+  };
+  const map = look === "map";
+  /** map look: colour by rank among the level's cells ("rows") or by rows ÷ usual, as the classic look does */
+  const [paint, setPaint] = useState<"rows" | "usual">("rows");
+  const [showFindings, setShowFindings] = useState(false);
+  const [panelMin, setPanelMin] = useState(false);
+  const rankColour = map && paint === "rows";
+  /**
+   * map look, rows colour: the grain drawn inside every day from the first view, per table: its finest cells,
+   * one level coarser (the default: orders 15 min instead of 5, an hour-only table its days), or days for all
+   */
+  const [grainLevel, setGrainLevelState] = useState<GrainLevel>(() => {
+    const g = localStorage.getItem(GRAIN_KEY);
+    return g === "finest" || g === "days" ? g : "coarser";
+  });
+  const setGrainLevel = (g: GrainLevel) => {
+    localStorage.setItem(GRAIN_KEY, g);
+    setGrainLevelState(g);
+  };
+  const stepFor = (t: string): number | null => {
+    const steps = plan?.tables[t]?.steps ?? [];
+    const i = grainLevel === "days" ? -1 : steps.length - 1 - (grainLevel === "coarser" ? 1 : 0);
+    return i >= 0 ? steps[i] : null;
+  };
+  const grains = useRef(new Map<string, Grain | "loading">()); // by "table|step"
+  const grainOf = (t: string): Grain | null => {
+    const step = rankColour ? stepFor(t) : null;
+    const g = step ? grains.current.get(`${t}|${step}`) : undefined;
+    return g && g !== "loading" ? g : null;
+  };
+  const nestPx = map ? (rankColour ? GRAIN_NEST : MAP_NEST) : NEST_MIN;
   const tz = plan?.tz ?? "UTC";
   const tables = useMemo(() => [...catalog.tables].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)), [catalog]);
   // "All tables": one row per database inside a day, tables in catalog order
@@ -254,6 +423,21 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       .catch((e) => setErr(String(e.message ?? e)));
   }, [catalog]);
 
+  useEffect(() => {
+    if (!rankColour || !plan) return;
+    for (const t of catalog.tables) {
+      const step = stepFor(t.name);
+      const key = `${t.name}|${step}`;
+      if (!step || grains.current.has(key)) continue;
+      grains.current.set(key, "loading");
+      api
+        .countsGrain(t.name, step)
+        .then((g) => grains.current.set(key, makeGrain(g)))
+        .catch(() => grains.current.delete(key))
+        .finally(() => setTick((x) => x + 1));
+    }
+  }, [rankColour, plan, catalog, grainLevel]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const L = useMemo(() => (plan ? layout(plan, size.w && size.h ? size.w / size.h : 2) : null), [plan, size.w > 0 && size.h > 0 ? Math.round((size.w / size.h) * 4) : 0]); // eslint-disable-line react-hooks/exhaustive-deps
   const dayByKey = useMemo(() => new Map((L?.days ?? []).map((d) => [d.key, d])), [L]);
 
@@ -269,11 +453,18 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   // first view: the whole span; a link to a day or finding flies there. The calendar can't be dragged out of
   // view: zoomed out it stays centred, zoomed in its edges stop at the canvas's edges.
   const PAD = 16;
-  const bound = (c: Camera): Camera => (L && size.w ? clampCam(c, L.bounds, { x: PAD, y: PAD, w: size.w - 2 * PAD, h: size.h - 2 * PAD }, size.w, size.h) : c);
+  // the map look's floating panel covers the left of the canvas: the calendar fits into the rest
+  const padL = map && !panelMin && size.w > 900 ? 372 : 0;
+  const bound = (c: Camera): Camera => (L && size.w ? clampCam(c, L.bounds, { x: PAD + padL, y: PAD, w: size.w - 2 * PAD - padL, h: size.h - 2 * PAD }, size.w, size.h) : c);
+  /** the whole span, in the part of the canvas the panel leaves free */
+  const whole = (): Camera => {
+    const c = fit(L!.bounds, size.w - padL, size.h);
+    return { ...c, cx: c.cx - padL / 2 / c.s };
+  };
   useEffect(() => {
-    if (L && size.w && !cam) setCam(fit(L.bounds, size.w, size.h));
+    if (L && size.w && !cam) setCam(whole());
   }, [L, size, cam]);
-  useEffect(() => setCam((c) => (c ? bound(c) : c)), [L, size.w, size.h]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setCam((c) => (c ? bound(c) : c)), [L, size.w, size.h, padL]); // eslint-disable-line react-hooks/exhaustive-deps
   const flown = useRef<string | null>(null);
   const target = findingId ? (marks.find((m) => m.f.id === findingId)?.f ?? null) : null;
   useEffect(() => {
@@ -291,7 +482,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     const vis = cam.s * D;
     if (vis > 40 && Math.abs((d.b.x - cam.cx) * cam.s) < size.w / 2 && Math.abs((d.b.y - cam.cy) * cam.s) < size.h / 2) return; // already in view
     const box = { x: d.month.x - D, y: d.month.top - HEAD, w: MW + 2 * D, h: MH + HEAD + D };
-    return fly(cam, bound(fit(box, size.w, size.h, 0.8)), setCam);
+    return fly(cam, bound(fit(box, size.w, size.h, 0.8)), setCam, map ? 550 : undefined);
   }, [L, cam, size, day, target, table, tz, dayByKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------------------------------------------------------------- values
@@ -326,6 +517,17 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   };
   /** the cell's value: rows ÷ usual (log10), null = no rows where none are expected, undefined = no data */
   const value = (n: Node): { n: number; med: number; v: number | null } | null | undefined => {
+    const gr = n.t && (n.kind === "hour" || n.kind === "fine") ? grainOf(n.t) : null;
+    if (gr) {
+      const di = grainDay(gr, n.d.key);
+      if (di < 0) return undefined;
+      const per = 60 / gr.step;
+      const at = di * gr.slots + n.hour! * per;
+      let k = 0;
+      if (n.kind === "fine") k = gr.g.n[at + n.slot!];
+      else for (let j = 0; j < per; j++) k += gr.g.n[at + j];
+      return { n: k, med: NaN, v: null };
+    }
     if (n.kind === "day" && !n.t) {
       const w = worst(n.d.key);
       return w ? { n: NaN, med: NaN, v: w.v } : null;
@@ -347,6 +549,49 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     return { n: fc.n[i], med: fc.median[i], v: fc.value[i] };
   };
 
+  // ---------------------------------------------------------------- ranks (map look)
+  // Each table's cells are ranked against that table's cells of the same level: days among its days, hours among
+  // its hours, finer cells (as rows per hour) among its hours. A day of "All tables" is the mean of its tables'
+  // ranks, re-ranked among the days, so the blend spreads over the whole ramp too.
+  const dayRank = useMemo(() => new Map(Object.entries(days).map(([t, td]) => [t, ranker(td.c.tracks[ROWS_TRACK]?.n ?? [])])), [days]);
+  const hourRanks = useRef(new WeakMap<TableHours, (x: number) => number>());
+  const hourRank = (th: TableHours) => {
+    let r = hourRanks.current.get(th);
+    if (!r) hourRanks.current.set(th, (r = ranker(th.c.tracks[ROWS_TRACK]?.n ?? [])));
+    return r;
+  };
+  const blend = useMemo(() => {
+    const raw = new Map<string, number>();
+    for (const d of L?.days ?? []) {
+      if (!d.inData) continue;
+      let s = 0;
+      let k = 0;
+      for (const t of tables) {
+        const x = dayVal(t.name, d.key);
+        const r = dayRank.get(t.name);
+        if (x && r) {
+          s += r(x.n);
+          k++;
+        }
+      }
+      if (k) raw.set(d.key, s / k);
+    }
+    const r = ranker([...raw.values()]);
+    return new Map([...raw].map(([k, v]) => [k, r(v)]));
+  }, [L, days, dayRank, tables]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** the cell's rank, 0…1; undefined: no data (yet) */
+  const rankOf = (n: Node): number | undefined => {
+    if (n.kind === "day" && !n.t) return blend.get(n.d.key);
+    const x = value(n);
+    if (!x) return undefined;
+    if (n.kind === "day" || n.kind === "table") return dayRank.get(n.t!)?.(x.n);
+    const gr = grainOf(n.t!);
+    if (gr) return n.kind === "fine" || gr.step === 60 ? gr.rank(x.n) : undefined; // an hour of finer cells is drawn as its picture
+    const th = hourData(n.t!);
+    if (!th) return undefined;
+    return hourRank(th)(n.kind === "fine" ? x.n * (60 / n.step!) : x.n);
+  };
+
   // ---------------------------------------------------------------- the nesting
   const toScreen = (b: Box): Box => (cam && size.w ? { x: (b.x - cam.cx) * cam.s + size.w / 2, y: (b.y - cam.cy) * cam.s + size.h / 2, w: b.w * cam.s, h: b.h * cam.s } : b);
   const onScreen = (s: Box) => s.x + s.w >= 0 && s.y + s.h >= 0 && s.x <= size.w && s.y <= size.h;
@@ -354,7 +599,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   const tableBox = (b: Box, t: string): Box => {
     const [r, c] = grid.pos.get(t) ?? [0, 0];
     const p = b.w * 0.05;
-    const top = b.h * 0.16;
+    const top = map ? p : b.h * 0.16; // the map look labels the day across it, faintly, instead of in a band
     const g = b.w * 0.025;
     const w = (b.w - 2 * p - (grid.cols - 1) * g) / grid.cols;
     const h = (b.h - top - p - (grid.rows - 1) * g) / grid.rows;
@@ -363,7 +608,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   /** Room for a table cell's name on top once it is wide enough to read. */
   const labelled = (s: Box) => s.w >= TABLE_LABEL;
   const body = (b: Box, s: Box): Box => {
-    if (!labelled(s)) return b;
+    if (map || !labelled(s)) return b;
     const band = Math.min(b.h * 0.18, 20 / (cam?.s ?? 1));
     return { x: b.x, y: b.y + band, w: b.w, h: b.h - band };
   };
@@ -377,6 +622,27 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     if (!L || !cam) return out;
     const inner = (t: string, d: DayBox, b: Box, parent: Node) => {
       const s = toScreen(b);
+      const gr = grainOf(t);
+      if (gr) {
+        // the finest grain: hours become cells of their own once they are big enough, finer cells after them
+        if ((s.w * gr.c) / picSize(gr).w < GRAIN_HOUR || grainDay(gr, d.key) < 0) return;
+        parent.open = true;
+        for (let h = 0; h < 24; h++) {
+          const hb = grainHourBox(gr, b, h);
+          const hs = toScreen(hb);
+          if (!onScreen(hs)) continue;
+          const hn: Node = { kind: "hour", d, t, b: hb, s: hs, hour: h };
+          out.push(hn);
+          if (gr.step === 60 || hs.w / gr.c < GRAIN_FINE) continue;
+          hn.open = true;
+          for (let j = 0; j < 60 / gr.step; j++) {
+            const fb = { x: hb.x + (j % gr.c) * (hb.w / gr.c), y: hb.y + Math.floor(j / gr.c) * (hb.h / gr.r), w: hb.w / gr.c, h: hb.h / gr.r };
+            const fs = toScreen(fb);
+            if (onScreen(fs)) out.push({ kind: "fine", d, t, b: fb, s: fs, hour: h, slot: j, step: gr.step });
+          }
+        }
+        return;
+      }
       if (s.w < HOUR_MIN || !stepsOf(t).includes(60)) return;
       const th = hourData(t);
       if (!th) {
@@ -397,7 +663,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
         if (!fc || fc === "loading") continue;
         hn.open = true;
         for (let j = 0; j < 60 / step; j++) {
-          const fb = fineBox(hb, j, step);
+          const fb = fineBox(hb, j, step, map ? 0 : undefined);
           out.push({ kind: "fine", d, t, b: fb, s: toScreen(fb), hour: h, slot: j, step });
         }
       }
@@ -409,7 +675,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       out.push(dn);
       if (!d.inData) continue;
       if (table) inner(table, d, d.b, dn);
-      else if (s.w >= NEST_MIN)
+      else if (s.w >= nestPx)
         for (const t of tables) {
           const tb = tableBox(d.b, t.name);
           const ts = toScreen(tb);
@@ -422,17 +688,134 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     return out;
   };
 
+  // ---------------------------------------------------------------- draw (map look)
+  /** The short name of a cell, written inside it once it has room. */
+  const cellName = (n: Node, long: boolean): string => {
+    const [y, m, d] = parseDay(n.d.key);
+    if (n.kind === "day") return long ? `${WEEKDAYS[weekday(y, m, d)]} ${d} ${MONTHS[m]}` : String(d);
+    if (n.kind === "table") return n.t!;
+    if (n.kind === "hour") return `${pad2(n.hour!)}:00`;
+    return `${long ? pad2(n.hour!) : ""}:${pad2(n.slot! * n.step!)}`;
+  };
+  const drawMap = (ctx: CanvasRenderingContext2D, nodes: Node[], outline: (s: Box, ms: Mark[]) => void, eventDot: (s: Box, evs: CountEvent[] | undefined) => void, marksOf: (n: Node) => Mark[]) => {
+    if (!L || !cam) return;
+    // [text, x, y, px, alpha, colour]
+    const labels: [string, number, number, number, number, string][] = [];
+    const fitText = (text: string, w: number, px: number) => Math.min(px, (w * 0.86) / (0.56 * Math.max(1, text.length)));
+    /** a label for the level above the coloured cells: large, faint, across the whole block */
+    const faint = (text: string, s: Box, colour = "255,255,255") => {
+      const px = fitText(text, s.w, Math.min(s.h * 0.32, 150));
+      if (px >= 22) labels.push([text, s.x + s.w / 2, s.y + s.h / 2, px, 0.26, colour]);
+    };
+    // only the deepest opened level gets a faint label (the level right above the coloured cells)
+    const depth = (n: Node) => (n.kind === "day" ? 0 : n.kind === "table" ? 1 : n.kind === "hour" ? 2 : 3);
+    const isOpen = (n: Node) => !!n.open || (n.kind === "day" && !n.t && n.s.w >= nestPx);
+    const deepest = Math.max(-1, ...nodes.filter(isOpen).map(depth));
+    const dayPx = cam.s * D;
+    const daysAreCells = dayPx < (table && !rankColour ? HOUR_MIN : MAP_NEST);
+    // months (and years) while the days are the cells
+    if (daysAreCells)
+      for (const m of L.months) {
+        const s = toScreen({ x: m.x, y: m.top, w: MW, h: MH });
+        if (!onScreen(s)) continue;
+        if (s.w >= 60) faint(`${MONTHS[m.m]}${s.w > 240 || m.stray ? ` ${m.y}` : ""}`, s, m.stray ? "255,183,77" : undefined);
+      }
+    if (L.years.length && dayPx * 7 < 60)
+      for (const y of L.years) {
+        const s = toScreen({ x: y.x, y: y.top, w: 4 * MW + 3 * MGAP, h: YHEAD + 3 * (MH + HEAD) + 2 * MGAP });
+        if (onScreen(s)) faint(String(y.y), s);
+      }
+    for (const n of nodes) {
+      const s = n.s;
+      if (n.kind === "day" && !n.d.inData) {
+        ctx.fillStyle = MAP_OUT;
+        ctx.fillRect(s.x, s.y, s.w, s.h);
+        continue;
+      }
+      const nested = n.kind === "day" && !n.t && s.w >= nestPx;
+      const open = isOpen(n);
+      if (open) {
+        // its children carry the colour; only a dark ground marks the block
+        ctx.fillStyle = "#0d0f15";
+        ctx.fillRect(s.x, s.y, s.w, s.h);
+        if (depth(n) === deepest) faint(cellName(n, true), s);
+      } else {
+        const gr = n.t ? grainOf(n.t) : null;
+        const pic = gr && (n.kind === "day" || n.kind === "table" || (n.kind === "hour" && gr.step < 60)) ? grainPic(gr, n.d.key) : null;
+        let fill: string;
+        if (pic && gr) {
+          // the day's picture (or the hour's block of it): smooth when shrunk, crisp cells when enlarged
+          ctx.fillStyle = "#0d0f15";
+          ctx.fillRect(s.x, s.y, s.w, s.h);
+          ctx.imageSmoothingEnabled = n.kind === "hour" ? s.w < gr.c : s.w < picSize(gr).w;
+          ctx.imageSmoothingQuality = "low";
+          if (n.kind === "hour") {
+            const h = n.hour!;
+            ctx.drawImage(pic, 1 + (h % 4) * (gr.c + 1), 1 + Math.floor(h / 4) * (gr.r + 1), gr.c, gr.r, s.x, s.y, s.w, s.h);
+          } else ctx.drawImage(pic, s.x, s.y, s.w, s.h);
+          fill = "";
+        } else if (rankColour) {
+          const u = rankOf(n);
+          fill = u === undefined ? MAP_NONE : ember(u);
+        } else {
+          const x = value(n);
+          fill = x === undefined || x === null || x.v == null ? MAP_NONE : countCss(x.v);
+        }
+        if (fill) {
+          ctx.fillStyle = fill;
+          ctx.fillRect(s.x, s.y, s.w, s.h);
+        }
+        if (s.w >= 46 && s.h >= 22) {
+          const text = cellName(n, false);
+          const px = fitText(text, s.w, Math.max(11, Math.min(26, s.w * 0.16, s.h * 0.4)));
+          if (px >= 9) labels.push([text, s.x + s.w / 2, s.y + s.h / 2, px, 0.92, "255,255,255"]);
+        }
+      }
+      if (showFindings) {
+        if (n.kind === "day" && !nested) {
+          eventDot(s, n.t ? days[n.t]?.events.get(n.d.key) : tables.flatMap((t) => days[t.name]?.events.get(n.d.key) ?? []));
+          outline(s, marksOf(n));
+        } else if (n.kind === "table") {
+          eventDot(s, days[n.t!]?.events.get(n.d.key));
+          outline(s, marksOf(n));
+        } else if (n.kind === "hour") {
+          const th = hourData(n.t!);
+          const i = th?.idx.get(`${n.d.key} ${pad2(n.hour!)}`);
+          if (th && i !== undefined) outline(s, marksOf(n).filter((m) => m.f.start < th.c.ends[i] && m.f.end > th.c.starts[i]));
+        }
+      }
+      if (n.kind === "table" && pick === n.t && day === n.d.key) {
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(s.x - 1.5, s.y - 1.5, s.w + 3, s.h + 3);
+      }
+    }
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineJoin = "round";
+    for (const [text, x, y, px, a, colour] of labels) {
+      ctx.font = `${a < 0.5 ? 800 : 700} ${px}px ${DISPLAY}`;
+      if (a > 0.5) {
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "rgba(0,0,0,0.55)";
+        ctx.strokeText(text, x, y);
+      }
+      ctx.fillStyle = `rgba(${colour},${a})`;
+      ctx.fillText(text, x, y);
+    }
+  };
+
   // ---------------------------------------------------------------- draw
   useEffect(() => {
     const c = cv.current;
     if (!c || !L || !cam || !size.w) return;
     const ctx = prepare(c, size.w, size.h);
     if (!ctx) return;
-    ctx.fillStyle = BG;
+    ctx.fillStyle = map ? MAP_BG : BG;
     ctx.fillRect(0, 0, size.w, size.h);
     ctx.textBaseline = "middle";
-    // years and months
-    for (const y of L.years) {
+    // years and months (the map look labels them across their blocks instead)
+    if (!map) for (const y of L.years) {
       const s = toScreen({ x: y.x, y: y.top, w: 4 * MW + 3 * MGAP, h: YHEAD });
       if (!onScreen(s)) continue;
       ctx.fillStyle = "#e8eaee";
@@ -440,7 +823,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       ctx.textAlign = "left";
       ctx.fillText(String(y.y), s.x, s.y + s.h / 2);
     }
-    for (const m of L.months) {
+    if (!map) for (const m of L.months) {
       const s = toScreen({ x: m.x, y: m.top - HEAD, w: MW, h: HEAD });
       if (!onScreen(s) || s.w < 30) continue;
       ctx.font = `600 ${Math.min(28, Math.max(9, s.h * 0.62))}px system-ui, sans-serif`;
@@ -480,7 +863,8 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       ctx.arc(s.x + s.w - r * 1.6, s.y + r * 1.6, r, 0, Math.PI * 2);
       ctx.fill();
     };
-    for (const n of nodes) {
+    if (map) drawMap(ctx, nodes, outline, eventDot, marksOf);
+    else for (const n of nodes) {
       const s = n.s;
       if (n.kind === "day" && !n.d.inData) {
         ctx.fillStyle = OUT;
@@ -640,7 +1024,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
             : n.kind === "hour" || n.kind === "fine"
               ? toWorldHour(n)
               : n.b;
-    fly(cam, bound(fit(box, size.w, size.h, 0.85)), setCam);
+    fly(cam, bound(fit(box, size.w, size.h, 0.85)), setCam, map ? 550 : undefined);
   };
   /** The hour cell a finer cell sits in (or the hour itself). */
   const toWorldHour = (n: Node): Box => walk().find((m) => m.kind === "hour" && m.d === n.d && m.t === n.t && m.hour === n.hour)?.b ?? n.b;
@@ -651,11 +1035,41 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       e.preventDefault();
       const r = c.getBoundingClientRect();
       const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1;
-      setCam((cm) => (cm && L ? bound(zoomAt(cm, e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * k * 0.0016), size.w, size.h, fit(L.bounds, size.w, size.h).s, 20000)) : cm));
+      setCam((cm) => (cm && L ? bound(zoomAt(cm, e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * k * 0.0016), size.w, size.h, whole().s, 20000)) : cm));
     };
     c.addEventListener("wheel", onWheel, { passive: false });
     return () => c.removeEventListener("wheel", onWheel);
-  }, [L, size]);
+  }, [L, size, padL]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // map look: zoom buttons and keys (+ − 0 and the arrows)
+  const camRef = useRef(cam);
+  camRef.current = cam;
+  const flyTo = (to: Camera) => camRef.current && fly(camRef.current, bound(to), setCam, 550);
+  const zoomBy = (f: number) => {
+    const c = camRef.current;
+    if (c && L) flyTo({ ...c, s: Math.max(whole().s, Math.min(20000, c.s * f)) });
+  };
+  const home = () => L && flyTo(whole());
+  useEffect(() => {
+    if (!map) return;
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (el.tagName === "SELECT" || el.tagName === "INPUT" || el.tagName === "TEXTAREA" || proposal) return;
+      const c = camRef.current;
+      if (!c) return;
+      if (e.key === "+" || e.key === "=") zoomBy(1.6);
+      else if (e.key === "-") zoomBy(1 / 1.6);
+      else if (e.key === "0") home();
+      else {
+        const a = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, [number, number]>)[e.key];
+        if (!a) return;
+        e.preventDefault();
+        setCam(bound({ ...c, cx: c.cx + (a[0] * size.w * 0.2) / c.s, cy: c.cy + (a[1] * size.h * 0.2) / c.s }));
+      }
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------------------------------------------------------------- panel
   const selDay = day ? dayByKey.get(day) : undefined;
@@ -679,14 +1093,135 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   const unit = (x: number) => (x === 60 ? "hours" : `${x} min`);
   const levels = !plan ? "" : [plan.top === "year" ? "years" : "months", "days", ...(table ? stepsOf(table).map(unit) : ["tables"])].join(" › ");
 
+  // map look: where the centre of the view is, and what the coloured cells are
+  let crumb = "";
+  let cellsAre = "";
+  if (map && cam && L && plan && size.w) {
+    const nodes = walk();
+    const fines = nodes.filter((n) => n.kind === "fine");
+    const shown = (table ? [table] : tables.map((t) => t.name)).map(grainOf).filter((g): g is Grain => !!g);
+    if (shown.length) {
+      // the finest grain is drawn from the first view
+      const step = Math.min(...shown.map((g) => g.step));
+      cellsAre = step === 60 ? "hours" : `${step}-minute cells`;
+    } else cellsAre = fines.length ? `${Math.min(...fines.map((n) => n.step!))}-minute cells` : nodes.some((n) => n.kind === "hour") ? "hours" : nodes.some((n) => n.kind === "table") ? "tables" : "days";
+    const c = hitAt(size.w / 2, size.h / 2);
+    if (c) {
+      const [y, m, d] = parseDay(c.d.key);
+      const parts = [`${MONTHS[m]} ${y}`];
+      if (cam.s * D >= 30) parts.push(`${WEEKDAYS[weekday(y, m, d)]} ${d}`);
+      if (c.t && !table) parts.push(c.t);
+      if (c.kind === "hour" || c.kind === "fine") parts.push(`${pad2(c.hour!)}:00`);
+      if (c.kind === "fine") parts.push(`:${pad2(c.slot! * c.step!)}`);
+      crumb = parts.join(" › ");
+    } else {
+      const [y0, m0] = parseDay(dayOf(plan.start, tz));
+      const [y1, m1] = parseDay(dayOf(plan.end, tz));
+      crumb = `${MONTHS[m0]} ${y0} – ${MONTHS[m1]} ${y1}`;
+    }
+  }
+  const rankFor = (n: Node): { u: number; of: string } | undefined => {
+    if (!rankColour) return undefined;
+    const u = rankOf(n);
+    if (u === undefined) return undefined;
+    const gr = n.t ? grainOf(n.t) : null;
+    const of = !n.t ? "days, all tables blended" : n.kind === "hour" ? `${n.t}'s hours` : n.kind === "fine" ? (gr ? `${n.t}'s ${n.step}-minute cells` : `${n.t}'s hours (as rows per hour)`) : `${n.t}'s days`;
+    return { u, of };
+  };
+
   return (
-    <div className="page-canvas">
+    <div className={`page-canvas${map ? " map" : ""}`}>
       <div className="canvas-wrap" ref={setWrap}>
         <canvas ref={cv} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => setHover(null)} onDoubleClick={onDouble} />
         {!plan || !Object.keys(days).length ? <div className="canvas-note">Counting rows per day…</div> : null}
-        {hover ? <Tip n={hover.n} x={hover.x} y={hover.y} w={size.w} tables={tables.map((t) => t.name)} dayVal={dayVal} value={value} /> : null}
+        {hover ? <Tip n={hover.n} x={hover.x} y={hover.y} w={size.w} tables={tables.map((t) => t.name)} dayVal={dayVal} value={value} rank={rankFor(hover.n)} /> : null}
+        {map && crumb ? (
+          <div className="map-crumb">
+            {crumb}
+            <small>cells are {cellsAre}</small>
+          </div>
+        ) : null}
       </div>
-      <aside className="side">
+      <aside className={map ? `side map-panel${panelMin ? " min" : ""}` : "side"}>
+        {map ? (
+          <div className="map-head">
+            <h1>Daily Counts</h1>
+            <button type="button" onClick={() => setPanelMin(!panelMin)}>
+              {panelMin ? "Show" : "Hide"}
+            </button>
+          </div>
+        ) : null}
+        <div className="look-switch">
+          <button type="button" aria-pressed={!map} onClick={() => setLook("classic")}>
+            Classic
+          </button>
+          <button type="button" aria-pressed={map} onClick={() => setLook("map")}>
+            Map
+          </button>
+        </div>
+        {map ? (
+          <>
+            <div className="map-lab">Colour</div>
+            <div className="map-seg">
+              <button type="button" aria-pressed={paint === "rows"} onClick={() => setPaint("rows")}>
+                Rows
+              </button>
+              <button type="button" aria-pressed={paint === "usual"} onClick={() => setPaint("usual")}>
+                × usual
+              </button>
+            </div>
+            {paint === "rows" ? (
+              <>
+                <div className="legend-bar" style={{ background: `linear-gradient(90deg, ${EMBER.join(", ")})` }} />
+                <div className="map-ends">
+                  <span>fewest rows</span>
+                  <span>most</span>
+                </div>
+                <p className="muted small">Each cell is ranked among the cells of its level: a table's days among its days, its hours among its hours. A day of all tables blends their ranks.</p>
+              </>
+            ) : null}
+            {paint === "rows" ? (
+              <>
+                <div className="map-lab">Grain inside each day</div>
+                <div className="map-seg three">
+                  {(
+                    [
+                      ["finest", "Finest"],
+                      ["coarser", "One coarser"],
+                      ["days", "Days"],
+                    ] as [GrainLevel, string][]
+                  ).map(([g, name]) => (
+                    <button key={g} type="button" aria-pressed={grainLevel === g} onClick={() => setGrainLevel(g)}>
+                      {name}
+                    </button>
+                  ))}
+                </div>
+                <p className="muted small">
+                  {tables
+                    .map((t) => {
+                      const st = stepFor(t.name);
+                      return `${t.name} ${st === null ? "days" : st === 60 ? "hours" : `${st} min`}`;
+                    })
+                    .join(" · ")}
+                </p>
+              </>
+            ) : null}
+            <label className="map-check">
+              <input type="checkbox" checked={showFindings} onChange={(e) => setShowFindings(e.target.checked)} /> Findings and count events on the map
+            </label>
+            <div className="map-bar">
+              <button type="button" onClick={() => zoomBy(2.5)}>
+                Zoom in
+              </button>
+              <button type="button" onClick={() => zoomBy(1 / 2.5)}>
+                Zoom out
+              </button>
+              <button type="button" onClick={home}>
+                Whole span
+              </button>
+            </div>
+          </>
+        ) : null}
         <label className="side-row">
           <span className="muted small">Table</span>
           <select value={table ?? ""} onChange={(e) => navigate(countsHash({ table: e.target.value || null, day }), true)}>
@@ -698,6 +1233,9 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
             ))}
           </select>
         </label>
+        {(() => {
+          const about = (
+            <>
         <p className="muted small">
           Levels: <b>{levels}</b>
           {table && plan ? (
@@ -728,6 +1266,17 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
           Rows per cell ÷ the median of the same weekday (and hour) in the weeks around it. Cyan: nothing arrived. <span className="dot" style={{ background: "#ff9800" }} /> spike or{" "}
           <span className="dot" style={{ background: "#00e5ff" }} /> gap by the count rule; outline: a scan finding on row counts, in its status colour. Months behind a dashed line hold rows far outside their table's span (placeholder timestamps such as 1970-01-01), pulled in close. Scroll to zoom, drag to pan, double-click to dive, click a day to read it.
         </p>
+            </>
+          );
+          return map ? (
+            <details className="map-about">
+              <summary>How to read it</summary>
+              {about}
+            </details>
+          ) : (
+            about
+          );
+        })()}
         {selDay ? (
           <section className="side-sel">
             <h3>{fmtDay(selDay.key)}</h3>
@@ -907,7 +1456,7 @@ function FindingList({ title, marks, tz, hl, onPick, empty }: { title: string; m
   );
 }
 
-function Tip({ n, x, y, w, tables, dayVal, value }: { n: Node; x: number; y: number; w: number; tables: string[]; dayVal: (t: string, k: string) => { n: number; med: number; v: number | null } | null; value: (n: Node) => { n: number; med: number; v: number | null } | null | undefined }) {
+function Tip({ n, x, y, w, tables, dayVal, value, rank }: { n: Node; x: number; y: number; w: number; tables: string[]; dayVal: (t: string, k: string) => { n: number; med: number; v: number | null } | null; value: (n: Node) => { n: number; med: number; v: number | null } | null | undefined; rank?: { u: number; of: string } }) {
   let head = fmtDay(n.d.key);
   if (n.kind === "hour") head += ` ${pad2(n.hour!)}:00`;
   if (n.kind === "fine") head += ` ${pad2(n.hour!)}:${pad2(n.slot! * n.step!)} (+${n.step} min)`;
@@ -923,11 +1472,16 @@ function Tip({ n, x, y, w, tables, dayVal, value }: { n: Node; x: number; y: num
   return (
     <div className="tip" style={{ left: Math.min(x + 14, w - 290), top: y + 14 }}>
       <b>{head}</b>
+      {rank ? (
+        <div className="muted">
+          busier than {Math.round(rank.u * 100)} % of {rank.of}
+        </div>
+      ) : null}
       {rows.map(([t, k, med, v]) => (
         <div key={t} className="tip-row">
           <span>{t}</span>
           <span>
-            {fmtNum(k)} rows · usual ~{fmtNum(med)}{" "}
+            {fmtNum(k)} rows{Number.isFinite(med) ? ` · usual ~${fmtNum(med)}` : ""}{" "}
             {v != null ? (
               <span className="mult" style={{ background: countCss(v) }}>
                 {fmtMult(k / Math.max(med, 1))}

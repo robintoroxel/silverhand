@@ -15,6 +15,23 @@ previous six weeks (the next six while there is not enough history yet).
   new values  rows with category values never seen before        (free text, new codes)
   shape       values in a shape the column rarely has             (format switches, sentinels, free text)
 
+Rules the data keeps, learned from the data (rules.py), tested as the share of rows that break them:
+  key reuse       a value of a once-unique column again, with other content     (restarted counters, replays)
+  column order    a > b for two time columns that otherwise keep a ≤ b          (swapped or truncated times)
+  rules           A goes with two values of B at the same time                  (stale lookups, reused codes)
+  references      a value of X that is not (yet) a value of Y                  (orphans, feeds out of step)
+  sequence        a step between values of S that the rows of a G never take    (re-scans, skipped steps)
+  column swap     a row whose two far-apart columns look like each other's      (swapped fields)
+  time precision  the share of times at whole seconds, minutes … midnight       (lost milliseconds, dates)
+  digits          the share of numbers with 0, 1, 2 … decimals, whole tens …    (rounding, unit changes)
+And, without a rule:
+  pile-up         the share of a column's single most common value (or text length) in a bin  (defaults,
+                  overflow, truncation)
+  distinct values distinct values per row in a bin                              (one id for all, one per row)
+  clock shift     a category's mean hour of day, against all rows (per day)     (time zones, clocks)
+  relation        how closely two related number columns follow each other (per day, also per category)
+The gap b − a between two ordered time columns is a column of its own for extremes, level and spread.
+
 Where a table has an entity column (a categorical that splits it evenly: devices, sensors) rows, nulls,
 level and spread also run per entity, level relative to the other entities so that what moves all of them
 together (weather) cancels out.
@@ -43,9 +60,10 @@ import numpy as np
 import pandas as pd
 from scipy.stats import poisson
 
+from . import rules as rules_mod
 from . import shapes as shapes_mod
 from .classify import entity_column
-from .store import Store, TableInfo, q
+from .store import ColumnInfo, Store, TableInfo, q
 
 HOUR_MS = 3_600_000
 DAY_MS = 86_400_000
@@ -57,19 +75,34 @@ TOP_CATS = 12
 DISCRETE_MAX = 12
 MERGE_IOU = 0.3  # findings merge (across entities, across tests on a column) when their times overlap this much
 NEW_WARMUP_DAYS = 14
+ROUTINE_BLOCK_DAYS = 28  # a column whose values are replaced all the time (versions, releases): new values
+ROUTINE_MIN_BLOCKS = 12  # in at least ROUTINE_SHARE of its 4-week blocks, over a year or more
+ROUTINE_SHARE = 0.75
+TRANSIENT_LIFE = 0.7  # in such a column, a value alive for less than this share of the span has no usual mix
 LEVEL_MIN_ROWS = 8
+SPREAD_MIN_ROWS = 25  # an IQR of a dozen values wanders by a factor of several on its own
 Z_COUNT = 5.0  # |obs − exp| in units of the series' own (overdispersed) noise
 MIN_EXCESS = 5  # rows more (or fewer) than expected before a count test may fire
 
 # minimum severity per test (× normal)
-MIN_SEV = {"rows": 3.0, "duplicates": 5.0, "nulls": 4.0, "extremes": 4.0, "level": 8.0, "spread": 3.0, "mix": 3.0, "new values": 5.0, "shape": 4.0}
+MIN_SEV = {"rows": 3.0, "duplicates": 5.0, "nulls": 4.0, "extremes": 4.0, "level": 8.0, "spread": 3.0, "mix": 3.0, "new values": 5.0, "shape": 4.0,
+           "key reuse": 5.0, "column order": 5.0, "rules": 5.0, "references": 5.0, "sequence": 5.0, "column swap": 5.0,
+           "time precision": 4.0, "digits": 3.0, "pile-up": 3.0, "distinct values": 3.0, "clock shift": 8.0, "relation": 3.0}
 SPREAD_Z = 6.0
 
 TEST_LABEL = {
     "rows": "row count", "duplicates": "duplicate rows", "nulls": "null share", "extremes": "extreme values",
     "level": "level shift", "spread": "spread change", "mix": "category mix", "new values": "new values",
-    "shape": "format shape",
+    "shape": "format shape", "key reuse": "key reuse", "column order": "column order", "rules": "rule break",
+    "references": "references", "sequence": "sequence", "column swap": "column swap", "time precision": "time precision",
+    "digits": "digits", "pile-up": "pile-up", "distinct values": "distinct values", "clock shift": "clock shift",
+    "relation": "relation",
 }
+# the tests that judge a day at a time, whatever the table's bins: their findings span whole days
+DAY_TESTS = ("clock shift", "relation")
+RELATION_MIN_ROWS = 30
+CLOCK_MIN_ROWS = 200
+CLOCK_MIN_HOURS = 1.5
 
 
 # ------------------------------------------------------------------ helpers
@@ -145,9 +178,9 @@ class Grid:
         return out
 
 
-def _grid(store: Store, t: TableInfo, tz: str) -> tuple[Grid, str]:
+def _grid(store: Store, t: TableInfo, tz: str, grain: str | None = None) -> tuple[Grid, str]:
     hours = max((t.x_max - t.x_min) / HOUR_MS, 1.0)
-    grain = "hour" if t.rows / hours >= HOURLY_MIN else "day"
+    grain = grain or ("hour" if t.rows / hours >= HOURLY_MIN else "day")
     bin_sql = f"date_trunc('{grain}', timezone('{tz}', to_timestamp(_x / 1000)))"
     # the table's span, not its min and max: stray placeholder timestamps (1970, 1900) would stretch the grid
     r = store.df(f"SELECT min({bin_sql}) lo, max({bin_sql}) hi FROM {q(t.name)} WHERE _x >= {t.x_min!r} AND _x <= {t.x_max!r}").iloc[0]
@@ -195,6 +228,27 @@ class Hit:
     n: np.ndarray | None = None
     value: str | None = None  # category for mix
     extra: dict[str, np.ndarray] = field(default_factory=dict)
+    ecol: str | None = None  # the column `entity` is a value of (default: the table's entity column)
+    info: dict[str, Any] = field(default_factory=dict)  # carried into the finding: rule, expr, log, grid
+
+
+def _expand(h: Hit, gd: Grid, g: Grid) -> Hit:
+    """A day-grid hit on the table's own grid: every hour of a day takes the day's verdict."""
+    if g.grain == gd.grain:
+        return h
+    idx = gd.local.get_indexer(g.local.normalize())
+    ok = idx >= 0
+
+    def ex(a: np.ndarray | None, fill: Any) -> np.ndarray | None:
+        if a is None:
+            return None
+        out = np.full(len(g.local), fill, dtype=a.dtype if a.dtype != bool else bool)
+        out[ok] = a[idx[ok]]
+        return out
+
+    return Hit(h.test, h.column, h.entity, ex(h.sev, 1.0), ex(h.flag, False), ex(h.direction, 0.0), obs=ex(h.obs, np.nan),
+               exp=ex(h.exp, np.nan), n=ex(h.n, 0.0), value=h.value, extra={k: ex(v, np.nan) for k, v in h.extra.items()},
+               ecol=h.ecol, info=h.info)
 
 
 def _hyst(strong: np.ndarray, weak: np.ndarray) -> np.ndarray:
@@ -216,8 +270,23 @@ def _hyst(strong: np.ndarray, weak: np.ndarray) -> np.ndarray:
     return out
 
 
+def _overdispersion(v: np.ndarray, trim: bool = False) -> float:
+    """How much more than Poisson a count series wanders, from its standardized deviations `v`: the larger of the
+    median absolute deviation and the 90th percentile (heavy tails: weather moves a share for days). With `trim`
+    (series that are near zero almost always: breaks of a rule the data keeps) the percentile is taken over the
+    bins within six robust standard deviations, so a fault that fills a fifth of the bins does not raise its own bar."""
+    if len(v) < 20:
+        return 1.0
+    a = np.abs(v - np.median(v))
+    s = 1.4826 * float(np.median(a))
+    core = a[a <= 6 * s] if trim and s > 0 else a
+    q90 = float(np.quantile(core, 0.9)) if len(core) >= 10 else float(np.quantile(a, 0.9))
+    return max(1.0, s**2, (q90 / 1.645) ** 2)
+
+
 def _count_test(test: str, obs: np.ndarray, exp: np.ndarray, *, column=None, entity=None, up=True, down=False,
-                n=None, value=None, valid=None, alt: list[np.ndarray] | None = None, raw: np.ndarray | None = None) -> Hit:
+                n=None, value=None, valid=None, alt: list[np.ndarray] | None = None, raw: np.ndarray | None = None, period: int = 7,
+                trim: bool = False) -> Hit:
     """Count test; `alt` are other plausible expectations (same day of the month): a bin that one of them
     explains is not flagged, and the closest one is the expectation."""
     obs = np.nan_to_num(obs)
@@ -232,12 +301,7 @@ def _count_test(test: str, obs: np.ndarray, exp: np.ndarray, *, column=None, ent
     valid = np.ones(len(obs), bool) if valid is None else valid
     # overdispersion: real counts wander more than Poisson (weather, campaigns); measured on the series itself
     d = (obs - exp) / np.sqrt(exp + 1)
-    v = d[valid & (exp >= 1)]
-    if len(v) >= 20:
-        a = np.abs(v - np.median(v))
-        phi = max(1.0, (1.4826 * float(np.median(a))) ** 2, (float(np.quantile(a, 0.9)) / 1.645) ** 2)
-    else:
-        phi = 1.0
+    phi = _overdispersion(d[valid & (exp >= 1)], trim)
     z = np.abs(obs - exp) / np.sqrt(phi * (exp + 1))
     lo = max(1.5, MIN_SEV[test] / 2)
     for on, dsev, pval, excess, sign in (
@@ -247,6 +311,18 @@ def _count_test(test: str, obs: np.ndarray, exp: np.ndarray, *, column=None, ent
         if not on:
             continue
         strong = valid & (z >= Z_COUNT) & (dsev >= MIN_SEV[test]) & (pval() < P_MAX) & (excess >= MIN_EXCESS)
+        # evidence adds up over neighbouring bins: three weeks of 20 rows a day, each day 3× usual, is no accident
+        # though no single day passes. A window passes the same gates on its sums; its bins must lean the same way.
+        lean = valid & (dsev >= lo) & (excess >= 1)
+        for w in _count_windows(len(obs), period):
+            O, E = _rsum(np.where(valid, obs, 0), w), _rsum(np.where(valid, exp, 0), w)
+            wsev = (O + 1) / (E + 1) if sign > 0 else (E + 1) / (O + 1)
+            # neighbouring bins wander together (weather, campaigns): the window's own overdispersion
+            wphi = max(phi, _overdispersion(((O - E) / np.sqrt(E + w))[_rsum(valid, w) >= w], trim))
+            wz = np.abs(O - E) / np.sqrt(wphi * (E + w))
+            wp = poisson.sf(O - 1, np.maximum(E, 1e-9)) if sign > 0 else poisson.cdf(O, np.maximum(E, 1e-9))
+            ws = (wz >= Z_COUNT) & (wsev >= MIN_SEV[test]) & (wp < P_MAX) & ((O - E) * sign >= MIN_EXCESS) & (_rsum(lean, w) >= 0.6 * w)
+            strong |= (_rsum(ws, w) > 0) & lean
         if not strong.any():
             continue
         f = _hyst(strong, valid & (z >= Z_COUNT / 2) & (dsev >= lo) & (excess >= 1))
@@ -259,12 +335,22 @@ def _count_test(test: str, obs: np.ndarray, exp: np.ndarray, *, column=None, ent
     return h
 
 
+def _count_windows(n: int, period: int) -> list[int]:
+    """Odd window lengths for count evidence: 3 and 7 days (day bins), 5 and 25 hours (hour bins)."""
+    return [w for w in ((5, 25) if period >= 168 else (3, 7)) if w < n // 3]
+
+
+def _rsum(x: np.ndarray, w: int) -> np.ndarray:
+    """Centered sum over w bins (w odd), the edges summing what they have."""
+    return np.convolve(np.asarray(x, float), np.ones(w), mode="same")
+
+
 def _rate_test(test: str, obs: np.ndarray, total: np.ndarray, period: int, floor_frac: float = 0.25, floor_abs: float = 0.0, **kw: Any) -> Hit:
     """Count test on a share of `total`: the expectation is floored (so a value that is usually absent does not
     make every single row look infinitely unusual), but the words quote the earlier weeks as they were (`raw`)."""
     with np.errstate(invalid="ignore", divide="ignore"):
         raw = total * _baseline(np.where(total > 0, obs / total, np.nan), period)
-    return _count_test(test, obs, _rate_exp(obs, total, period, floor_frac, floor_abs), raw=raw, **kw)
+    return _count_test(test, obs, _rate_exp(obs, total, period, floor_frac, floor_abs), raw=raw, period=period, **kw)
 
 
 def _rate_exp(obs: np.ndarray, n: np.ndarray, period: int, floor_frac: float = 0.25, floor_abs: float = 0.0) -> np.ndarray:
@@ -322,7 +408,7 @@ def _level_test(med: np.ndarray, n: np.ndarray, period: int, *, column, entity=N
 
 def _spread_test(iqr: np.ndarray, n: np.ndarray, period: int, eps: float, *, column, entity=None) -> Hit:
     """IQR ratio to the usual IQR; flagged when the ratio is large and large for this series."""
-    ok = n >= LEVEL_MIN_ROWS
+    ok = n >= SPREAD_MIN_ROWS
     iqr = np.where(ok, iqr, np.nan)
     base = _baseline(iqr, period)
     with np.errstate(invalid="ignore", divide="ignore"):
@@ -375,10 +461,11 @@ class TableScan:
 
     # --- tests
     def rows(self) -> list[Hit]:
-        hits = [_count_test("rows", self.n, self._count_exp(self.n), up=True, down=True, alt=self.g.monthly(self.n))]
+        p = self.g.period
+        hits = [_count_test("rows", self.n, self._count_exp(self.n), up=True, down=True, alt=self.g.monthly(self.n), period=p)]
         if self.entity:
             for k, n in self.ent_n().items():
-                hits.append(_count_test("rows", n, self._count_exp(n), up=True, down=True, entity=k))
+                hits.append(_count_test("rows", n, self._count_exp(n), up=True, down=True, entity=k, period=p))
         return hits
 
     def duplicates(self) -> list[Hit]:
@@ -409,8 +496,16 @@ class TableScan:
         k = self.store.df(f"SELECT count(*) k FROM {q(self.t.name)} WHERE {cq} IS NOT NULL GROUP BY {cq} ORDER BY 1 DESC")["k"].to_numpy(float)
         return len(k) > 0 and k[:DISCRETE_MAX].sum() >= 0.99 * k.sum()
 
-    def numeric(self, c, level: bool = True) -> list[Hit]:
-        cq = q(c.name)
+    def numeric(self, c, level: bool = True, expr: str | None = None) -> list[Hit]:
+        """Extremes, level and spread of a column, or of `expr` (a derived column, such as the gap b − a)."""
+        hits = self._numeric(c, level, expr)
+        if expr:
+            for h in hits:
+                h.info = {"expr": expr, "log": bool(c.log)}
+        return hits
+
+    def _numeric(self, c, level: bool, expr: str | None) -> list[Hit]:
+        cq = expr or q(c.name)
         v = _slog(cq) if c.log else cq
         p25, p75 = self.store.df(f"SELECT quantile_cont({v}, 0.25) a, quantile_cont({v}, 0.75) b FROM {q(self.t.name)}").iloc[0]
         if pd.isna(p25):
@@ -443,14 +538,38 @@ class TableScan:
                 f"quantile_cont({v}, 0.75) - quantile_cont({v}, 0.25) iqr FROM {self.base} WHERE {e} IS NOT NULL GROUP BY 1, 2"
             )
             per = {ent: _series(self.g, d, ["nn", "m", "iqr"]) for ent, d in df.groupby("ent")}
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", RuntimeWarning)
-                peers = np.nanmedian(np.vstack([p["m"] for p in per.values()]), axis=0)
-            for ent, p in per.items():
+            ms = np.vstack([p["m"] for p in per.values()])
+            for i, (ent, p) in enumerate(per.items()):
+                # against the OTHER entities: with few entities a median that includes the entity itself is
+                # often the entity, its deviation exactly 0, its scale nil and every other hour "huge"
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", RuntimeWarning)
+                    peers = np.nanmedian(np.delete(ms, i, axis=0), axis=0) if len(ms) > 1 else np.zeros(ms.shape[1])
                 nn = np.nan_to_num(p["nn"])
                 hits.append(_level_test(p["m"] - peers, nn, self.g.period, column=c.name, entity=ent))
                 hits.append(_spread_test(p["iqr"], nn, self.g.period, 0.1 * iqr, column=c.name, entity=ent))
         return hits
+
+    def lifetimes(self, c) -> pd.DataFrame:
+        """Per value of c: when it was first and last seen (ms)."""
+        cq = q(c.name)
+        return self.store.df(f"SELECT {cq}::VARCHAR v, min(_x) f, max(_x) l FROM {q(self.t.name)} WHERE {cq} IS NOT NULL "
+                             f"AND _x >= {self.t.x_min!r} AND _x <= {self.t.x_max!r} GROUP BY 1")
+
+    def routine_new(self, c) -> bool:
+        """Whether new values are routine in c: values first seen in most 4-week blocks after the warm-up, over a
+        year or more. Nothing about meaning: a column of release versions shows it, a column of countries not."""
+        if not hasattr(self, "_routine"):
+            self._routine: dict[str, bool] = {}
+        if c.name not in self._routine:
+            lt = self.lifetimes(c)
+            block = ROUTINE_BLOCK_DAYS * DAY_MS
+            start = self.t.x_min + NEW_WARMUP_DAYS * DAY_MS
+            nb = int((self.t.x_max - start) // block)
+            first = lt["f"].to_numpy(float)
+            hit = {int((f - start) // block) for f in first if f >= start and (f - start) // block < nb}
+            self._routine[c.name] = nb >= ROUTINE_MIN_BLOCKS and len(hit) >= ROUTINE_SHARE * nb
+        return self._routine[c.name]
 
     def mix(self, c) -> list[Hit]:
         cq = q(c.name)
@@ -459,6 +578,10 @@ class TableScan:
             return []
         top = df.groupby("v")["k"].sum().sort_values(ascending=False)
         vals = list(top.index[:TOP_CATS])
+        if c.kind == "categorical" and self.routine_new(c):
+            lt = self.lifetimes(c).set_index("v")
+            span = max(self.t.x_max - self.t.x_min, 1)
+            vals = [v for v in vals if v in lt.index and (lt.at[v, "l"] - lt.at[v, "f"]) >= TRANSIENT_LIFE * span]
         nn = _series(self.g, df.groupby("bin", as_index=False)["k"].sum(), ["k"], fill=0)["k"]
         hits = []
         if c.kind == "boolean":
@@ -466,12 +589,14 @@ class TableScan:
         for val in vals:
             k = _series(self.g, df[df["v"] == val], ["k"], fill=0)["k"]
             hits.append(_rate_test("mix", k, nn, self.g.period, floor_frac=0.25, floor_abs=1e-4, column=c.name, up=True, down=True, n=nn, value=val, valid=nn > 0))
-        if c.kind == "categorical" and len(top) > TOP_CATS:
+        if c.kind == "categorical" and len(top) > TOP_CATS and not self.routine_new(c):
             k = nn - sum(_series(self.g, df[df["v"] == v], ["k"], fill=0)["k"] for v in vals)
             hits.append(_rate_test("mix", k, nn, self.g.period, column=c.name, up=True, down=False, n=nn, value="(other values)", valid=nn > 0))
         return hits
 
     def new_values(self, c) -> list[Hit]:
+        if self.routine_new(c):
+            return []
         cq = q(c.name)
         warm = self.g.local[0] + pd.Timedelta(days=NEW_WARMUP_DAYS)
         df = self.store.df(
@@ -505,6 +630,119 @@ class TableScan:
             hit.extra.update({"shape": shp, "example": ex, "shape_n": cnt})
         return [hit]
 
+    # --- rule tests (rules.py): the share of rows that break a rule the data otherwise keeps
+    def rule_tests(self, rules: list[rules_mod.Rule]) -> list[Hit]:
+        if not rules:
+            return []
+        sel = []
+        for i, r in enumerate(rules):
+            c = rules_mod.cond_sql(self.store, r)
+            sel.append(f"count(*) FILTER (WHERE {r.applies}) n{i}, count(*) FILTER (WHERE ({r.applies}) AND {c}) k{i}")
+        df = self.store.df(f"SELECT bin, {', '.join(sel)} FROM {self.base} GROUP BY 1")
+        hits = []
+        for i, r in enumerate(rules):
+            s = _series(self.g, df, [f"n{i}", f"k{i}"], fill=0)
+            n, k = s[f"n{i}"], s[f"k{i}"]
+            with np.errstate(invalid="ignore", divide="ignore"):
+                alt = [n * m for m in self.g.monthly(np.where(n > 0, k / n, np.nan))]  # month-end batches are habits
+            h = _rate_test(r.test, k, n, self.g.period, floor_frac=0.25, floor_abs=1e-4, column=r.column, up=r.up, down=r.down,
+                           n=n, value=r.value, valid=n > 0, alt=alt, trim=r.test not in ("time precision", "digits"))
+            h.info = {"rule": r.to_json()}
+            hits.append(h)
+        return hits
+
+    def family(self, learner) -> list[Hit]:
+        return self.rule_tests(learner(self.store, self.t))
+
+    def orders(self) -> list[Hit]:
+        """Column order, and the gap b − a of each ordered pair as a column of its own (log scale)."""
+        hits = self.family(rules_mod.column_order)
+        for a, b, _ in rules_mod.order_pairs(self.store, self.t):
+            col = ColumnInfo(name=f"{b} − {a}", kind="numeric", log=True)
+            e = rules_mod.gap_expr(a, b)
+            # a gap with a handful of values (sessions of 90, 120 or 180 minutes): its median jumps between them
+            k = self.store.df(f"SELECT count(*) k FROM {q(self.t.name)} WHERE {e} IS NOT NULL GROUP BY {e} ORDER BY 1 DESC LIMIT {DISCRETE_MAX + 1}")["k"].to_numpy(float)
+            tot = float(self.store.df(f"SELECT count({e}) n FROM {q(self.t.name)}")["n"].iloc[0])
+            hits.extend(self.numeric(col, level=not (len(k) and k[:DISCRETE_MAX].sum() >= 0.99 * tot), expr=e))
+        return hits
+
+    def pile_up(self, c) -> list[Hit]:
+        """The share of the bin's single most common value (text: most common length)."""
+        cq = q(c.name)
+        text = c.kind == "categorical"
+        e = f"length({cq})" if text else cq
+        df = self.store.df(
+            f"SELECT bin, max(k) k, sum(k) nn, arg_max(v, k)::VARCHAR top FROM "
+            f"(SELECT bin, {e} v, count(*) k FROM {self.base} WHERE {cq} IS NOT NULL GROUP BY 1, 2) GROUP BY 1"
+        )
+        s = _series(self.g, df, ["k", "nn"], fill=0)
+        h = _rate_test("pile-up", s["k"], s["nn"], self.g.period, floor_abs=1e-4, column=c.name, n=s["nn"], valid=s["nn"] > 0, trim=True)
+        top = np.full(len(self.g.local), None, dtype=object)
+        ix = self.g.index(df["bin"])
+        top[ix[ix >= 0]] = df["top"].to_numpy()[ix >= 0]
+        h.extra["top"] = top
+        h.info = {"pile": "length" if text else "value", "pile_expr": e}
+        return [h]
+
+    def distinct(self, c) -> list[Hit]:
+        cq = q(c.name)
+        df = self.store.df(f"SELECT bin, count(DISTINCT {cq}) d, count({cq}) nn FROM {self.base} GROUP BY 1")
+        s = _series(self.g, df, ["d", "nn"], fill=0)
+        return [_rate_test("distinct values", s["d"], s["nn"], self.g.period, column=c.name, up=True, down=True, n=s["nn"], valid=s["nn"] > 0)]
+
+    def day_grid(self) -> tuple[Grid, str]:
+        if not hasattr(self, "_gd"):
+            self._gd = _grid(self.store, self.t, self.tz, "day") if self.g.grain != "day" else (self.g, self.bin_sql)
+        return self._gd
+
+    def clock(self, split: str) -> list[Hit]:
+        """Per value of `split`, per day: how many hours later in the day its rows sit than all rows (circular
+        means), against the same weekday in earlier weeks, in units of its own day-to-day wobble."""
+        gd, bsql = self.day_grid()
+        df = self.store.df(clock_sql(self.t, self.tz, bsql, split))
+        if df.empty:
+            return []
+        hits = []
+        for v, _ in df[df["v"].notna()].groupby("v"):
+            off, n = clock_offsets(gd, df, v)
+            dev = _wrap_hours(off - _circ_baseline(off, gd.period))
+            scale = max(_scale(dev), 0.25)
+            z = np.nan_to_num(np.abs(dev) / scale)
+            adev = np.nan_to_num(np.abs(dev))
+            strong = (z >= MIN_SEV["clock shift"]) & (adev >= CLOCK_MIN_HOURS)
+            flag = _hyst(strong, (z >= MIN_SEV["clock shift"] / 2) & (adev >= CLOCK_MIN_HOURS / 2))
+            h = Hit("clock shift", self.t.x, str(v), np.maximum(z, 1), _trim(flag), np.sign(np.nan_to_num(dev)), n=n,
+                    extra={"dev": np.nan_to_num(dev)}, ecol=split, info={"grid": "day"})
+            hits.append(_expand(h, gd, self.g))
+        return hits
+
+    def relation(self, a: str, b: str, sign: float, split: str | None) -> list[Hit]:
+        """How closely a and b follow each other per day (1 − correlation of their signed logs), against the
+        same weekday in earlier weeks; overall, or per value of `split`."""
+        gd, bsql = self.day_grid()
+        df = self.store.df(relation_sql(self.t, bsql, a, b, split))
+        hits = []
+        groups = df.groupby("v") if split else [(None, df)]
+        for v, d in groups:
+            s = _series(gd, d, ["n", "r"])
+            n = np.nan_to_num(s["n"])
+            r = np.where(n >= RELATION_MIN_ROWS, s["r"], np.nan)
+            loose = 1 - sign * r
+            base = _baseline(loose, gd.period)
+            with np.errstate(invalid="ignore"):
+                sev = (loose + 0.05) / (base + 0.05)
+                se = (1 - np.clip(1 - base, -1, 1) ** 2) / np.sqrt(np.maximum(n, 1)) + 0.02
+                z = (loose - base) / se
+            sev, z = np.nan_to_num(sev, nan=1.0), np.nan_to_num(z)
+            valid = np.isfinite(loose) & np.isfinite(base)
+            strong = valid & (sev >= MIN_SEV["relation"]) & (z >= 6) & (np.nan_to_num(loose - base) >= 0.35)
+            weak = valid & (sev >= 1.5) & (z >= 2.5)
+            flag = _hyst(strong, weak)
+            h = Hit("relation", f"{a} ~ {b}", None if v is None else str(v), np.maximum(sev, 1), _trim(flag), np.ones(len(n)), n=n,
+                    extra={"r": np.nan_to_num(r, nan=np.nan), "usual_r": 1 - base}, ecol=split, info={"grid": "day", "pair": [a, b], "sign": sign})
+            hits.append(_expand(h, gd, self.g))
+        return hits
+
     def steps(self) -> list[Step]:
         name = self.t.name
         out = [Step(name, f"{name} · row count", self.rows), Step(name, f"{name} · duplicate rows", self.duplicates)]
@@ -521,7 +759,76 @@ class TableScan:
         for c in shapes_mod.columns(self.t):
             if c.name != self.entity:
                 out.append(Step(name, f"{name} · {c.name} · format shape", lambda c=c: self.shape(c)))
+        st, t = self.store, self.t
+        for c in t.columns:
+            if c.role != "value" or c.name == self.entity:
+                continue
+            if (c.kind == "numeric" and not self.discrete(c)) or (c.kind == "categorical" and rules_mod.distinct(st, t, c)[1] > TOP_CATS):
+                out.append(Step(name, f"{name} · {c.name} · pile-up", lambda c=c: self.pile_up(c)))
+        for c in t.columns:
+            if c.role == "x" or c.kind not in ("numeric", "categorical") or (c.kind == "numeric" and not rules_mod.is_int(st, t, c)):
+                continue
+            nn, d = rules_mod.distinct(st, t, c)
+            if d >= 50 and d < 0.9 * nn:
+                out.append(Step(name, f"{name} · {c.name} · distinct values", lambda c=c: self.distinct(c)))
+        for label, learner in (("key reuse", rules_mod.key_reuse), ("rules (A → B)", rules_mod.dependencies),
+                               ("references", rules_mod.references), ("sequences", rules_mod.sequences),
+                               ("column swaps", rules_mod.swaps), ("time precision, digits", rules_mod.class_rules)):
+            out.append(Step(name, f"{name} · {label}", lambda learner=learner: self.family(learner)))
+        out.append(Step(name, f"{name} · column order, gaps", self.orders))
+        splits = rules_mod.split_columns(st, t)
+        for sp in splits:
+            out.append(Step(name, f"{name} · {sp} · clock shift", lambda sp=sp: self.clock(sp)))
+        for a, b, r in rules_mod.related_pairs(st, t):
+            for sp in [None] + list(dict.fromkeys(([self.entity] if self.entity else []) + splits)):
+                out.append(Step(name, f"{name} · {a} ~ {b}{' per ' + sp if sp else ''} · relation",
+                                lambda a=a, b=b, r=r, sp=sp: self.relation(a, b, float(np.sign(r)), sp)))
         return out
+
+
+def _hour_sql(tz: str) -> str:
+    lt = f"timezone('{tz}', to_timestamp(_x / 1000))"
+    return f"(extract(hour FROM {lt}) + extract(minute FROM {lt}) / 60.0)"
+
+
+def clock_sql(t: TableInfo, tz: str, bin_sql: str, split: str, where: str = "TRUE") -> str:
+    """Per day and value of `split`: rows and the mean of sin/cos of the hour of day (for circular means)."""
+    h = _hour_sql(tz)
+    return (f"SELECT {bin_sql} bin, {q(split)}::VARCHAR v, count(*) n, avg(sin(2 * pi() * {h} / 24)) sn, avg(cos(2 * pi() * {h} / 24)) cs "
+            f"FROM {q(t.name)} WHERE _x >= {t.x_min!r} AND _x <= {t.x_max!r} AND {where} GROUP BY 1, 2")
+
+
+def clock_offsets(gd: Grid, df: pd.DataFrame, v: Any) -> tuple[np.ndarray, np.ndarray]:
+    """Hours by which the rows of `v` sit later in the day than all rows, per day (NaN where too few rows or no
+    rhythm to speak of), and the rows of `v` per day."""
+    all_ = df.assign(wsn=df["sn"] * df["n"], wcs=df["cs"] * df["n"]).groupby("bin", as_index=False)[["n", "wsn", "wcs"]].sum()
+    all_["sn"], all_["cs"] = all_["wsn"] / all_["n"], all_["wcs"] / all_["n"]
+    a = _series(gd, all_, ["sn", "cs"])
+    one = _series(gd, df[df["v"] == v], ["n", "sn", "cs"])
+    n = np.nan_to_num(one["n"])
+    ang = np.arctan2(one["sn"], one["cs"]) - np.arctan2(a["sn"], a["cs"])
+    off = (ang + np.pi) % (2 * np.pi) - np.pi
+    ok = (n >= CLOCK_MIN_ROWS) & (np.hypot(one["sn"], one["cs"]) >= 0.1) & (np.hypot(a["sn"], a["cs"]) >= 0.1)
+    return np.where(ok, off * 24 / (2 * np.pi), np.nan), np.where(ok, n, 0)
+
+
+def _wrap_hours(h: np.ndarray) -> np.ndarray:
+    return (h + 12) % 24 - 12
+
+
+def _circ_baseline(off: np.ndarray, period: int) -> np.ndarray:
+    """The scan's same-slot baseline of hour offsets, taken around the circle (a median near ±12 h must not
+    average 11.5 and −11.5 to 0)."""
+    ang = off / 24 * 2 * np.pi
+    s, c = _baseline(np.sin(ang), period), _baseline(np.cos(ang), period)
+    return np.arctan2(s, c) / (2 * np.pi) * 24
+
+
+def relation_sql(t: TableInfo, bin_sql: str, a: str, b: str, split: str | None, where: str = "TRUE") -> str:
+    sv = f", {q(split)}::VARCHAR v" if split else ""
+    return (f"SELECT {bin_sql} bin{sv}, count(*) n, corr({_slog(q(a))}, {_slog(q(b))}) r FROM {q(t.name)} "
+            f"WHERE {q(a)} IS NOT NULL AND {q(b)} IS NOT NULL AND _x >= {t.x_min!r} AND _x <= {t.x_max!r} AND {where} "
+            f"GROUP BY ALL")
 
 
 # ------------------------------------------------------------------ findings
@@ -577,6 +884,15 @@ def _describe(h: Hit, i: int, j: int, direction: int) -> str:
         r = h.extra["ratio"][sl]
         rv = float(r[np.argmax(np.abs(np.log(np.maximum(r, 1e-12))))])
         return f"{h.column}: spread {_fmt(rv if rv >= 1 else 1 / rv)}× {'wider' if rv >= 1 else 'narrower'} than usual"
+    if h.test == "clock shift":
+        d = h.extra["dev"][sl]
+        dv = float(d[np.argmax(np.abs(d))])
+        return f"rows of {h.ecol} = {h.entity} sit {abs(dv):.1f} h {'later' if dv > 0 else 'earlier'} in the day than usual, against all rows"
+    if h.test == "relation":
+        r, u = h.extra["r"][sl], h.extra["usual_r"][sl]
+        k = int(np.nanargmin(np.where(np.isfinite(r), r * h.info.get("sign", 1), np.inf))) if np.isfinite(r).any() else 0
+        return (f"{h.column.replace(' ~ ', ' and ')} stop following each other: correlation {_fmt(float(r[k]))} "
+                f"where {_fmt(float(u[k]))} is usual")
     obs = float(np.nansum(h.obs[sl]))
     exp = float(np.nansum(h.exp[sl]))
     if h.test == "rows":
@@ -614,6 +930,22 @@ def _describe(h: Hit, i: int, j: int, direction: int) -> str:
             if h.extra["shape"][k] is not None:
                 what = f" such as {h.extra['example'][k]!r} ({h.extra['shape'][k]})"
         return f"{h.column}: {obs:,.0f} values ({_pct(share)}) in an unusual shape{what}, {was(_pct(usual))}"
+    if h.test == "pile-up":
+        k = i + int(np.argmax(h.sev[sl]))
+        top = h.extra["top"][k]
+        what = f"length {top}" if h.info.get("pile") == "length" else f"the value {top}"
+        return f"{h.column}: {obs:,.0f} values ({_pct(share)}) are the bin's single most common, such as {what}, {was(_pct(usual))}"
+    if h.test == "distinct values":
+        return f"{h.column}: {obs:,.0f} distinct values in {n:,.0f} rows ({_pct(share)}), {was(_pct(usual))}"
+    if h.test in ("time precision", "digits"):
+        return f"{h.column} at {h.value}: {_pct(share)} of values ({obs:,.0f} of {n:,.0f}), {was(_pct(usual))}" if h.test == "time precision" else \
+            f"{h.column} with {h.value}: {_pct(share)} of values ({obs:,.0f} of {n:,.0f}), {was(_pct(usual))}"
+    rule = h.info.get("rule")
+    if rule:
+        broke = {"key reuse": "repeat an earlier value with other content", "column order": "break the order",
+                 "rules": "break it", "references": "point to nothing (yet)", "sequence": "take an unusual step",
+                 "column swap": "look swapped"}.get(h.test, "break it")
+        return f"{h.column}: {obs:,.0f} rows ({_pct(share)}) {broke}, {was(_pct(usual))}. Rule: {rule['text']}"
     return h.test
 
 
@@ -636,8 +968,17 @@ def findings_from(ts: TableScan, hits: list[Hit]) -> list[dict[str, Any]]:
     for h in hits:
         for i, j in _runs(h.flag):
             k = i + int(np.argmax(h.sev[i:j]))
+            info = dict(h.info)
+            value = h.value
+            if h.test == "pile-up":  # the piled value at the strongest bin: the rule the detail view checks
+                top = h.extra["top"][k]
+                e = info.pop("pile_expr")
+                lit = f"{int(float(top))}" if info["pile"] == "length" else f"CAST({rules_mod._lit(top)} AS DOUBLE)"
+                value = f"length {top}" if info["pile"] == "length" else str(top)
+                info["rule"] = {"test": "pile-up", "column": h.column, "text": f"{h.column} = {value}" if info["pile"] == "value" else f"{h.column} has {value}",
+                                "applies": f"{q(h.column)} IS NOT NULL", "cond": f"{e} = {lit}", "value": value}
             raw.append({
-                "test": h.test, "column": h.column, "entity": h.entity, "value": h.value,
+                "test": h.test, "column": h.column, "entity": h.entity, "value": value, "ecol": h.ecol, "info": info,
                 "i": i, "j": j, "severity": float(h.sev[k]), "direction": int(h.direction[k]) or 1,
                 "text": _describe(h, i, j, int(h.direction[k])),
             })
@@ -645,8 +986,8 @@ def findings_from(ts: TableScan, hits: list[Hit]) -> list[dict[str, Any]]:
     raw.sort(key=lambda f: -f["severity"])
     merged: list[dict[str, Any]] = []
     for f in raw:
-        m = next((m for m in merged if m["test"] == f["test"] and m["column"] == f["column"]
-                  and (m["entities"] is None) == (f["entity"] is None) and _iou(f, m) >= MERGE_IOU), None)
+        m = next((m for m in merged if m["test"] == f["test"] and m["column"] == f["column"] and m["ecol"] == f["ecol"]
+                  and m["value"] == f["value"] and (m["entities"] is None) == (f["entity"] is None) and _iou(f, m) >= MERGE_IOU), None)
         if m:
             m["i"], m["j"] = min(m["i"], f["i"]), max(m["j"], f["j"])
             if f["entity"] and f["entity"] not in m["entities"]:
@@ -658,7 +999,7 @@ def findings_from(ts: TableScan, hits: list[Hit]) -> list[dict[str, Any]]:
     for f in merged:  # still by severity
         m = next((m for m in out if m["column"] == f["column"] and _iou(f, m) >= MERGE_IOU), None)
         if m:
-            m["also"].append({"test": f["test"], "severity": round(f["severity"], 1), "text": f["text"]})
+            m["also"].append({"test": f["test"], "severity": round(f["severity"], 1), "text": f["text"], "entities": f["entities"]})
             continue
         out.append({**f, "also": []})
     res = []
@@ -666,19 +1007,20 @@ def findings_from(ts: TableScan, hits: list[Hit]) -> list[dict[str, Any]]:
         start, end = float(g.start_ms[f["i"]]), float(g.end_ms[f["j"] - 1])
         pred: dict[str, Any] = {"table": t.name, "time": {"column": t.x, "start": _iso(start), "end": _iso(end)}}
         ents = sorted(f["entities"]) if f["entities"] else None
+        ecol = f["ecol"] or ts.entity
         if ents:
-            pred["where"] = [{"column": ts.entity, "op": "in", "values": ents}]
-            who = ents[0] if len(ents) == 1 else f"{len(ents)} {ts.entity} values"
+            pred["where"] = [{"column": ecol, "op": "in", "values": ents}]
+            who = ents[0] if len(ents) == 1 else f"{len(ents)} {ecol} values"
             text = f"{who} · {f['text']}"
         else:
             text = f["text"]
         res.append({
             "id": _fid(t.name, f["test"], f["column"], ",".join(ents or []), f["value"], int(start)),
             "table": t.name, "test": f["test"], "test_label": TEST_LABEL[f["test"]], "column": f["column"],
-            "entity_column": ts.entity if ents else None, "entities": ents, "value": f["value"],
+            "entity_column": ecol if ents else None, "entities": ents, "value": f["value"],
             "start": start, "end": end, "grain": g.grain, "bins": f["j"] - f["i"],
             "severity": round(f["severity"], 2), "direction": "up" if f["direction"] > 0 else "down",
-            "text": text, "also": f["also"], "predicate": pred,
+            "text": text, "also": f["also"], "predicate": pred, **f["info"],
         })
     return res
 

@@ -1,9 +1,10 @@
 """Demo silver job: raw → silverhand.apply → silver.
 
-    uv run python examples/etl_job.py            # all tables
-    uv run python examples/etl_job.py orders     # one table
+    uv run python examples/etl_job.py                       # every table of the default dataset (warehouse)
+    uv run python examples/etl_job.py orders                # one table
+    uv run python examples/etl_job.py --dataset atelier     # another dataset
 
-Reads data/raw/<table>.parquet, applies every *deployed* countermeasure for the
+Reads data/<dataset>/raw/<table>.parquet, applies every *deployed* countermeasure for the
 table, writes data/silver/<table>.parquet (and <table>__quarantine.parquet when
 rows were quarantined) and logs rows touched to the control schema. The web
 app reloads the silver tables automatically.
@@ -19,7 +20,8 @@ import pandas as pd
 
 import silverhand as sh
 
-DATA = Path(os.environ.get("SILVERHAND_DATA", "data"))
+ROOT = Path(os.environ.get("SILVERHAND_DATA", "data"))
+DATA = ROOT  # set in main(): the dataset's directory
 
 
 def run(table: str, ctx: sh.Context) -> None:
@@ -38,8 +40,17 @@ def run(table: str, ctx: sh.Context) -> None:
 
 
 def main() -> None:
+    global DATA
+    args = sys.argv[1:]
+    name = os.environ.get("SILVERHAND_DATASET", "warehouse")
+    if "--dataset" in args:
+        i = args.index("--dataset")
+        name = args[i + 1]
+        del args[i : i + 2]
+    # SILVERHAND_DATA is one dataset (it holds meta.json) or a folder of them
+    DATA = ROOT if (ROOT / "meta.json").exists() else ROOT / name
     ctx = sh.connect(DATA / "control.sqlite")
-    tables = sys.argv[1:] or sorted(p.stem for p in (DATA / "raw").glob("*.parquet"))
+    tables = args or sorted(p.stem for p in (DATA / "raw").glob("*.parquet"))
     for t in tables:
         run(t, ctx)
 

@@ -1,7 +1,16 @@
-"""silverhand-synth: seeded synthetic silver data with planted anomalies.
+"""silverhand-synth: seeded synthetic silver data with planted anomalies, as several datasets.
 
-Writes
-  data/raw/<table>.parquet     the incoming feed, anomalies included (ETL input)
+    uv run silverhand-synth                      # every dataset into data/<name>/
+    uv run silverhand-synth --dataset atelier    # one of them
+    uv run silverhand-synth --dataset stream --scale 0.1
+
+  warehouse  shop, plant and finance: 3M rows, 6 months. Load faults and sensor values (this module)
+  atelier    a small workshop's bookings: 12k rows. Rules on values: keys, order, formats, digits
+  freight    parcel logistics: 1.8M rows, a year. Relationships between columns and tables
+  stream     app events: ~25M rows, five years. Time, volume and cardinality
+
+The warehouse dataset (this module) writes
+  data/warehouse/raw/<table>.parquet     the incoming feed, anomalies included (ETL input)
   data/silver/<table>.parquet  initial silver = raw (as if no countermeasure were deployed)
   data/clean/<table>.parquet   the same data without anomalies (test oracle)
   data/truth.json              planted anomalies + decoys, with predicates and fixes
@@ -515,7 +524,17 @@ META = {
 }
 
 
-def generate(out: Path, seed: int = 7) -> dict[str, Any]:
+WAREHOUSE_INFO = {
+    "title": "Warehouse",
+    "description": "A shop, a plant and a finance ledger in ten tables: orders, customers, sensor readings and their "
+                   "supporting tables. Load faults (spikes, bulk imports, a triple-written batch, an outage) and sensor "
+                   "faults (unit changes, drifts, a frozen meter).",
+    "dominant": ["row count", "extreme values", "level shift", "category mix", "format shape"],
+    "span": "6 months",
+}
+
+
+def generate(out: Path, seed: int = 7, scale: float = 1.0) -> dict[str, Any]:
     rng = np.random.default_rng(seed)
     customers = make_customers(rng)
     orders = make_orders(rng, len(customers))
@@ -547,19 +566,61 @@ def generate(out: Path, seed: int = 7) -> dict[str, Any]:
     }
     (out / "truth.json").write_text(json.dumps(payload, indent=2, default=str))
     (out / "meta.json").write_text(json.dumps({"reporting_tz": REPORTING_TZ, "tables": meta}, indent=2))
+    n_rows = len(o) + len(c) + len(s) + sum(len(v) for v in extra.values())
+    (out / "dataset.json").write_text(json.dumps({**WAREHOUSE_INFO, "rows": n_rows, "tables": len(meta), "tz": REPORTING_TZ,
+                                                  "anomalies": len(truth.anomalies), "decoys": len(truth.decoys)}, indent=2))
     return {"orders": len(o), "customers": len(c), "sensor_readings": len(s), **{k: len(v) for k, v in extra.items()},
             "anomalies": len(truth.anomalies)}
 
 
+DATASETS = ("warehouse", "atelier", "freight", "stream")
+
+
+def generators() -> dict[str, Any]:
+    from . import atelier, freight, stream
+
+    return {"warehouse": generate, "atelier": atelier.generate, "freight": freight.generate, "stream": stream.generate}
+
+
+def migrate_flat(root: Path) -> None:
+    """Before datasets, data/ held one dataset directly: move it into data/warehouse/, recorded anomalies,
+    dismissals and scan results included."""
+    if not (root / "meta.json").exists():
+        return
+    dest = root / "warehouse"
+    dest.mkdir(parents=True, exist_ok=True)
+    for name in ("raw", "silver", "clean", "truth.json", "meta.json", "dataset.json", "control.sqlite", "scan.json"):
+        src = root / name
+        if src.exists() and not (dest / name).exists():
+            shutil.move(str(src), str(dest / name))
+    print(f"moved the dataset in {root}/ to {dest}/ (recorded anomalies and scan results included)")
+
+
 def main() -> None:
+    import time
+
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--out", default="data", type=Path)
-    ap.add_argument("--seed", default=7, type=int)
+    ap.add_argument("--out", default="data", type=Path, help="the folder that holds one directory per dataset")
+    ap.add_argument("--dataset", default="all", help=f"one of {', '.join(DATASETS)}, a comma-separated list, or all")
+    ap.add_argument("--seed", default=None, type=int, help="default: each dataset's own")
+    ap.add_argument("--scale", default=1.0, type=float, help="row volume factor (stream and freight; e.g. 0.1 for a quick run)")
     args = ap.parse_args()
-    stats = generate(args.out, args.seed)
-    for k, v in stats.items():
-        print(f"{k:>16}: {v:,}")
-    print(f"wrote {args.out}/raw, {args.out}/silver, {args.out}/clean, truth.json, meta.json")
+    names = list(DATASETS) if args.dataset == "all" else [n.strip() for n in args.dataset.split(",")]
+    gens = generators()
+    unknown = [n for n in names if n not in gens]
+    if unknown:
+        ap.error(f"unknown dataset {', '.join(unknown)}; choose from {', '.join(DATASETS)}")
+    migrate_flat(args.out)
+    for name in names:
+        t0 = time.time()
+        kw: dict[str, Any] = {"scale": args.scale}
+        if args.seed is not None:
+            kw["seed"] = args.seed
+        stats = gens[name](args.out / name, **kw)
+        print(f"{name} ({time.time() - t0:.0f} s)")
+        for k, v in stats.items():
+            print(f"  {k:>16}: {v:,}")
+    print(f"wrote {', '.join(f'{args.out}/{n}' for n in names)}")
 
 
 if __name__ == "__main__":

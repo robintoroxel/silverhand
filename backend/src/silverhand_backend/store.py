@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import itertools
+import os
 import json
 import threading
 from dataclasses import dataclass, field
@@ -96,6 +98,9 @@ class TableInfo:
         }
 
 
+# one counter for every Store: two datasets never share a generation, so caches keyed by it never mix them up
+_GENERATIONS = itertools.count(1)
+
 STRAY_GAP_DAYS = 60  # this many days without rows split a table's timestamps into separate clusters
 
 
@@ -114,11 +119,26 @@ def _kind(dtype: str) -> str:
     return "categorical"
 
 
+def _duck_config() -> dict[str, str]:
+    """Bound DuckDB's memory so a big dataset spills to disk instead of swapping the machine: SILVERHAND_MEMORY
+    (e.g. "6GB"), else 40 % of the physical memory; temporary files go to SILVERHAND_TMP or the system's."""
+    import tempfile
+
+    mem = os.environ.get("SILVERHAND_MEMORY")
+    if not mem:
+        try:
+            mem = f"{int(os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') * 0.4 / 2**20)}MB"
+        except (ValueError, OSError, AttributeError):
+            mem = "4GB"
+    tmp = os.environ.get("SILVERHAND_TMP") or str(Path(tempfile.gettempdir()) / "silverhand-duckdb")
+    return {"memory_limit": mem, "temp_directory": tmp}
+
+
 class Store:
     def __init__(self, data_dir: Path):
         self.data_dir = Path(data_dir)
         self.silver = self.data_dir / "silver"
-        self.con = duckdb.connect(":memory:")
+        self.con = duckdb.connect(":memory:", config=_duck_config())
         self.lock = threading.RLock()
         self.tables: dict[str, TableInfo] = {}
         self.generation = 0
@@ -152,7 +172,7 @@ class Store:
                 del self.tables[gone]
                 self.con.execute(f"DROP TABLE IF EXISTS {q(gone)}")
             if changed:
-                self.generation += 1
+                self.generation = next(_GENERATIONS)
             return changed
 
     def _load(self, name: str, path: Path, mtime: float) -> None:
