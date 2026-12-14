@@ -1,0 +1,127 @@
+<title>Value tides</title>
+<meta name="claude:search" content="Every numeric column of a warehouse as a tide line over six months: each day a ribbon of nested quantile bands on the column's own robust scale, far-out values as hot sparks outside the ribbon, and per-device strands that move apart when one sensor drifts. Level shifts, spread changes, stuck sensors and extreme values show at a glance; click a day for its numbers and the scan's findings.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE the numbers' tide table: where the bulk of each column sits, day after day
+   IDEA a ribbon per numeric column on its own robust scale; the ribbon steps (level), swells or thins (spread),
+        throws sparks (extremes); devices as strands measured against each other
+   PICTURE stacked tide lines grouped by table, calm sea-green water, hot sparks, a frayed strand where a device drifts
+   COLOUR deep #070b0d; sea greens for bands, white median, hot coral sparks, violet/blue/red finding bars
+   TYPE Red Hat Display 800 + Red Hat Text
+   LAYOUT ribbons fill the screen; panel top-left; day card bottom right; phone: bottom sheet */
+:root{--bg:#070b0d;--acc:#4fd1c5}
+/*COMMON_CSS*/
+/*VC_CSS*/
+</style>
+<canvas class="stage" id="cv" aria-label="Quantile ribbons of every numeric column per day"></canvas>
+<div id="load">Measuring every column's tide…</div>
+<div id="tip" hidden></div>
+<aside class="panel" id="panel">
+  <button class="btn" id="toggle" type="button">Hide</button>
+  <h1>Value tides</h1>
+  <p class="sub">Every numeric column, one ribbon per day on the column's own scale: the middle 50% and 90% of its values and the median. A ribbon that steps has shifted level, one that swells or thins has changed spread, sparks outside it are values far from the usual range.</p>
+  <div class="more">
+    <div class="lab">Show</div>
+    <div class="seg" id="mode"><button data-v="bands" aria-pressed="true">Bands</button><button data-v="devices" aria-pressed="false">Devices</button></div>
+    <p class="lede" id="ml"></p>
+    <div class="chips" id="chips"></div>
+    <div class="bar"><button class="btn" id="zin" type="button">Zoom in</button><button class="btn" id="zout" type="button">Zoom out</button><button class="btn" id="reset" type="button">Everything</button></div>
+    <p class="hint">Scale per column: 0 is its median over all the data, ±1 its interquartile range (log columns on a log scale). Sparks: values beyond 3 IQR of the usual quartiles, as the scan counts them; dot size grows with the count. Bars above a ribbon are the scan's findings (level shift, spread change, extreme values). Scroll or pinch to zoom, drag to pan, hover for numbers, click a day for its card.</p>
+  </div>
+</aside>
+<div id="card" hidden>
+  <button class="btn x" id="cx" type="button" aria-label="Close">✕</button>
+  <h2 id="ct"></h2><div class="dsub" id="cs"></div>
+  <div id="ci"></div>
+</div>
+<script>
+{
+/*UI_JS*/
+/*VC_JS*/
+const D = /*DATA*/null;
+const { fmt, esc } = VC;
+const Z = 4; // ±Z IQRs fill the row
+const unlog = (c, v) => v == null ? null : c.log ? Math.sign(v) * Math.expm1(Math.abs(v)) : v;
+const z = (c, v) => (v - c.p50) / Math.max(c.p75 - c.p25, 1e-12);
+const BAND90 = '#1d4d4f', BAND50 = '#3c9c92', MED = '#e8fffb', SPARK = '#ff6b5b';
+const STRAND = ['#7aa7ff', '#ffd166', '#ef476f', '#06d6a0', '#c77dff', '#ff9f1c', '#2ec4b6', '#e76f51', '#a8dadc', '#f4a261', '#90be6d', '#b5838d'];
+let mode = 'bands';
+const findsOf = c => f => f.table === c.table && f.column === c.col;
+
+// how far each device strays from the others, per day, in IQRs (devices mode)
+for (const c of D.cols) if (c.ents) {
+  const nd = D.days.length, iq = Math.max(c.p75 - c.p25, 1e-12);
+  c.off = c.em.map(() => new Array(nd).fill(null));
+  for (let i = 0; i < nd; i++) {
+    const xs = c.em.map(e => e[i]).filter(v => v != null).sort((a, b) => a - b);
+    if (!xs.length) continue;
+    const med = xs[xs.length >> 1];
+    c.em.forEach((e, k) => { if (e[i] != null) c.off[k][i] = (e[i] - med) / iq; });
+  }
+  c.worst = c.off.map(o => Math.max(0, ...o.filter(v => v != null).map(Math.abs)));
+}
+
+const rows = () => D.cols.map(c => ({
+  table: c.table, key: c.col, label: c.col, sub: (c.log ? 'log scale · ' : '') + (c.ents ? c.ents.length + ' devices' : `usual ${fmt(unlog(c, c.p25))} – ${fmt(unlog(c, c.p75))}`), h: mode === 'devices' && c.ents ? 16 : 9,
+  finds: findsOf(c),
+  draw(ctx, S) {
+    const y = v => S.y + S.h / 2 - Math.max(-Z, Math.min(Z, v)) / (2 * Z) * S.h * .92;
+    const w = Math.max(1, S.w - (S.w > 4 ? 1 : 0));
+    ctx.fillStyle = 'rgba(255,255,255,.025)'; ctx.fillRect(S.x(S.i0), S.y, S.x(S.i1) - S.x(S.i0), S.h);
+    ctx.fillStyle = 'rgba(255,255,255,.08)'; ctx.fillRect(S.x(S.i0), y(0), S.x(S.i1) - S.x(S.i0), 1);
+    for (let i = S.i0; i < S.i1; i++) {
+      const q = c.q.map(a => a[i]);
+      if (q[2] == null) continue;
+      const x = S.x(i);
+      const [a, b, m, d, e] = q.map(v => z(c, v));
+      ctx.fillStyle = BAND90; ctx.fillRect(x, y(e), w, Math.max(1, y(a) - y(e)));
+      ctx.fillStyle = BAND50; ctx.fillRect(x, y(d), w, Math.max(1, y(b) - y(d)));
+      if (mode === 'bands' || !c.ents) { ctx.fillStyle = MED; ctx.fillRect(x, y(m) - .75, w, 1.5); }
+      // sparks: values far out, above or below the ribbon
+      for (const [k, top] of [[c.xh[i], true], [c.xl[i], false]]) if (k) {
+        const r = Math.min(S.h * .22, Math.max(1.2, Math.sqrt(k) * .9 * Math.min(1, S.w / 3 + .4)));
+        ctx.fillStyle = SPARK; ctx.beginPath(); ctx.arc(x + w / 2, top ? S.y + r : S.y + S.h - r, r, 0, 6.283); ctx.fill();
+      }
+    }
+    if (mode === 'devices' && c.ents) {
+      c.off.forEach((o, k) => {
+        const hot = c.worst[k] > 3;
+        ctx.strokeStyle = hot ? STRAND[k % STRAND.length] : 'rgba(200,220,255,.28)'; ctx.lineWidth = hot ? 1.6 : 1;
+        ctx.beginPath(); let pen = false;
+        for (let i = S.i0; i < S.i1; i++) { const v = o[i]; if (v == null) { pen = false; continue; } const X = S.x(i) + S.w / 2, Y = y(v); pen ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); pen = true; }
+        ctx.stroke();
+        if (hot && S.h > 20) { ctx.fillStyle = STRAND[k % STRAND.length]; ctx.font = '11px "Red Hat Text",sans-serif'; ctx.textAlign = 'left'; ctx.fillText(c.ents[k], S.x(S.i1) - 60, S.y + 8 + (k % 3) * 10); }
+      });
+    }
+  },
+  tip(i) {
+    if (c.q[2][i] == null) return [c.col, D.days[i], [['no values', '']]];
+    const r = [['median', fmt(unlog(c, c.q[2][i]))], ['middle 50%', `${fmt(unlog(c, c.q[1][i]))} – ${fmt(unlog(c, c.q[3][i]))}`], ['middle 90%', `${fmt(unlog(c, c.q[0][i]))} – ${fmt(unlog(c, c.q[4][i]))}`], ['values', fmt(c.n[i])]];
+    if (c.xl[i] || c.xh[i]) r.push(['far out (low / high)', `${c.xl[i]} / ${c.xh[i]}`], ['most extreme', fmt(c.ex[i])]);
+    if (mode === 'devices' && c.ents) c.off.map((o, k) => [c.ents[k], o[i]]).filter(([, v]) => v != null).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 3).forEach(([e, v]) => r.push([e + ' vs the others', (v > 0 ? '+' : '') + v.toFixed(1) + ' IQR', STRAND[c.ents.indexOf(e) % STRAND.length]]));
+    return [`${c.table}.${c.col}`, VC.dayName(D.days[i]), r];
+  },
+  card(i) {
+    const t = this.tip(i)[2];
+    let h = '<table>' + t.map(([a, b, col]) => `<tr><td>${col ? `<i class="sw" style="background:${col}"></i>` : ''}${esc(a)}</td><td class="n">${esc(b)}</td></tr>`).join('') + '</table>';
+    h += `<p class="hint">Usual over all the data: median ${fmt(unlog(c, c.p50))}, middle 50% ${fmt(unlog(c, c.p25))} – ${fmt(unlog(c, c.p75))}; far out below ${fmt(unlog(c, c.lo))} or above ${fmt(unlog(c, c.hi))}.</p>`;
+    if (c.ents) {
+      const offs = c.off.map((o, k) => [c.ents[k], o[i]]).filter(([, v]) => v != null).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
+      if (offs.length) h += '<h3>Devices against the others</h3><table>' + offs.map(([e, v]) => `<tr><td><i class="sw" style="background:${STRAND[c.ents.indexOf(e) % STRAND.length]}"></i>${esc(e)}</td><td class="n">${v > 0 ? '+' : ''}${v.toFixed(2)} IQR</td></tr>`).join('') + '</table>';
+    }
+    return h;
+  },
+}));
+const F = VC.frame({ data: D, rows });
+segButtons('mode', v => { mode = v; F.relayout(); lede(); });
+function lede() {
+  $('ml').textContent = mode === 'bands'
+    ? `${D.cols.length} numeric columns in ${new Set(D.cols.map(c => c.table)).size} tables, ${D.days.length} days.`
+    : 'Device tables get a strand per device: its daily median minus the median of all devices, in IQRs. Weather and shared swings cancel; a strand that leaves the bundle is one device on its own (stray strands more than 3 IQR away are coloured).';
+}
+lede();
+$('chips').innerHTML = [[BAND50, 'middle 50%'], [BAND90, 'middle 90%'], [MED, 'median'], [SPARK, 'far-out values'], [VC.TEST_COL.level, 'level finding'], [VC.TEST_COL.spread, 'spread finding'], [VC.TEST_COL.extremes, 'extremes finding']].map(([c, n]) => `<span><i style="background:${c}"></i>${n}</span>`).join('');
+}
+</script>

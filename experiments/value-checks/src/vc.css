@@ -1,0 +1,23 @@
+.panel{width:340px}
+.chips{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12.5px;color:var(--mute);margin-top:8px}.chips span{white-space:nowrap}
+.chips i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.toggles{display:flex;flex-direction:column;gap:6px;margin-top:10px;font-size:13.5px}
+.toggles label{display:flex;gap:8px;align-items:center;cursor:pointer}
+#card{position:fixed;right:max(16px,env(safe-area-inset-right,0px));bottom:max(30px,env(safe-area-inset-bottom,0px));width:430px;max-height:calc(100% - 48px);overflow:auto;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+#card h2{font:800 18px/1.15 "Red Hat Display",sans-serif;margin:0;padding-right:30px;overflow-wrap:anywhere}
+#card h3{font:700 14px "Red Hat Display",sans-serif;margin:12px 0 6px}
+#card .dsub{font-size:13px;color:var(--mute);margin:2px 0 8px}
+#card .x{position:absolute;top:8px;right:8px;padding:4px 9px}
+#card table{width:100%;border-collapse:collapse;font-size:12.5px}
+#card td,#card th{padding:2px 6px 2px 0;text-align:left;vertical-align:top}
+#card th{color:var(--mute);font-weight:500}
+#card td.n,#card th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+#card code{font:12.5px ui-monospace,Menlo,monospace}
+#card i.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+#card a{color:#9fc6ff}
+#card .links{margin:12px 0 0;font-size:13px}
+.find{display:grid;grid-template-columns:10px minmax(0,1fr);gap:8px;font-size:12.5px;margin-bottom:8px}
+.find i{width:10px;height:10px;border-radius:2px;margin-top:4px}
+.find em{font-style:normal;color:var(--mute)}
+#tip code{font:12.5px ui-monospace,Menlo,monospace}
+@media(max-width:600px){#card{left:12px;right:12px;width:auto;top:calc(12px + env(safe-area-inset-top,0px));bottom:auto;max-height:46%;padding:12px}}

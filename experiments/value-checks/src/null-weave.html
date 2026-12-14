@@ -1,0 +1,125 @@
+<title>Null weave</title>
+<meta name="claude:search" content="Every column of a warehouse woven into a cloth of days: each cell shows how many nulls a column had that day against its own usual null share, gold where values went missing, blue where a usually sparse column filled up. Zoom in and each day splits into 24 hour threads; open the device threads to see which sensor dropped a field. Click a cell for its numbers and the scan's null findings.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE a loom's view of missing data: the warp is the columns, the weft is time
+   IDEA colour each column-day by how far its null count is from the column's own usual share, so steady sparse
+        columns sit calm and only changes glow; zoom splits days into hours, devices into their own threads
+   PICTURE a dark tight weave with gold tears where values went missing and blue darns where gaps filled
+   COLOUR deep #08090e; diverging blue ← slate → gold, a faint grey for the usual share
+   TYPE Red Hat Display 800 + Red Hat Text
+   LAYOUT the weave fills the screen; panel top-left; cell card bottom right; phone: bottom sheet */
+:root{--bg:#08090e;--acc:#ffd23f}
+/*COMMON_CSS*/
+/*VC_CSS*/
+</style>
+<canvas class="stage" id="cv" aria-label="Null share of every column per day and hour"></canvas>
+<div id="load">Weaving…</div>
+<div id="tip" hidden></div>
+<aside class="panel" id="panel">
+  <button class="btn" id="toggle" type="button">Hide</button>
+  <h1>Null weave</h1>
+  <p class="sub">Every column, one cell per day, coloured by how its null count compares with the column's usual null share. Gold: more nulls than usual. Blue: fewer than usual. Zoom in and each day splits into 24 hours.</p>
+  <div class="more">
+    <div class="toggles">
+      <label><input type="checkbox" id="devs"> Device threads under each column</label>
+      <label><input type="checkbox" id="never"> Columns that are never null</label>
+    </div>
+    <p class="lede" id="ml"></p>
+    <div class="chips" id="chips"></div>
+    <div class="bar"><button class="btn" id="zin" type="button">Zoom in</button><button class="btn" id="zout" type="button">Zoom out</button><button class="btn" id="reset" type="button">Everything</button></div>
+    <p class="hint">Usual share: the column's median daily null share. A cell's colour is log₂ of (nulls + 1) over (expected nulls + 1), and anything within a factor of two of the expected count stays calm, so one stray null on a quiet day stays dim while a column going blank for an hour burns bright. Bars above a column are the scan's null-share findings. Scroll or pinch to zoom, drag to pan, hover for counts, click a cell for its card.</p>
+  </div>
+</aside>
+<div id="card" hidden>
+  <button class="btn x" id="cx" type="button" aria-label="Close">✕</button>
+  <h2 id="ct"></h2><div class="dsub" id="cs"></div>
+  <div id="ci"></div>
+</div>
+<script>
+{
+/*UI_JS*/
+/*VC_JS*/
+const D = /*DATA*/null;
+const { fmt, pct, esc } = VC;
+const heat = VC.ramp([[0, '#2f7dff'], [.38, '#1b2a4a'], [.5, '#161922'], [.62, '#4a3a12'], [.8, '#d99a00'], [1, '#fff2a8']]);
+// within a factor of two of the expected count is noise on small days: keep it calm
+const col = s => heat(.5 + Math.sign(s) * Math.min(4, Math.max(0, Math.abs(s) - 1)) / 8);
+const score = (k, n, p0) => Math.log2((k + 1) / (n * p0 + 1));
+let devs = false, never = false;
+
+const med = a => { const s = a.filter(x => x != null).sort((x, y) => x - y); return s.length ? s[s.length >> 1] : 0; };
+for (const t of D.weave) for (const c of t.cols) if (!c.never) {
+  c.p0 = med(c.k.map((k, i) => t.n[i] ? k / t.n[i] : null));
+  c.hmap = new Map(c.hk);
+  c.total = c.k.reduce((a, b) => a + b, 0);
+}
+
+function rowFor(t, c, ent) {
+  const ei = ent == null ? -1 : t.ents.indexOf(ent);
+  const K = ei < 0 ? c.k : c.ek[ei], N = ei < 0 ? t.n : t.en[ei];
+  return {
+    table: t.table, key: ei < 0 ? c.col : c.col + ' · ' + ent, label: ei < 0 ? c.col : ent, h: ei < 0 ? 7 : 3.4,
+    sub: ei < 0 ? `usually ${pct(c.p0)} null` : '',
+    finds: f => f.table === t.table && f.column === c.col && (ei < 0 || (f.entities || []).includes(ent)),
+    draw(ctx, S) {
+      const w = Math.max(1, S.w - (S.w > 4 ? 1 : 0));
+      const split = ei < 0 && S.w >= 48;
+      for (let i = S.i0; i < S.i1; i++) {
+        if (!N[i]) continue;
+        const x = S.x(i);
+        if (split) {
+          const hw = S.w / 24;
+          for (let h = 0; h < 24; h++) {
+            const n = t.hn[i * 24 + h];
+            if (!n) continue;
+            ctx.fillStyle = col(score(c.hmap.get(i * 24 + h) || 0, n, c.p0));
+            ctx.fillRect(x + h * hw, S.y, Math.max(1, hw - (hw > 4 ? .6 : 0)), S.h);
+          }
+        } else {
+          ctx.fillStyle = col(score(K[i], N[i], c.p0)); ctx.fillRect(x, S.y, w, S.h);
+        }
+        // the usual share as a faint floor, so steady sparse columns read as texture
+        if (c.p0 > 0 && S.h > 5) { ctx.fillStyle = 'rgba(200,205,220,.18)'; ctx.fillRect(x, S.y + S.h * (1 - Math.min(1, c.p0)), w, Math.max(.6, S.h * Math.min(1, c.p0) * .3)); }
+      }
+    },
+    tip(i, fy) {
+      const r = [];
+      r.push(['nulls', `${fmt(K[i])} of ${fmt(N[i])} rows`], ['share', pct(N[i] ? K[i] / N[i] : null)], ['usual share', pct(c.p0)], ['expected', fmt(N[i] * c.p0)]);
+      return [`${t.table}.${c.col}${ei < 0 ? '' : ' · ' + ent}`, VC.dayName(D.days[i]), r];
+    },
+    card(i) {
+      let h = `<table><tr><td>nulls</td><td class="n">${fmt(K[i])} of ${fmt(N[i])}</td></tr><tr><td>share</td><td class="n">${pct(N[i] ? K[i] / N[i] : null)}</td></tr><tr><td>usual share</td><td class="n">${pct(c.p0)}</td></tr></table>`;
+      const hs = [];
+      for (let k = 0; k < 24; k++) { const n = t.hn[i * 24 + k]; if (n) hs.push([k, c.hmap.get(i * 24 + k) || 0, n]); }
+      if (ei < 0 && hs.some(([, k]) => k)) {
+        h += '<h3>By hour</h3><table><tr><th>hour</th><th class="n">nulls</th><th class="n">rows</th></tr>' + hs.filter(([, k, n]) => score(k, n, c.p0) > 1 || k === n).map(([hh, k, n]) => `<tr><td><i class="sw" style="background:${col(score(k, n, c.p0))}"></i>${String(hh).padStart(2, '0')}:00</td><td class="n">${fmt(k)}</td><td class="n">${fmt(n)}</td></tr>`).join('') + '</table>';
+      }
+      if (ei < 0 && c.ek) {
+        const es = t.ents.map((e, j) => [e, c.ek[j][i], t.en[j][i]]).filter(([, , n]) => n).sort((a, b) => score(b[1], b[2], c.p0) - score(a[1], a[2], c.p0));
+        h += '<h3>Devices</h3><table><tr><th>device</th><th class="n">nulls</th><th class="n">rows</th></tr>' + es.slice(0, 8).map(([e, k, n]) => `<tr><td><i class="sw" style="background:${col(score(k, n, c.p0))}"></i>${esc(e)}</td><td class="n">${fmt(k)}</td><td class="n">${fmt(n)}</td></tr>`).join('') + '</table>';
+      }
+      return h;
+    },
+  };
+}
+
+const rows = () => {
+  const out = [];
+  for (const t of D.weave) for (const c of t.cols) {
+    if (c.never) { if (never) out.push({ table: t.table, key: c.col, label: c.col, h: 3, sub: '', finds: () => false, draw(ctx, S) { ctx.fillStyle = '#10121a'; ctx.fillRect(S.x(S.i0), S.y, S.x(S.i1) - S.x(S.i0), S.h); }, tip: () => [`${t.table}.${c.col}`, 'never null', []], card: () => '<p class="hint">This column has a value in every row.</p>' }); continue; }
+    out.push(rowFor(t, c));
+    if (devs && c.ek) for (const e of t.ents) out.push(rowFor(t, c, e));
+  }
+  return out;
+};
+const F = VC.frame({ data: D, rows });
+$('devs').onchange = e => { devs = e.target.checked; F.relayout(); };
+$('never').onchange = e => { never = e.target.checked; F.relayout(); };
+const nc = D.weave.reduce((s, t) => s + t.cols.filter(c => !c.never).length, 0), nn = D.weave.reduce((s, t) => s + t.cols.filter(c => c.never).length, 0);
+$('ml').textContent = `${nc} columns that are sometimes null, in ${D.weave.length} tables (${nn} more are never null and hidden). ${D.days.length} days.`;
+$('chips').innerHTML = [[col(-3), 'fewer nulls than usual'], [col(0), 'as usual'], [col(2), 'more nulls'], [col(4), 'far more'], [VC.TEST_COL.nulls, 'null-share finding']].map(([c, n]) => `<span><i style="background:${c}"></i>${n}</span>`).join('');
+}
+</script>

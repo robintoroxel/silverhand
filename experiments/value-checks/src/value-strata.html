@@ -1,0 +1,129 @@
+<title>Value strata</title>
+<meta name="claude:search" content="Every categorical column of a warehouse as rock strata over six months: each day a stacked bar of value shares, the common values in muted layers, rare ones in grey, values never seen before in bright neon from the day they appear, nulls as dark gaps on top. Category mix shifts and new values show as layers thickening, thinning or breaking in; click a day for its value table and the scan's findings.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE a geologist's cut through the categories: which values make up each day, and which ones are new
+   IDEA per column one 100% stacked bar per day; layers keep their place so a mix shift reads as a layer swelling,
+        a new value as a bright seam breaking in
+   PICTURE stacked strata grouped by table, muted sandstone layers, neon seams, dark null caps
+   COLOUR deep #0b0a0d; muted earth hues for the usual values, grey for the rest, neon for new values, near-black nulls
+   TYPE Red Hat Display 800 + Red Hat Text, values in monospace
+   LAYOUT strata fill the screen; panel top-left; day card bottom right; phone: bottom sheet */
+:root{--bg:#0b0a0d;--acc:#ffb347}
+/*COMMON_CSS*/
+/*VC_CSS*/
+</style>
+<canvas class="stage" id="cv" aria-label="Daily value shares of every categorical column"></canvas>
+<div id="load">Cutting the strata…</div>
+<div id="tip" hidden></div>
+<aside class="panel" id="panel">
+  <button class="btn" id="toggle" type="button">Hide</button>
+  <h1>Value strata</h1>
+  <p class="sub">Every categorical column, one bar per day split by value. The common values keep their layer; values first seen after the opening weeks glow from the day they appear; nulls are the dark cap. A layer that swells or thins is a mix shift, a bright seam is a new value.</p>
+  <div class="more">
+    <div class="lab">Show</div>
+    <div class="seg" id="mode"><button data-v="all" aria-pressed="true">All values</button><button data-v="new" aria-pressed="false">New values</button></div>
+    <div class="toggles"><label><input type="checkbox" id="onlynew"> Only columns that gained values</label></div>
+    <p class="lede" id="ml"></p>
+    <div class="chips" id="chips"></div>
+    <div class="bar"><button class="btn" id="zin" type="button">Zoom in</button><button class="btn" id="zout" type="button">Zoom out</button><button class="btn" id="reset" type="button">Everything</button></div>
+    <p class="hint">Per column the ten most common values get a layer each; values first seen after the first two weeks get a neon seam (up to eight per column), everything else is grey. Bars above a column are the scan's findings (category mix, new values). Scroll or pinch to zoom, drag to pan, hover for a layer, click a day for its value table.</p>
+  </div>
+</aside>
+<div id="card" hidden>
+  <button class="btn x" id="cx" type="button" aria-label="Close">✕</button>
+  <h2 id="ct"></h2><div class="dsub" id="cs"></div>
+  <div id="ci"></div>
+</div>
+<script>
+{
+/*UI_JS*/
+/*VC_JS*/
+const D = /*DATA*/null;
+const { fmt, pct, esc } = VC;
+const EARTH = ['#6b7f99', '#8a7560', '#5f8a7a', '#94805a', '#7a6a8f', '#5d7f5d', '#8f6a6a', '#6a8a92', '#857a52', '#6d6d86'];
+const NEON = ['#39ff88', '#ff3df0', '#00e5ff', '#fff13d', '#ff7a1a', '#a46bff', '#ff4d6d', '#b6ff3d'];
+const OTHER = '#3a3d47', NULLC = '#17151b';
+let mode = 'all', onlyNew = false;
+
+// colours and the stack order (bottom to top: usual values, other, new values, nulls)
+for (const c of D.cols) {
+  let ti = 0, ni = 0;
+  for (const v of c.values) v.col = v.new ? NEON[ni++ % NEON.length] : EARTH[ti++ % EARTH.length];
+  c.order = [...c.values.filter(v => !v.new), { v: 'other values', other: true, n: c.other, col: OTHER }, ...c.values.filter(v => v.new)];
+  c.nnew = c.values.filter(v => v.new).length + c.other_new;
+}
+const layers = (c, i) => {
+  const out = [];
+  for (const L of c.order) out.push([L, L.n[i]]);
+  const nn = c.rows[i] - out.reduce((s, [, n]) => s + n, 0);
+  out.push([{ v: 'null', nul: true, col: NULLC }, Math.max(0, nn)]);
+  return out;
+};
+const fill = (L) => mode === 'new' && !L.new && !L.nul ? (L.other ? '#25272e' : '#2c2d33') : L.col;
+
+const rows = () => D.cols.map(c => ({
+  table: c.table, key: c.col, label: c.col, h: 10,
+  sub: `${fmt(c.distinct)} values${c.nnew ? ` · ${c.nnew} new` : ''}`,
+  hidden: onlyNew && !c.nnew,
+  finds: f => f.table === c.table && f.column === c.col,
+  draw(ctx, S) {
+    const w = Math.max(1, S.w - (S.w > 4 ? 1 : 0));
+    for (let i = S.i0; i < S.i1; i++) {
+      const tot = c.rows[i];
+      if (!tot) continue;
+      const x = S.x(i);
+      let y = S.y + S.h;
+      for (const [L, n] of layers(c, i)) {
+        if (!n) continue;
+        const hh = n / tot * S.h;
+        ctx.fillStyle = fill(L); ctx.fillRect(x, y - hh, w, Math.max(hh, L.new ? 1.5 : 0));
+        y -= hh;
+      }
+    }
+    // the day each new value first shows up
+    for (const v of c.values) if (v.new && v.first >= S.i0 && v.first < S.i1) {
+      const x = S.x(v.first);
+      ctx.fillStyle = v.col; ctx.fillRect(x - .5, S.y - 1, 1.5, S.h + 2);
+      ctx.beginPath(); ctx.moveTo(x - 3.5, S.y - 4); ctx.lineTo(x + 3.5, S.y - 4); ctx.lineTo(x + .25, S.y + 1); ctx.fill();
+    }
+  },
+  tip(i, fy) {
+    const tot = c.rows[i];
+    if (!tot) return [c.col, VC.dayName(D.days[i]), [['no rows', '']]];
+    let y = 1, hitL = null;
+    const ls = layers(c, i).filter(([, n]) => n);
+    for (const [L, n] of ls) { const hh = n / tot; if (fy >= y - hh && fy <= y) { hitL = [L, n]; break; } y -= hh; }
+    const r = ls.slice().sort((a, b) => b[1] - a[1]).slice(0, 6).map(([L, n]) => [L.v, `${pct(n / tot)} · ${fmt(n)}`, L.col]);
+    const t = hitL ? `${hitL[0].v}: ${pct(hitL[1] / tot)}` : c.col;
+    return [t, `${c.table}.${c.col} · ${VC.dayName(D.days[i])} · ${fmt(tot)} rows`, r];
+  },
+  card(i) {
+    const tot = c.rows[i];
+    if (!tot) return '<p class="hint">No rows this day.</p>';
+    const mean = L => L.nul ? null : L.n.reduce((a, b) => a + b, 0) / c.rows.reduce((a, b) => a + b, 0);
+    let h = '<table><tr><th>value</th><th class="n">today</th><th class="n">over all days</th></tr>';
+    for (const [L, n] of layers(c, i).filter(([, n]) => n).sort((a, b) => b[1] - a[1])) {
+      const m = mean(L);
+      h += `<tr><td><i class="sw" style="background:${L.col}"></i><code>${esc(L.v)}</code>${L.new ? ` <em>new ${D.days[L.first].slice(5)}</em>` : ''}</td><td class="n">${pct(n / tot)}</td><td class="n">${m == null ? '' : pct(m)}</td></tr>`;
+    }
+    h += '</table>';
+    if (c.other_distinct) h += `<p class="hint">“other values” holds ${fmt(c.other_distinct)} rarer values${c.other_new ? `, ${c.other_new} of them new` : ''}.</p>`;
+    return h;
+  },
+}));
+const F = VC.frame({ data: D, rows });
+const lede = () => {
+  const n = D.cols.filter(c => c.nnew).length;
+  $('ml').textContent = mode === 'all'
+    ? `${D.cols.length} categorical columns in ${new Set(D.cols.map(c => c.table)).size} tables, ${D.days.length} days. ${n} columns gained values after the first ${D.warmup} days.`
+    : 'Only the values first seen after the opening weeks keep their colour; everything that was there from the start is greyed out.';
+};
+segButtons('mode', v => { mode = v; F.ask(); lede(); });
+$('onlynew').onchange = e => { onlyNew = e.target.checked; F.relayout(); };
+lede();
+$('chips').innerHTML = [[EARTH[0], 'common value'], [OTHER, 'other values'], [NEON[0], 'new value'], [NULLC, 'null', 'outline:1px solid #555'], [VC.TEST_COL.mix, 'mix finding'], [VC.TEST_COL['new values'], 'new-values finding']].map(([c, n, s]) => `<span><i style="background:${c};${s || ''}"></i>${n}</span>`).join('');
+}
+</script>

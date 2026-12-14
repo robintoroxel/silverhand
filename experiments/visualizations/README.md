@@ -32,7 +32,7 @@ Exploratory pages for looking at a whole warehouse's history at once, built on s
 
 ### Value-level checks (10 tables, 67 columns, 120 daily batches of raw string values)
 
-The shape river built on the same data lives in `../shape-river/`.
+The shape river built on the same data lives in `../shape-river/`. Value tides, strata, null weave and echoes, built on the app's own data, live in `../value-checks/`; the week loom, join web, rule lattice and day constellation in `../beyond-rows/`.
 
 | Page | What it is |
 |---|---|

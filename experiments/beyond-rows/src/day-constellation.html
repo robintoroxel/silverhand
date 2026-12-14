@@ -1,0 +1,164 @@
+<title>Day constellation</title>
+<meta name="claude:search" content="Every day of a warehouse as a star, placed by its whole profile: row counts, value levels and spreads, extreme values, category mixes, new values, nulls, duplicates and format shapes of every table at once. Ordinary days crowd into a calm cloud, weekends form their own, and odd days fly off along the direction of whatever pulled them out. Remove the weekly rhythm to merge the weekends back in; hover a star for what made it odd, compare with the scan's findings and the generator's planted problems.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE a star chart of days: which ones are strange overall, and why
+   IDEA each day is a vector of ~130 robust scores across all tables and tests; two principal axes place it,
+        its glow is how far it is from normal; a faint path links consecutive days
+   PICTURE a dense calm cluster, a weekend satellite, bright stars flung out with their dates
+   COLOUR deep #05060b; time from deep blue (June) to rose (December), weekday mode in two hues; finding rings
+   TYPE Red Hat Display 800 + Red Hat Text
+   LAYOUT the sky fills the screen; panel top-left; day card bottom right; phone: bottom sheet */
+:root{--bg:#05060b;--acc:#ff8fb1}
+/*COMMON_CSS*/
+/*VC_CSS*/
+</style>
+<canvas class="stage" id="cv" aria-label="Every day as a point placed by its whole data profile"></canvas>
+<div id="load">Charting the sky…</div>
+<div id="tip" hidden></div>
+<aside class="panel" id="panel">
+  <button class="btn" id="toggle" type="button">Hide</button>
+  <h1>Day constellation</h1>
+  <p class="sub">Every day as a star, placed by everything the scan measures across all tables at once. Ordinary days crowd together; odd days fly out, their glow growing with how odd they are. A faint thread links each day to the next.</p>
+  <div class="more">
+    <div class="lab">Weekly rhythm</div>
+    <div class="seg" id="mode"><button data-v="raw" aria-pressed="true">Keep</button><button data-v="flat" aria-pressed="false">Remove</button></div>
+    <div class="lab">Colour</div>
+    <div class="seg" id="colour"><button data-v="time" aria-pressed="true">By date</button><button data-v="wd" aria-pressed="false">Weekday / weekend</button></div>
+    <div class="toggles">
+      <label><input type="checkbox" id="rings" checked> Ring days with scan findings</label>
+      <label><input type="checkbox" id="truth"> Mark the generator's planted problems</label>
+      <label><input type="checkbox" id="path" checked> Thread from day to day</label>
+    </div>
+    <p class="lede" id="ml"></p>
+    <div class="chips" id="chips"></div>
+    <div class="bar"><button class="btn" id="zin" type="button">Zoom in</button><button class="btn" id="zout" type="button">Zoom out</button><button class="btn" id="reset" type="button">Everything</button></div>
+    <p class="hint">Each measure is scored against its own median in robust standard deviations; scores below 1.5 count as nothing, larger ones are log-compressed, so no single measure can own the map. The map's axes are the two directions in which days differ most; distance from the typical day is compressed so the ordinary cloud keeps its shape. "Remove" compares each day with the median of its weekday instead. The first and last day are partial and left out.</p>
+  </div>
+</aside>
+<div id="card" hidden>
+  <button class="btn x" id="cx" type="button" aria-label="Close">✕</button>
+  <h2 id="ct"></h2><div class="dsub" id="cs"></div>
+  <div id="ci"></div>
+</div>
+<script>
+{
+/*UI_JS*/
+/*VC_JS*/
+/*MAPS_JS*/
+const D = /*DATA*/null;
+const { fmt, esc } = M;
+const ND = D.days.length, F = D.features;
+const timeCol = VC.ramp([[0, '#3b6cff'], [.35, '#38c3d6'], [.65, '#c9a2ff'], [1, '#ff6f9c']]);
+const WDC = ['#7fb2ff', '#7fb2ff', '#7fb2ff', '#7fb2ff', '#7fb2ff', '#ffb35c', '#ff7a5c'];
+let mode = 'raw', colour = 'time', rings = true, truth = false, path = true, sel = -1, anim = null;
+const wd = D.days.map(d => (new Date(d + 'T00:00:00Z').getUTCDay() + 6) % 7);
+const fday = D.days.map((_, i) => D.findings.filter(f => i >= f.d0 && i <= f.d1));
+const tday = D.days.map((_, i) => D.truth.filter(t => i >= t.d0 && i <= t.d1));
+const fname = j => { const f = F[j]; return `${f.table}${f.column ? '.' + f.column : ''} · ${f.what}`; };
+// world coordinates: scale both layouts to the same frame so a switch can glide
+// distance from the typical day is compressed (power 0.55), so a few wild days do not flatten the ordinary cloud
+const GAMMA = .55;
+const frame = L => {
+  const xs = L.xy.filter(Boolean), med = a => a.slice().sort((x, y) => x - y)[a.length >> 1], c = [med(xs.map(p => p[0])), med(xs.map(p => p[1]))];
+  const q = L.xy.map(p => { if (!p) return null; const dx = p[0] - c[0], dy = p[1] - c[1], r = Math.hypot(dx, dy); if (!r) return [0, 0]; const k = r ** GAMMA / r; return [dx * k, -dy * k]; });
+  const m = Math.max(...q.filter(Boolean).map(p => Math.hypot(...p))) || 1;
+  return q.map(p => p && [p[0] * 100 / m, p[1] * 100 / m]);
+};
+const POS = { raw: frame(D.raw), flat: frame(D.flat) };
+let cur = POS.raw.map(p => p && p.slice());
+const L = () => D[mode];
+const umax = m => Math.max(...D[m].u.filter(u => u != null));
+
+const V = makeView($('cv'), { maxS: 80, world: () => { const ps = cur.filter(Boolean); return [Math.min(...ps.map(p => p[0])) - 8, Math.min(...ps.map(p => p[1])) - 8, Math.max(...ps.map(p => p[0])) + 8, Math.max(...ps.map(p => p[1])) + 8]; }, draw, hover });
+const alpha = (c, a) => c.startsWith('rgb(') ? c.replace('rgb(', 'rgba(').replace(')', `,${a})`) : c + Math.round(a * 255).toString(16).padStart(2, '0');
+function starCol(i) { return colour === 'time' ? timeCol(i / (ND - 1)) : WDC[wd[i]]; }
+function draw() {
+  const ctx = V.ctx, vw = V.vw, vh = V.vh;
+  ctx.fillStyle = '#05060b'; ctx.fillRect(0, 0, vw, vh);
+  const u = L().u, um = umax(mode);
+  // the origin: a normal day
+  const [ox, oy] = V.toS(...(() => { const ps = cur.filter(Boolean), med = a => a.slice().sort((x, y) => x - y)[a.length >> 1]; return [med(ps.map(p => p[0])), med(ps.map(p => p[1]))]; })());
+  const g = ctx.createRadialGradient(ox, oy, 0, ox, oy, 120); g.addColorStop(0, 'rgba(120,140,200,.08)'); g.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = g; ctx.fillRect(ox - 120, oy - 120, 240, 240);
+  if (path) {
+    ctx.lineWidth = 1;
+    for (let i = 1; i < ND; i++) { const a = cur[i - 1], b = cur[i]; if (!a || !b) continue; const [x0, y0] = V.toS(...a), [x1, y1] = V.toS(...b); ctx.strokeStyle = sel >= 0 && Math.abs(i - sel) <= 3 ? 'rgba(255,255,255,.6)' : 'rgba(150,160,200,.12)'; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke(); }
+  }
+  const order = [...D.days.keys()].filter(i => cur[i]).sort((a, b) => u[a] - u[b]);
+  for (const i of order) {
+    const [x, y] = V.toS(...cur[i]), k = u[i] / um, r = 2.2 + 7 * Math.sqrt(k);
+    if (k > .2) { const gg = ctx.createRadialGradient(x, y, 0, x, y, r * 3.2); gg.addColorStop(0, alpha(starCol(i), .4)); gg.addColorStop(1, alpha(starCol(i), 0)); ctx.fillStyle = gg; ctx.fillRect(x - r * 3.2, y - r * 3.2, r * 6.4, r * 6.4); }
+    ctx.fillStyle = starCol(i); ctx.beginPath(); ctx.arc(x, y, r, 0, 6.283); ctx.fill();
+    if (rings && fday[i].length) {
+      const fs = fday[i].slice().sort((a, b) => b.sev - a.sev);
+      ctx.strokeStyle = M.findColor(fs[0]); ctx.lineWidth = Math.min(3.5, 1 + fs.length * .35); ctx.beginPath(); ctx.arc(x, y, r + 3, 0, 6.283); ctx.stroke();
+    }
+    if (truth && tday[i].length) {
+      const planted = tday[i].some(t => t.kind === 'planted');
+      ctx.strokeStyle = planted ? '#ff3b3b' : '#5dff9a'; ctx.lineWidth = 1.6; const q = r + 7;
+      if (planted) { ctx.beginPath(); ctx.moveTo(x - q, y - q); ctx.lineTo(x - q + 5, y - q + 5); ctx.moveTo(x + q, y - q); ctx.lineTo(x + q - 5, y - q + 5); ctx.moveTo(x - q, y + q); ctx.lineTo(x - q + 5, y + q - 5); ctx.moveTo(x + q, y + q); ctx.lineTo(x + q - 5, y + q - 5); ctx.stroke(); }
+      else { ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.arc(x, y, q, 0, 6.283); ctx.stroke(); ctx.setLineDash([]); }
+    }
+    if (i === sel) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, r + 7, 0, 6.283); ctx.stroke(); }
+  }
+  // labels for the oddest days (more as you zoom in)
+  const n = Math.min(order.length, Math.round(10 * Math.sqrt(V.s / V.home()[2])));
+  ctx.font = '600 12px "Red Hat Text",sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+  for (const i of order.slice(-n)) {
+    const [x, y] = V.toS(...cur[i]), r = 2.2 + 7 * Math.sqrt(u[i] / um);
+    ctx.fillStyle = '#e9ecf5'; ctx.fillText(`${VC.dayName(D.days[i]).slice(0, -5)}`, x + r + 6, y - 1);
+    const top = L().top[i][0];
+    if (top && V.s > V.home()[2] * 1.4) { ctx.fillStyle = '#8a90a0'; ctx.font = '11px "Red Hat Text",sans-serif'; ctx.fillText(fname(top[0]), x + r + 6, y + 12); ctx.font = '600 12px "Red Hat Text",sans-serif'; }
+  }
+}
+function hit(px, py) {
+  let best = -1, bd = 14;
+  const u = L().u, um = umax(mode);
+  for (let i = 0; i < ND; i++) { if (!cur[i]) continue; const [x, y] = V.toS(...cur[i]), d = Math.hypot(x - px, y - py) - (2 + 7 * Math.sqrt(u[i] / um)); if (d < bd) { bd = d; best = i; } }
+  return best;
+}
+const zs = z => (z > 0 ? '+' : '') + (Math.abs(z) >= 100 ? fmt(z) : z.toFixed(1)) + ' sd';
+function hover(px, py) {
+  const i = hit(px, py);
+  if (i < 0) return hideTip();
+  const T = L().top[i];
+  showTip(px, py, VC.dayName(D.days[i]), `oddness ${fmt(L().u[i])}${fday[i].length ? ` · ${fday[i].length} finding${fday[i].length > 1 ? 's' : ''}` : ''}`,
+    T.slice(0, 5).map(([j, z]) => [fname(j), zs(z), M.TEST_COL[F[j].test]]));
+}
+$('cv').addEventListener('click', e => {
+  const i = hit(e.clientX, e.clientY);
+  if (i < 0) return;
+  sel = i; V.ask();
+  const T = L().top[i];
+  let h = `<table><tr><td>oddness</td><td class="n">${fmt(L().u[i])} (rank ${1 + D.days.filter((_, k) => (L().u[k] ?? -1) > L().u[i]).length} of ${L().u.filter(u => u != null).length})</td></tr></table>`;
+  h += '<h3>What pulled it out</h3>' + (T.length ? '<table>' + T.map(([j, z]) => `<tr><td><i class="sw" style="background:${M.TEST_COL[F[j].test]}"></i>${esc(fname(j))}</td><td class="n">${zs(z)}</td></tr>`).join('') + '</table>' : '<p class="hint">Nothing: an ordinary day.</p>');
+  if (truth || tday[i].length) h += tday[i].length ? '<h3>Planted by the generator</h3>' + tday[i].map(t => `<div class="find"><i style="background:${t.kind === 'planted' ? '#ff3b3b' : '#5dff9a'}"></i><div><b>${esc(t.type)}</b> · ${esc(t.table)}${t.kind === 'legit' ? ' <em>legit event</em>' : ''}<br>${esc(t.text)}</div></div>`).join('') : '';
+  h += M.findingsHtml(fday[i].slice().sort((a, b) => b.sev - a.sev), D) + M.appDay(D.days[i]);
+  M.card(VC.dayName(D.days[i]), mode === 'raw' ? 'against all days' : 'against the same weekday', h, () => { sel = -1; V.ask(); });
+});
+function glide(to) {
+  const from = cur.map(p => p && p.slice()), t0 = performance.now();
+  cancelAnimationFrame(anim);
+  const step = now => { const k = Math.min(1, (now - t0) / 700), e = k < .5 ? 4 * k * k * k : 1 - (-2 * k + 2) ** 3 / 2; cur = from.map((p, i) => p && to[i] && [p[0] + (to[i][0] - p[0]) * e, p[1] + (to[i][1] - p[1]) * e]); V.ask(); if (k < 1) anim = requestAnimationFrame(step); else V.reset(); };
+  anim = requestAnimationFrame(step);
+}
+M.chrome(V); V.resize(); [V.cx, V.cy, V.s] = V.home(); V.ask();
+segButtons('mode', v => { mode = v; glide(POS[v]); lede(); });
+segButtons('colour', v => { colour = v; V.ask(); chips(); });
+$('rings').onchange = e => { rings = e.target.checked; V.ask(); };
+$('truth').onchange = e => { truth = e.target.checked; V.ask(); chips(); };
+$('path').onchange = e => { path = e.target.checked; V.ask(); };
+function lede() {
+  const ax = L().axes.map(a => a.slice(0, 2).map(([j]) => fname(j)).join(', '));
+  $('ml').textContent = `${D.days.length} days, ${F.length} measures. Across: mostly ${ax[0]} (${Math.round(L().var[0] * 100)}% of the spread). Up and down: ${ax[1]} (${Math.round(L().var[1] * 100)}%).`;
+}
+function chips() {
+  const c = colour === 'time' ? [[timeCol(0), D.days[0].slice(0, 7)], [timeCol(.5), 'mid'], [timeCol(1), D.days[ND - 1].slice(0, 7)]] : [[WDC[0], 'Mon–Fri'], [WDC[5], 'Sat'], [WDC[6], 'Sun']];
+  const tests = [...new Set(D.findings.map(f => f.tests[0]))].map(t => [M.TEST_COL[t], (D.findings.find(f => f.tests[0] === t) || {}).label]);
+  $('chips').innerHTML = c.concat(rings ? tests.map(([a, b]) => [a, b + ' ring']) : []).concat(truth ? [['#ff3b3b', 'planted problem'], ['#5dff9a', 'legit event']] : []).map(([a, b]) => `<span><i style="background:${a}"></i>${esc(b)}</span>`).join('');
+}
+lede(); chips();
+}
+</script>

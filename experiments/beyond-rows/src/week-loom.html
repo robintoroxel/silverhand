@@ -1,0 +1,197 @@
+<title>Week loom</title>
+<meta name="claude:search" content="Every table of a warehouse woven as weeks across and weekdays down, each day cell split into its 24 hours, so the same hour of the same weekday lines up across six months. Colour by row count to see each table's rhythm (office hours, night batches, shift changes), or by the ratio to the median of the same slot in earlier weeks, the scan's own baseline, so holes, walls and bursts glow. The scan's findings are outlined on their hours; click an hour for the same slot every week.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE a weaver's pattern book: each table's week, repeated, so the eye finds the thread that breaks
+   IDEA weeks across, weekdays down, hours inside each day: the scan's baseline (same slot, earlier weeks)
+        becomes a horizontal neighbourhood, and the rhythm of every table a texture
+   PICTURE ten woven bands, teal where rows flow, dark at night and weekends, hot where a slot leaves its pattern
+   COLOUR deep #080a0c; teal ramp for counts; diverging blue ← slate → orange for the ratio; finding outlines
+   TYPE Red Hat Display 800 + Red Hat Text
+   LAYOUT the loom fills the screen; panel top-left; slot card bottom right; phone: bottom sheet */
+:root{--bg:#080a0c;--acc:#4fd1c5}
+/*COMMON_CSS*/
+/*VC_CSS*/
+</style>
+<canvas class="stage" id="cv" aria-label="Hourly row counts of every table, weeks by weekdays"></canvas>
+<div id="load">Threading the loom…</div>
+<div id="tip" hidden></div>
+<aside class="panel" id="panel">
+  <button class="btn" id="toggle" type="button">Hide</button>
+  <h1>Week loom</h1>
+  <p class="sub">Every table as weeks across and weekdays down, each day split into its 24 hours. The same hour of the same weekday lines up in a row, which is how the scan judges a slot: against the median of that slot in the weeks before.</p>
+  <div class="more">
+    <div class="lab">Colour</div>
+    <div class="seg" id="mode"><button data-v="rhythm" aria-pressed="false">Rows per hour</button><button data-v="ratio" aria-pressed="true">Against earlier weeks</button></div>
+    <div class="toggles"><label><input type="checkbox" id="fo" checked> Outline the scan's findings</label></div>
+    <p class="lede" id="ml"></p>
+    <div class="chips" id="chips"></div>
+    <div class="bar"><button class="btn" id="zin" type="button">Zoom in</button><button class="btn" id="zout" type="button">Zoom out</button><button class="btn" id="reset" type="button">Everything</button></div>
+    <p class="hint">Earlier weeks: the median of the same weekday and hour over the previous six weeks, or the next six while history is short, as in the scan. Ratios within a factor of two stay calm. Zoom in far enough and each hour turns into a bar with its baseline as a yellow tick. Hover an hour for counts, click it for that slot in every week.</p>
+  </div>
+</aside>
+<div id="card" hidden>
+  <button class="btn x" id="cx" type="button" aria-label="Close">✕</button>
+  <h2 id="ct"></h2><div class="dsub" id="cs"></div>
+  <div id="ci"></div>
+</div>
+<script>
+{
+/*UI_JS*/
+/*VC_JS*/
+/*MAPS_JS*/
+const D = /*DATA*/null;
+const { fmt, esc, WD } = M;
+const NW = D.weeks, G = 2.5, CW = 24 + G, RH = 5, RG = .7, TH = 10, TB = 7 * (RH + RG) + TH + 4, LM = 22;
+const flow = VC.ramp([[0, '#0b1114'], [.15, '#0f3a3d'], [.5, '#1f8a82'], [.8, '#5fe0d2'], [1, '#e6fffb']]);
+const div = VC.ramp([[0, '#3d7bff'], [.4, '#16233d'], [.5, '#141a22'], [.6, '#4a2a12'], [.82, '#ff8a2a'], [1, '#fff0c8']]);
+const ratioCol = s => div(.5 + Math.sign(s) * Math.min(4, Math.max(0, Math.abs(s) - 1)) / 8);
+let mode = 'ratio', outline = true, sel = null;
+
+const med = a => { const s = a.slice().sort((x, y) => x - y); return s.length ? s[s.length >> 1] : null; };
+const inData = g => g >= D.first && g <= D.last;
+const inHours = k => k >= D.h_lo && k <= D.h_hi; // the first and last day are partial
+for (const t of D.loom) {
+  const H = t.n.length;
+  t.b = new Array(H).fill(null);
+  for (let s = 0; s < H; s++) {
+    if (!inHours(s)) continue;
+    const pick = dir => { const v = []; for (let k = 1; k <= D.baseline_weeks; k++) { const r = s + dir * 168 * k; if (r >= 0 && r < H && inHours(r)) v.push(t.n[r]); } return v; };
+    let v = pick(-1); if (v.length < D.min_history) v = pick(1);
+    t.b[s] = v.length >= D.min_history ? med(v) : null;
+  }
+  const sorted = t.n.filter(x => x > 0).sort((a, b) => a - b);
+  t.p99 = sorted[Math.floor(sorted.length * .99)] || 1;
+  t.finds = D.findings.filter(f => f.table === t.name);
+  t.info = D.tables.find(x => x.name === t.name);
+}
+const ratio = (t, s) => t.b[s] == null ? null : Math.log2((t.n[s] + 1) / (t.b[s] + 1));
+const dayStr = g => D.days[g - D.first];
+
+const V = makeView($('cv'), { maxS: 120, world: () => [-LM, -4, NW * CW, D.loom.length * TB], draw, hover });
+function draw() {
+  const ctx = V.ctx, vw = V.vw, vh = V.vh, s = V.s;
+  ctx.fillStyle = '#080a0c'; ctx.fillRect(0, 0, vw, vh);
+  const [wx0, wy0] = V.toW(0, 0), [wx1, wy1] = V.toW(vw, vh);
+  const w0 = Math.max(0, Math.floor(wx0 / CW)), w1 = Math.min(NW, Math.ceil(wx1 / CW));
+  const barMode = s >= 6;
+  D.loom.forEach((t, ti) => {
+    const y0 = ti * TB;
+    if (y0 > wy1 || y0 + TB < wy0) return;
+    // table header
+    const [hx, hy] = V.toS(-LM, y0);
+    if (TH * s > 9) {
+      ctx.fillStyle = '#eef0f6'; ctx.font = `700 ${Math.min(16, TH * s * .5)}px "Red Hat Display",sans-serif`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillText(`${t.info.db}.${t.info.schema}.${t.name}`, Math.max(8, hx), hy + TH * s * .45);
+    }
+    for (let wd = 0; wd < 7; wd++) {
+      const ry = y0 + TH + wd * (RH + RG), [, sy] = V.toS(0, ry), hp = RH * s;
+      if (sy > vh || sy + hp < 0) continue;
+      for (let w = w0; w < w1; w++) {
+        const g = w * 7 + wd, [cx] = V.toS(w * CW, 0);
+        if (!inData(g)) { ctx.fillStyle = '#0d0f13'; ctx.fillRect(cx, sy, 24 * s, hp); continue; }
+        if (barMode) { ctx.fillStyle = '#0f1318'; ctx.fillRect(cx, sy, 24 * s, hp); }
+        for (let h = 0; h < 24; h++) {
+          const k = g * 24 + h, n = t.n[k], x = cx + h * s, ww = Math.max(.6, s - (s > 3 ? .5 : 0));
+          if (!inHours(k)) { ctx.fillStyle = '#0d0f13'; ctx.fillRect(x, sy, ww, hp); continue; }
+          if (barMode) {
+            const r = ratio(t, k);
+            ctx.fillStyle = mode === 'ratio' && r != null ? ratioCol(r) : flow(.25 + .75 * Math.sqrt(Math.min(1, n / t.p99)));
+            const bh = Math.min(1, n / t.p99) * (hp - 2);
+            ctx.fillRect(x, sy + hp - 1 - bh, ww, Math.max(n ? 1 : 0, bh));
+            if (t.b[k] != null) { ctx.fillStyle = '#ffd166'; ctx.fillRect(x, sy + hp - 1 - Math.min(1, t.b[k] / t.p99) * (hp - 2) - .75, ww, 1.5); }
+          } else {
+            const r = ratio(t, k);
+            ctx.fillStyle = mode === 'ratio' ? (r == null ? flow(Math.sqrt(Math.min(1, n / t.p99)) * .5) : ratioCol(r)) : flow(Math.sqrt(Math.min(1, n / t.p99)));
+            ctx.fillRect(x, sy, ww, hp);
+          }
+        }
+      }
+      // weekday label
+      if (hp >= 7) {
+        const lx = Math.max(V.toS(-1, 0)[0], 40);
+        if (V.toS(-1, 0)[0] < 40) { ctx.fillStyle = 'rgba(8,10,12,.85)'; ctx.fillRect(0, sy, 44, hp); }
+        ctx.fillStyle = wd >= 5 ? '#7d8493' : '#c9ced8'; ctx.font = `500 ${Math.min(13, hp * .7)}px "Red Hat Text",sans-serif`; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+        ctx.fillText(WD[wd], lx, sy + hp / 2);
+      }
+    }
+    // findings: outlines over their hours, one box per day they touch
+    if (outline) for (const f of t.finds) {
+      for (let g = Math.floor(f.h0 / 24); g <= Math.floor(f.h1 / 24); g++) {
+        const w = Math.floor(g / 7), wd = g % 7;
+        if (w < w0 - 1 || w > w1) continue;
+        const a = Math.max(f.h0, g * 24) - g * 24, b = Math.min(f.h1, g * 24 + 23) - g * 24;
+        const [x, y] = V.toS(w * CW + a, y0 + TH + wd * (RH + RG));
+        ctx.strokeStyle = M.findColor(f); ctx.lineWidth = s > 4 ? 2 : 1.25;
+        ctx.strokeRect(x - .5, y - .5, Math.max(2, (b - a + 1) * s) + 1, RH * s + 1);
+      }
+    }
+    if (sel && sel.t === t) {
+      const w = Math.floor(sel.g / 7), wd = sel.g % 7, [x, y] = V.toS(w * CW + sel.h, y0 + TH + wd * (RH + RG));
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.strokeRect(x - 1, y - 1, Math.max(3, s) + 2, RH * s + 2);
+      // the same slot in every other week
+      ctx.fillStyle = 'rgba(255,255,255,.6)';
+      for (let k = 0; k < NW; k++) { if (k === w) continue; const [xx] = V.toS(k * CW + sel.h, 0); ctx.fillRect(xx, y - 3, Math.max(1.5, s), 2); }
+    }
+  });
+  // week axis
+  ctx.fillStyle = 'rgba(8,10,12,.88)'; ctx.fillRect(0, vh - 22, vw, 22);
+  ctx.fillStyle = '#9aa1b4'; ctx.font = '12px "Red Hat Text",sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  const colPx = CW * s, every = colPx > 60 ? 1 : colPx > 30 ? 2 : 4;
+  for (let w = w0; w < w1; w++) {
+    if (w % every) continue;
+    const m = new Date(D.monday + 'T00:00:00Z'); m.setUTCDate(m.getUTCDate() + w * 7);
+    ctx.fillText(`${m.getUTCDate()} ${VC.MON[m.getUTCMonth()]}`, V.toS(w * CW, 0)[0], vh - 11);
+  }
+  if (colPx > 200) for (let w = w0; w < w1; w++) for (let h = 0; h < 24; h += colPx > 500 ? 3 : 6) { ctx.fillStyle = '#5d6373'; ctx.fillText(String(h).padStart(2, '0'), V.toS(w * CW + h, 0)[0] + 1, vh - 30); }
+}
+function at(px, py) {
+  const [x, y] = V.toW(px, py), ti = Math.floor(y / TB), t = D.loom[ti];
+  if (!t) return null;
+  const ry = y - ti * TB - TH, wd = Math.floor(ry / (RH + RG));
+  if (ry < 0 || wd > 6 || ry - wd * (RH + RG) > RH) return null;
+  const w = Math.floor(x / CW), h = Math.floor(x - w * CW), g = w * 7 + wd;
+  if (w < 0 || w >= NW || h > 23 || !inHours(g * 24 + h)) return null;
+  return { t, g, h, k: g * 24 + h };
+}
+const fsAt = (t, k) => t.finds.filter(f => k >= f.h0 && k <= f.h1);
+function hover(px, py) {
+  const a = at(px, py);
+  if (!a) return hideTip();
+  const { t, k, g, h } = a, r = ratio(t, k);
+  const rows = [['rows', fmt(t.n[k])], ['earlier weeks (median)', t.b[k] == null ? 'too little history' : fmt(t.b[k])]];
+  if (r != null) rows.push(['ratio', (t.n[k] + 1) / (t.b[k] + 1) >= 1 ? '×' + fmt((t.n[k] + 1) / (t.b[k] + 1)) : '÷' + fmt((t.b[k] + 1) / (t.n[k] + 1)), ratioCol(r)]);
+  for (const f of fsAt(t, k)) rows.push([f.label + (f.column ? ' · ' + f.column : ''), '×' + fmt(f.sev), M.findColor(f)]);
+  showTip(px, py, `${t.name} · ${String(h).padStart(2, '0')}:00`, VC.dayName(dayStr(g)), rows);
+}
+$('cv').addEventListener('click', e => {
+  const a = at(e.clientX, e.clientY);
+  if (!a) return;
+  const { t, g, h, k } = a, w = Math.floor(g / 7), wd = g % 7;
+  sel = a; V.ask();
+  const slot = [], base = [], labels = [];
+  for (let x = 0; x < NW; x++) { const kk = (x * 7 + wd) * 24 + h; const ok = inData(x * 7 + wd); slot.push(ok ? t.n[kk] : null); base.push(ok ? t.b[kk] : null); if (x % 4 === 0 && ok) labels.push([x, dayStr(x * 7 + wd).slice(5)]); }
+  const day = [], dbase = [];
+  for (let hh = 0; hh < 24; hh++) { day.push(t.n[g * 24 + hh]); dbase.push(t.b[g * 24 + hh]); }
+  const fs = t.finds.filter(f => f.h0 <= g * 24 + 23 && f.h1 >= g * 24);
+  M.card(`${t.name} · ${WD[wd]} ${String(h).padStart(2, '0')}:00`, VC.dayName(dayStr(g)),
+    `<table><tr><td>rows this hour</td><td class="n">${fmt(t.n[k])}</td></tr><tr><td>median of earlier weeks</td><td class="n">${t.b[k] == null ? '–' : fmt(t.b[k])}</td></tr></table>` +
+    `<h3>${WD[wd]} ${String(h).padStart(2, '0')}:00, every week</h3>${M.bars(slot, { hi: w, line: base, labels })}` +
+    `<h3>The whole day, hour by hour</h3>${M.bars(day, { hi: h, line: dbase, labels: [[0, '00'], [6, '06'], [12, '12'], [18, '18']] })}` +
+    `<p class="hint">Bars: rows; yellow line: the median of the same slot in earlier weeks.</p>` +
+    M.findingsHtml(fs, D) + M.appDay(dayStr(g), t.name), () => { sel = null; V.ask(); });
+});
+M.chrome(V); V.resize(); [V.cx, V.cy, V.s] = V.home(); V.ask();
+segButtons('mode', v => { mode = v; V.ask(); chips(); });
+$('fo').onchange = e => { outline = e.target.checked; V.ask(); };
+$('ml').textContent = `${D.loom.length} tables, ${D.days.length} days in ${NW} weeks, ${D.findings.length} scan findings outlined on their hours.`;
+function chips() {
+  const tests = [...new Set(D.findings.map(f => f.tests[0]))], lab = x => D.findings.find(f => f.tests[0] === x).label;
+  $('chips').innerHTML = (mode === 'ratio' ? [[ratioCol(-3), 'fewer than earlier weeks'], [ratioCol(0), 'as usual'], [ratioCol(2), 'more'], [ratioCol(4), 'far more']] : [[flow(.2), 'few rows'], [flow(.6), 'busy'], [flow(1), 'peak']])
+    .concat(tests.map(x => [M.TEST_COL[x] || '#9887ef', lab(x)])).map(([c, n]) => `<span><i style="background:${c}"></i>${esc(n)}</span>`).join('');
+}
+chips();
+}
+</script>
