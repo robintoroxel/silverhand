@@ -45,3 +45,21 @@ def test_hour_grain_finds_intraday_bursts(store: Store) -> None:
     assert "11-18 03" in hours  # A20
     assert "11-22 17" in hours  # A05 backfill after the outage
     assert ev["sensor_readings"] == [("gap", ROWS, "11-10 00")]  # one 24-cell run
+
+
+def test_placeholder_timestamps_are_strays(store: Store) -> None:
+    """1970-01-01 (A23) and 1900-01-01 (A24) stay in the tables but do not stretch their span."""
+    from silverhand_backend.counts import fine_cells, plan
+
+    o, c = store.table("orders"), store.table("customers")
+    assert (o.strays, c.strays) == (140, 85)
+    assert pd.Timestamp(o.x_min, unit="ms").year == 2026 and pd.Timestamp(c.x_min, unit="ms").year == 2026
+    p = plan(store, TZ)
+    assert p["top"] == "month"
+    days = {(s["table"], pd.Timestamp(s["start"], unit="ms", tz="UTC").tz_convert(TZ).strftime("%Y-%m-%d"), s["n"]) for s in p["strays"]}
+    assert days == {("orders", "1970-01-01", 140), ("customers", "1900-01-01", 85)}
+    cells = count_cells(store, o, "hour", TZ, now=NOW)
+    assert [s["n"] for s in cells["strays"]] == [140]
+    assert pd.Timestamp(cells["starts"][0], unit="ms").year == 2026
+    fc = fine_cells(store, o, TZ, "1970-01-01", 15)
+    assert sum(fc["n"]) == 140 and max(fc["median"]) == 0

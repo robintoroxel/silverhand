@@ -198,7 +198,7 @@ export function FindingDetail({ mark, tz, open, onDismiss, onClose, linked, onOp
               <option value="">{checked.size ? `Attach this + ${checked.size} ticked to…` : "Attach to anomaly…"}</option>
               {sortedAnomalies.map((a) => (
                 <option key={a.anomaly_id} value={a.anomaly_id}>
-                  {a.title} ({a.table_name}, {a.status})
+                  {a.title} ({a.table_name}, {a.status === "rejected" ? "dismissed: rejected after review" : a.status})
                 </option>
               ))}
             </select>

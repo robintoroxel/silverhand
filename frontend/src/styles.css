@@ -1166,8 +1166,70 @@ h3.tabs button.active {
 .findings-table tr.selected td {
   background: rgba(224, 179, 65, 0.14);
 }
-.findings-table tr.selected td:first-child {
-  box-shadow: inset 3px 0 0 #e0b341;
+/* every row: a stripe in its status colour down the left edge; the selected row's is wider */
+.findings-table tbody tr td:first-child {
+  box-shadow: inset 3px 0 0 var(--st, transparent);
+}
+.findings-table tbody tr.selected td:first-child {
+  box-shadow: inset 5px 0 0 var(--st, #e0b341);
+}
+
+/* the status, as a pill in its colour that opens the row's next steps */
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 108px;
+  padding: 2px 8px 2px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--st) 55%, transparent);
+  background: color-mix(in srgb, var(--st) 18%, transparent);
+  color: color-mix(in srgb, var(--st) 55%, white);
+  font-weight: 600;
+  font-size: 12px;
+  line-height: 18px;
+}
+.status-pill .caret {
+  margin-left: auto;
+  font-size: 9px;
+  opacity: 0.7;
+}
+.status-pill:hover,
+.status-pill.active {
+  background: color-mix(in srgb, var(--st) 32%, transparent);
+  border-color: var(--st);
+}
+.status-pill.still {
+  cursor: default;
+}
+.status-pill.still:hover {
+  background: color-mix(in srgb, var(--st) 18%, transparent);
+  border-color: color-mix(in srgb, var(--st) 55%, transparent);
+}
+.status-pill.small {
+  min-width: 96px;
+  font-size: 11px;
+  line-height: 16px;
+}
+.status-pill .status-dot {
+  width: 8px;
+  height: 8px;
+}
+.status-menu {
+  position: fixed;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  min-width: 190px;
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+.status-menu button {
+  text-align: left;
 }
 .finding-detail {
   min-height: 0;

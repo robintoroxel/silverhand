@@ -65,6 +65,22 @@ def _grid(t: TableInfo, grain: str, tz: str, now: pd.Timestamp) -> tuple[pd.Date
     return starts[keep], ends[keep]
 
 
+def stray_cells(store: Store, t: TableInfo, grain: str, tz: str) -> list[dict[str, Any]]:
+    """Rows outside the table's span (placeholder timestamps such as 1970-01-01), per local day or hour.
+    Nothing is usual there, so they are not on the zero-filled grid: each cell carries its rows only."""
+    if not t.strays:
+        return []
+    unit = "day" if grain == "day" else "hour"
+    df = store.df(
+        f"SELECT date_trunc('{unit}', timezone('{tz}', to_timestamp(_x / 1000))) b, count(*) n FROM {q(t.name)} "
+        f"WHERE _x < {t.x_min!r} OR _x > {t.x_max!r} GROUP BY 1 ORDER BY 1"
+    )
+    local = pd.DatetimeIndex(df["b"])
+    step = pd.Timedelta(days=1) if unit == "day" else pd.Timedelta(hours=1)
+    to_ms = lambda ix: (ix.tz_localize(tz, ambiguous=False, nonexistent="shift_forward").tz_convert("UTC").as_unit("ms").asi8.astype(float)).tolist()  # noqa: E731
+    return [{"start": a, "end": b, "n": int(n)} for a, b, n in zip(to_ms(local), to_ms(local + step), df["n"])]
+
+
 def count_cells(store: Store, t: TableInfo, grain: str, tz: str, now: pd.Timestamp | None = None) -> dict[str, Any]:
     if grain not in RULES:
         raise ValueError(f"grain must be one of {list(RULES)}")
@@ -80,7 +96,8 @@ def count_cells(store: Store, t: TableInfo, grain: str, tz: str, now: pd.Timesta
 
     starts, ends = _grid(t, grain, tz, now)
     if len(starts) == 0:
-        return {"table": t.name, "grain": grain, "tz": tz, "rule": asdict(rule), "starts": [], "ends": [], "tracks": {}, "events": []}
+        return {"table": t.name, "grain": grain, "tz": tz, "rule": asdict(rule), "starts": [], "ends": [], "tracks": {}, "events": [],
+                "strays": stray_cells(store, t, grain, tz)}
     agg = agg.reindex(starts, fill_value=0)
 
     slot = starts.day_of_week if grain == "day" else starts.day_of_week * 24 + starts.hour
@@ -151,6 +168,7 @@ def count_cells(store: Store, t: TableInfo, grain: str, tz: str, now: pd.Timesta
         "ends": (ends.as_unit("ns").asi8 / 1e6).tolist(),
         "tracks": tracks,
         "events": events,
+        "strays": stray_cells(store, t, grain, tz),
     }
 
 
@@ -163,7 +181,7 @@ FINE_MIN_ROWS = 5
 FINE_GAP_BASELINE = 3
 
 
-def plan(store: Store) -> dict[str, Any]:
+def plan(store: Store, tz: str = "UTC") -> dict[str, Any]:
     tables = sorted(store.tables.values(), key=lambda t: t.order)
     if not tables:
         return {"top": "month", "start": 0, "end": 0, "tables": {}}
@@ -174,7 +192,9 @@ def plan(store: Store) -> dict[str, Any]:
         per_hour = t.rows / max(int(active), 1)
         steps = [s for s in FINE_STEPS if per_hour * s / 60 >= FINE_MIN_ROWS]
         out[t.name] = {"rows_per_active_hour": round(per_hour, 2), "steps": steps}
-    return {"top": "year" if hi - lo > 3 * 365.25 * 86_400_000 else "month", "start": lo, "end": hi, "tables": out}
+    # days with rows outside their table's span: the calendar draws them as their own months, next to the rest
+    strays = [{"table": t.name, **c} for t in tables for c in stray_cells(store, t, "day", tz)]
+    return {"top": "year" if hi - lo > 3 * 365.25 * 86_400_000 else "month", "start": lo, "end": hi, "tables": out, "strays": strays}
 
 
 def fine_cells(store: Store, t: TableInfo, tz: str, day: str, step: int) -> dict[str, Any]:
@@ -186,7 +206,8 @@ def fine_cells(store: Store, t: TableInfo, tz: str, day: str, step: int) -> dict
     lo = pd.Timestamp(t.x_min, unit="ms", tz="UTC").tz_convert(tz).tz_localize(None)
     hi = pd.Timestamp(t.x_max, unit="ms", tz="UTC").tz_convert(tz).tz_localize(None)
     days = [d0 + pd.Timedelta(weeks=k) for k in range(-WEEKS, WEEKS + 1)]
-    days = [d for d in days if d >= lo.normalize() and d + pd.Timedelta(days=1) <= hi.normalize() + pd.Timedelta(days=1)]
+    inside = lo.normalize() <= d0 <= hi.normalize()
+    days = [d for d in days if d >= lo.normalize() and d + pd.Timedelta(days=1) <= hi.normalize() + pd.Timedelta(days=1)] if inside else []
     if d0 not in days:
         days.append(d0)
     lits = ", ".join(f"DATE '{d.date()}'" for d in days)
@@ -204,7 +225,7 @@ def fine_cells(store: Store, t: TableInfo, tz: str, day: str, step: int) -> dict
             mat[i, s] = n
     me = ix[d0.date()]
     n = mat[me]
-    med = np.median(mat, axis=0)
+    med = np.median(mat, axis=0) if inside else np.zeros(slots)  # a stray day (1970-01-01): nothing is usual there
     mult = n / np.maximum(med, 1.0)
     with np.errstate(divide="ignore"):
         val = np.clip(np.log10(np.maximum(mult, 1e-12)), FLOOR, CEILING)

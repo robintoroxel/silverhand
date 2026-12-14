@@ -72,3 +72,18 @@ export function fly(a: Camera, b: Camera, set: (c: Camera) => void, ms = 320): (
   raf = requestAnimationFrame(step);
   return () => cancelAnimationFrame(raf);
 }
+
+/**
+ * Keep the content box b in view: along an axis where it is smaller than the view rect it stays centred there
+ * (it can't be dragged about), and where it is larger its edges can't come inside the view's edges, so there is
+ * never empty space beside it. `view` is in screen px (the part of the w × h canvas the content should fill).
+ */
+export function clampCam(c: Camera, b: Box, view: Box, w: number, h: number): Camera {
+  const axis = (cx: number, lo: number, len: number, vlo: number, vlen: number, full: number) => {
+    if (len * c.s <= vlen) return lo + len / 2 - (vlo + vlen / 2 - full / 2) / c.s;
+    const min = lo + (full / 2 - vlo) / c.s;
+    const max = lo + len + (full / 2 - vlo - vlen) / c.s;
+    return Math.min(max, Math.max(min, cx));
+  };
+  return { s: c.s, cx: axis(c.cx, b.x, b.w, view.x, view.w, w), cy: axis(c.cy, b.y, b.h, view.y, view.h, h) };
+}

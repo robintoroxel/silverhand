@@ -3,10 +3,10 @@
 // the test measured, in context). The selection lives in the URL (#/manage?anomaly=… or ?finding=…).
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type Anomaly, type Catalog, type ScanState } from "../api";
+import { api, type Anomaly, type Catalog, type Finding, type ScanState } from "../api";
 import { linkedAnomaly, toMarks } from "../shared/findings";
 import { GroupDetail } from "./GroupDetail";
-import { groupFindings, parseGroupKey } from "./groups";
+import { groupFindings, parseGroupKey, type Group } from "./groups";
 import { FindingDetail } from "./FindingDetail";
 import { AnomalyDetail, StaleAnomaly } from "./AnomalyDetail";
 import { ScanControl } from "../shared/ScanControl";
@@ -49,6 +49,31 @@ export function ManagePage({ anomalies, anomaliesLoaded, reload, catalog, scan, 
     () => (selAnomaly ? marks.filter((m) => linkedAnomaly(m.f, anomalies)?.anomaly_id === selAnomaly.anomaly_id).sort((p, q) => q.f.severity - p.f.severity) : []),
     [selAnomaly, marks, anomalies],
   );
+  // recording a finding, or a group's window, as an anomaly: from the status pill in the list or the detail view
+  const proposeFinding = (f: Finding) =>
+    setProposal({
+      table: f.table,
+      predicate: f.predicate,
+      title: f.text,
+      description: `Scan finding: ${f.test_label}, ${f.text}`,
+      columns: f.column ? [f.column] : [],
+      snapshot: { source: "finding", finding: f.id, test: f.test, severity: f.severity, text: f.text },
+      findings: [f],
+    });
+  const proposeGroup = (g: Group) => {
+    const t = catalog.tables.find((x) => x.name === g.table);
+    setProposal({
+      table: g.table,
+      predicate: { table: g.table, time: { column: t?.x ?? "", start: isoNoZ(g.start), end: isoNoZ(g.end) } },
+      title: g.members[0].f.text,
+      description: g.members.map((m) => `${m.f.test_label}: ${m.f.text}`).join("\n"),
+      columns: [...new Set(g.members.map((m) => m.f.column).filter((c): c is string => !!c))],
+      snapshot: { source: "group", findings: g.members.map((m) => m.f.id) },
+      findings: g.members.map((m) => m.f),
+    });
+  };
+  const dismissGroup = (g: Group, dismissed: boolean, comment?: string) =>
+    g.members.filter((m) => m.status === (dismissed ? "open" : "dismissed")).forEach((m) => scan.dismiss(m.f, dismissed, comment));
   const onSelect = (s: Sel, how: "click" | "key") => {
     const replace = how === "key";
     if (!s) return select(null, { replace });
@@ -78,12 +103,23 @@ export function ManagePage({ anomalies, anomaliesLoaded, reload, catalog, scan, 
         {scan.error ? <span className="err small">{scan.error}</span> : null}
         <span className="spacer" />
         <span className="muted small">
-          open → proposed → confirmed → deployed · open findings are what the scan flagged; <b>Propose as anomaly…</b> records one, <b>Dismiss…</b> records that it is ordinary
+          open → proposed → confirmed → deployed · click a row's status for its next step: <b>Propose as anomaly…</b> records a finding, <b>Dismiss</b> marks it ordinary
         </span>
       </div>
       <div className={`manage-main${sel ? " with-detail" : ""}`} ref={main} style={sel ? { gridTemplateRows: `${(split * 100).toFixed(2)}% 7px minmax(0, 1fr)` } : undefined}>
         <div className="manage-top">
-          <WorkList scan={scan.scan} marks={marks} anomalies={anomalies} sel={sel} onSelect={onSelect} onDismiss={scan.dismiss} />
+          <WorkList
+            scan={scan.scan}
+            marks={marks}
+            anomalies={anomalies}
+            sel={sel}
+            onSelect={onSelect}
+            onDismiss={scan.dismiss}
+            onProposeFinding={proposeFinding}
+            onProposeGroup={proposeGroup}
+            onDismissGroup={dismissGroup}
+            onStatus={(a, to) => api.setStatus(a.anomaly_id, to, "").then(reload)}
+          />
         </div>
         {sel ? <Splitter main={main} split={split} setSplit={setSplit} /> : null}
         {selMark ? (
@@ -95,17 +131,7 @@ export function ManagePage({ anomalies, anomaliesLoaded, reload, catalog, scan, 
             group={groupOf}
             onOpenGroup={(key) => selectGroup(key, {})}
             onSolo={(on) => scan.solo(selMark.f, on)}
-            onPropose={() =>
-              setProposal({
-                table: selMark.f.table,
-                predicate: selMark.f.predicate,
-                title: selMark.f.text,
-                description: `Scan finding: ${selMark.f.test_label}, ${selMark.f.text}`,
-                columns: selMark.f.column ? [selMark.f.column] : [],
-                snapshot: { source: "finding", finding: selMark.f.id, test: selMark.f.test, severity: selMark.f.severity, text: selMark.f.text },
-                findings: [selMark.f],
-              })
-            }
+            onPropose={() => proposeFinding(selMark.f)}
             view={linkView}
             onView={(v) => select(selMark.f, { replace: true, view: v })}
             marks={marks}
@@ -132,21 +158,9 @@ export function ManagePage({ anomalies, anomaliesLoaded, reload, catalog, scan, 
             marks={marks}
             tz={tz}
             onPick={(f) => select(f, {})}
-            onDismissAll={(comment) => selGroup.members.filter((m) => m.status === "open").forEach((m) => scan.dismiss(m.f, true, comment))}
-            onReopenAll={() => selGroup.members.filter((m) => m.status === "dismissed").forEach((m) => scan.dismiss(m.f, false))}
-            onPropose={() => {
-              const t = catalog.tables.find((x) => x.name === selGroup.table);
-              const top = selGroup.members[0].f;
-              setProposal({
-                table: selGroup.table,
-                predicate: { table: selGroup.table, time: { column: t?.x ?? "", start: isoNoZ(selGroup.start), end: isoNoZ(selGroup.end) } },
-                title: top.text,
-                description: selGroup.members.map((m) => `${m.f.test_label}: ${m.f.text}`).join("\n"),
-                columns: [...new Set(selGroup.members.map((m) => m.f.column).filter((c): c is string => !!c))],
-                snapshot: { source: "group", findings: selGroup.members.map((m) => m.f.id) },
-                findings: selGroup.members.map((m) => m.f),
-              });
-            }}
+            onDismissAll={(comment) => dismissGroup(selGroup, true, comment)}
+            onReopenAll={() => dismissGroup(selGroup, false)}
+            onPropose={() => proposeGroup(selGroup)}
             onOpen={() => openRange({ table: selGroup.table, start: selGroup.start, end: selGroup.end })}
             onOpenLoom={() => navigate(loomHash({ table: selGroup.table, day: dayOf(selGroup.start, tz), hour: hourOf(selGroup.start, tz) }))}
             onSolo={(f) => {

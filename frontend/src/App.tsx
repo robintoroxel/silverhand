@@ -8,7 +8,7 @@ import { useScan } from "./scan";
 import { findingStatus } from "./shared/findings";
 import { anomalyHash, findingHash, groupHash, navigate, parseRange } from "./links";
 
-const VERSION = "0.2";
+const VERSION = "0.2.1";
 
 function useHash() {
   const [hash, setHash] = useState(window.location.hash || "#/counts");
@@ -83,7 +83,7 @@ export function App() {
             Value Shapes
           </a>
           <a href="#/manage" className={route === "manage" ? "active" : ""}>
-            Anomalies <span className="count" title="recorded anomalies, not rejected">{anomalies.filter((a) => a.status !== "rejected").length}</span>
+            Anomalies <span className="count" title="recorded anomalies, not dismissed">{anomalies.filter((a) => a.status !== "rejected").length}</span>
             {nOpen ? (
               <span className="count open" title="scan findings nobody has decided on yet">
                 {nOpen} open

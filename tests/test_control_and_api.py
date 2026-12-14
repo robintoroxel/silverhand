@@ -29,6 +29,11 @@ def test_status_workflow(tmp_path: Path) -> None:
     assert c.deployed_countermeasures("orders") == []
     hist = [h["to_status"] for h in c.get_anomaly(aid)["history"]]
     assert hist == ["proposed", "confirmed", "deployed", "confirmed"]
+    c.set_status(aid, "rejected")
+    with pytest.raises(sh.TransitionError):
+        c.set_status(aid, "confirmed")  # a rejected anomaly is reopened as proposed, then reviewed again
+    c.set_status(aid, "proposed", comment="reopen")
+    assert c.get_anomaly(aid)["status"] == "proposed"
 
 
 def _unpack(blob: bytes) -> dict:

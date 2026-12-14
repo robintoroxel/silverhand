@@ -149,7 +149,8 @@ def _grid(store: Store, t: TableInfo, tz: str) -> tuple[Grid, str]:
     hours = max((t.x_max - t.x_min) / HOUR_MS, 1.0)
     grain = "hour" if t.rows / hours >= HOURLY_MIN else "day"
     bin_sql = f"date_trunc('{grain}', timezone('{tz}', to_timestamp(_x / 1000)))"
-    r = store.df(f"SELECT min({bin_sql}) lo, max({bin_sql}) hi FROM {q(t.name)}").iloc[0]
+    # the table's span, not its min and max: stray placeholder timestamps (1970, 1900) would stretch the grid
+    r = store.df(f"SELECT min({bin_sql}) lo, max({bin_sql}) hi FROM {q(t.name)} WHERE _x >= {t.x_min!r} AND _x <= {t.x_max!r}").iloc[0]
     freq = "h" if grain == "hour" else "D"
     local = pd.date_range(pd.Timestamp(r["lo"]), pd.Timestamp(r["hi"]), freq=freq)
     starts = local.tz_localize(tz, ambiguous=False, nonexistent="shift_forward").tz_convert("UTC")

@@ -1,22 +1,26 @@
 // The Anomalies page's one list: recorded anomalies first, ordered by where they are in the workflow
-// (proposed → confirmed → deployed → rejected) and then newest first, each with its scan findings folded
+// (proposed → confirmed → deployed → rejected, shown as dismissed) and then newest first, each with its scan findings folded
 // underneath; then the scan's open findings, most severe first, where findings on one table over the same
 // window are folded into a group (see groups.ts); dismissed ones last. One lifecycle:
-// open (the scan flagged it) → proposed (a person recorded it) → confirmed → deployed, or dismissed / rejected.
-// Click a row for its detail view below; ↑/↓ step through the visible rows, Esc closes.
+// open (the scan flagged it) → proposed (a person recorded it) → confirmed → deployed, or dismissed: a finding
+// judged ordinary, or a recorded anomaly rejected after review (one status on screen, two records underneath).
+// Click a row for its detail view below; ↑/↓ step through the visible rows, Esc closes. The status is a pill
+// in the status colour, with a stripe down the row's left edge; click the pill for the row's next steps.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Anomaly, Finding, ScanState } from "../api";
+import type { Anomaly, Finding, ScanState, Status } from "../api";
 import { fmtDuration } from "../format";
-import { fmtSeverity, linkedAnomaly, STATUS_COLORS, STATUS_LABEL, type FindingStatus, type Mark } from "../shared/findings";
+import { fmtSeverity, linkedAnomaly, shownStatus, STATUS_COLORS, type FindingStatus, type Mark } from "../shared/findings";
 import { TESTS_HELP } from "../shared/ScanControl";
 import { fmtLocal } from "../format";
 import { groupFindings, type Group } from "./groups";
+import { ACTIONS } from "./AnomalyDetail";
+import { StatusPill, type Step } from "./StatusPill";
 
 export type Sel = { kind: "finding"; id: string } | { kind: "anomaly"; id: string } | { kind: "group"; id: string } | null;
 
 const WORKFLOW: FindingStatus[] = ["proposed", "confirmed", "deployed", "rejected"];
-const ALL: FindingStatus[] = ["open", "proposed", "confirmed", "deployed", "rejected", "dismissed"];
+const ALL: FindingStatus[] = ["open", "proposed", "confirmed", "deployed", "dismissed"];
 const DEFAULT_ON: FindingStatus[] = ["open", "proposed", "confirmed", "deployed"];
 const FILTER_HELP: Record<FindingStatus, string> = {
   open: "Flagged by the scan, nobody has decided yet",
@@ -24,7 +28,7 @@ const FILTER_HELP: Record<FindingStatus, string> = {
   confirmed: "Confirmed; its countermeasure can be deployed",
   deployed: "Its countermeasure runs in the ETL",
   rejected: "A recorded anomaly that was turned down",
-  dismissed: "Scan findings judged ordinary (who, when and why are recorded)",
+  dismissed: "Not an anomaly: scan findings judged ordinary, and recorded anomalies rejected after review (who, when and why are recorded)",
 };
 
 const ms = (s: string | null | undefined, fallback: number) => (s ? Date.parse(s.endsWith("Z") ? s : s + "Z") : fallback);
@@ -37,7 +41,14 @@ interface Props {
   /** "click" adds a history entry, "key" (↑/↓, Esc) replaces it */
   onSelect: (s: Sel, how: "click" | "key") => void;
   onDismiss: (f: Finding, dismissed: boolean) => void;
+  onProposeFinding: (f: Finding) => void;
+  onProposeGroup: (g: Group) => void;
+  onDismissGroup: (g: Group, dismissed: boolean) => void;
+  onStatus: (a: Anomaly, to: Status) => Promise<unknown>;
 }
+
+/** The stripe down a row's left edge, in its status colour. */
+const stripe = (s: FindingStatus) => ({ "--st": STATUS_COLORS[s] }) as React.CSSProperties;
 
 type Row =
   | { kind: "anomaly"; a: Anomaly; kids: Mark[] }
@@ -45,7 +56,25 @@ type Row =
   | { kind: "finding"; m: Mark; parent: { a: Anomaly } | { g: Group } | null };
 const rowId = (r: Row) => (r.kind === "anomaly" ? r.a.anomaly_id : r.kind === "group" ? r.g.key : r.m.f.id);
 
-export function WorkList({ scan, marks, anomalies, sel, onSelect, onDismiss }: Props) {
+export function WorkList({ scan, marks, anomalies, sel, onSelect, onDismiss, onProposeFinding, onProposeGroup, onDismissGroup, onStatus }: Props) {
+  // the next steps from each status, for the pill's menu
+  const anomalySteps = (a: Anomaly): Step[] => ACTIONS[a.status].map((x) => ({ label: x.label, help: x.help, primary: x.primary, run: () => onStatus(a, x.to) }));
+  const findingSteps = (f: Finding, st: FindingStatus): Step[] =>
+    st === "open"
+      ? [
+          { label: "Propose as anomaly…", help: "Record it as an anomaly: the predicate is the finding's", primary: true, run: () => onProposeFinding(f) },
+          { label: "Dismiss", help: "Ordinary: recorded as dismissed (give a reason in the detail view)", run: () => onDismiss(f, true) },
+        ]
+      : st === "dismissed"
+        ? [{ label: "Reopen", help: "Withdraw the dismissal: the finding is open again", run: () => onDismiss(f, false) }]
+        : [];
+  const groupSteps = (g: Group): Step[] =>
+    g.status === "open"
+      ? [
+          { label: "Propose as one anomaly…", help: "Record the window as one anomaly; every finding of the group is attached", primary: true, run: () => onProposeGroup(g) },
+          { label: "Dismiss all", help: "Every open finding of the group is ordinary", run: () => onDismissGroup(g, true) },
+        ]
+      : [{ label: "Reopen all", help: "Withdraw the dismissals: the findings are open again", run: () => onDismissGroup(g, false) }];
   const [on, setOn] = useState<Set<FindingStatus>>(() => {
     try {
       const v = JSON.parse(localStorage.getItem("sh.manage.filter") ?? "null");
@@ -94,8 +123,8 @@ export function WorkList({ scan, marks, anomalies, sel, onSelect, onDismiss }: P
 
   const counts = useMemo(() => {
     const c = Object.fromEntries(ALL.map((s) => [s, 0])) as Record<FindingStatus, number>;
-    for (const r of recs) c[r.a.status]++;
-    for (const x of items) c["g" in x ? x.g.status : x.m.status]++;
+    for (const r of recs) c[shownStatus(r.a.status)]++;
+    for (const x of items) c["g" in x ? x.g.status : shownStatus(x.m.status)]++;
     return c;
   }, [recs, items]);
   const tables = useMemo(() => [...new Set([...marks.map((m) => m.f.table), ...anomalies.map((a) => a.table_name)])].sort(), [marks, anomalies]);
@@ -119,7 +148,7 @@ export function WorkList({ scan, marks, anomalies, sel, onSelect, onDismiss }: P
     sel?.kind === "anomaly" ? anomalies.find((a) => a.anomaly_id === sel.id)?.table_name : selItem && "g" in selItem ? selItem.g.table : marks.find((m) => m.f.id === sel?.id)?.f.table;
   useEffect(() => {
     if (parentKey && !unfolded.has(parentKey)) setUnfolded((u) => new Set(u).add(parentKey));
-    if (selStatus && !on.has(selStatus)) setOn((o) => new Set(o).add(selStatus));
+    if (selStatus && !on.has(shownStatus(selStatus))) setOn((o) => new Set(o).add(shownStatus(selStatus)));
     if (table && selTable && selTable !== table) setTable("");
   }, [sel?.kind, sel?.id, parentKey, selStatus, selTable]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -127,7 +156,7 @@ export function WorkList({ scan, marks, anomalies, sel, onSelect, onDismiss }: P
     const out: Row[] = [];
     const inTable = (t: string) => !table || t === table;
     for (const r of recs) {
-      if (!on.has(r.a.status) || !inTable(r.a.table_name)) continue;
+      if (!on.has(shownStatus(r.a.status)) || !inTable(r.a.table_name)) continue;
       out.push({ kind: "anomaly", a: r.a, kids: r.kids });
       if (unfolded.has(r.a.anomaly_id)) for (const m of r.kids) out.push({ kind: "finding", m, parent: { a: r.a } });
     }
@@ -136,7 +165,7 @@ export function WorkList({ scan, marks, anomalies, sel, onSelect, onDismiss }: P
         if (!on.has(x.g.status) || !inTable(x.g.table)) continue;
         out.push({ kind: "group", g: x.g });
         if (unfolded.has(x.g.key)) for (const m of x.g.members) out.push({ kind: "finding", m, parent: { g: x.g } });
-      } else if (on.has(x.m.status) && inTable(x.m.f.table)) out.push({ kind: "finding", m: x.m, parent: null });
+      } else if (on.has(shownStatus(x.m.status)) && inTable(x.m.f.table)) out.push({ kind: "finding", m: x.m, parent: null });
     }
     return out;
   }, [recs, items, on, table, unfolded]);
@@ -226,7 +255,6 @@ export function WorkList({ scan, marks, anomalies, sel, onSelect, onDismiss }: P
               <th>what</th>
               <th>when ({tz})</th>
               <th className="num">for</th>
-              <th />
             </tr>
           </thead>
           <tbody>
@@ -241,14 +269,15 @@ export function WorkList({ scan, marks, anomalies, sel, onSelect, onDismiss }: P
                   <tr
                     key={a.anomaly_id}
                     className={`anomaly-row${a.status === "rejected" ? " dismissed" : ""}${isSel(r) ? " selected" : ""}`}
+                    style={stripe(a.status)}
                     onClick={() => {
                       if (!isSel(r)) unfold(a.anomaly_id);
                       onSelect(isSel(r) ? null : rowSel(r), "click");
                     }}
-                    title={`Recorded anomaly (${a.status}): show it in the detail view below\n${a.predicate_text}`}
+                    title={`Recorded anomaly (${a.status === "rejected" ? "dismissed: rejected after review" : a.status}): show it in the detail view below\n${a.predicate_text}`}
                   >
                     <td className="nowrap">
-                      <i className="status-dot" style={{ background: STATUS_COLORS[a.status] }} /> {a.status}
+                      <StatusPill status={a.status} steps={anomalySteps(a)} />
                     </td>
                     <td className="num sev">{peak !== null ? fmtSeverity(peak) : <span className="muted">–</span>}</td>
                     <td>{a.table_name}</td>
@@ -275,7 +304,6 @@ export function WorkList({ scan, marks, anomalies, sel, onSelect, onDismiss }: P
                       {Number.isFinite(en) ? <span className="muted"> → {fmtLocal(en, tz, "hour")}</span> : null}
                     </td>
                     <td className="num">{Number.isFinite(st) && Number.isFinite(en) ? fmtDuration(en - st) : ""}</td>
-                    <td />
                   </tr>
                 );
               }
@@ -287,6 +315,7 @@ export function WorkList({ scan, marks, anomalies, sel, onSelect, onDismiss }: P
                   <tr
                     key={g.key}
                     className={`group-row${g.status === "dismissed" ? " dismissed" : ""}${fresh.has(g.members[0].f.id) ? " fresh" : ""}${isSel(r) ? " selected" : ""}`}
+                    style={stripe(g.status)}
                     onClick={() => {
                       if (!isSel(r)) unfold(g.key);
                       onSelect(isSel(r) ? null : rowSel(r), "click");
@@ -294,7 +323,7 @@ export function WorkList({ scan, marks, anomalies, sel, onSelect, onDismiss }: P
                     title={`${g.members.length} findings on ${g.table} over the same window (same rows): show them together below\n${g.members.map((m) => `${m.f.test_label} ${fmtSeverity(m.f.severity)}: ${m.f.text}`).join("\n")}`}
                   >
                     <td className="nowrap">
-                      <i className="status-dot" style={{ background: STATUS_COLORS[g.status] }} /> {STATUS_LABEL[g.status]}
+                      <StatusPill status={g.status} steps={groupSteps(g)} />
                     </td>
                     <td className="num sev">{fmtSeverity(g.severity)}</td>
                     <td>{g.table}</td>
@@ -317,7 +346,6 @@ export function WorkList({ scan, marks, anomalies, sel, onSelect, onDismiss }: P
                       {g.end - g.start > (g.grain === "hour" ? 3_600_000 : 86_400_000) ? <span className="muted"> → {fmtLocal(g.end - 1, tz, g.grain)}</span> : null}
                     </td>
                     <td className="num">{fmtDuration(g.end - g.start)}</td>
-                    <td />
                   </tr>
                 );
               }
@@ -327,6 +355,7 @@ export function WorkList({ scan, marks, anomalies, sel, onSelect, onDismiss }: P
                 <tr
                   key={f.id}
                   className={`${parent ? "kid" : ""}${fresh.has(f.id) ? " fresh" : ""}${m.status === "dismissed" ? " dismissed" : ""}${isSel(r) ? " selected" : ""}`}
+                  style={stripe(parent && "a" in parent ? parent.a.status : m.status)}
                   onClick={() => onSelect(isSel(r) ? null : rowSel(r), "click")}
                   title={`Show it in the detail view below (↑/↓ to step through)${f.also.length ? "\nalso: " + f.also.map((a) => `${a.test} ×${a.severity}`).join(", ") : ""}${
                     f.dismissal?.comment ? `\ndismissed: “${f.dismissal.comment}”` : ""
@@ -339,12 +368,10 @@ export function WorkList({ scan, marks, anomalies, sel, onSelect, onDismiss }: P
                       </span>
                     ) : parent ? (
                       <span className="small kid-mark">
-                        └ <i className="status-dot" style={{ background: m.color }} /> {STATUS_LABEL[m.status]}
+                        └ <StatusPill status={m.status} steps={findingSteps(f, m.status)} small />
                       </span>
                     ) : (
-                      <>
-                        <i className="status-dot" style={{ background: m.color }} /> {STATUS_LABEL[m.status]}
-                      </>
+                      <StatusPill status={m.status} steps={findingSteps(f, m.status)} />
                     )}
                   </td>
                   <td className="num sev">{fmtSeverity(f.severity)}</td>
@@ -359,20 +386,6 @@ export function WorkList({ scan, marks, anomalies, sel, onSelect, onDismiss }: P
                     {f.bins > 1 ? <span className="muted"> → {fmtLocal(f.end - 1, tz, f.grain)}</span> : null}
                   </td>
                   <td className="num">{fmtDuration(f.end - f.start)}</td>
-                  <td>
-                    {!(parent && "a" in parent) && (m.status === "open" || m.status === "dismissed") ? (
-                      <button
-                        className="link"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDismiss(f, m.status !== "dismissed");
-                        }}
-                        title={m.status === "dismissed" ? "Withdraw the dismissal: the finding is open again" : "Ordinary: recorded as dismissed (give a reason in the detail view)"}
-                      >
-                        {m.status === "dismissed" ? "reopen" : "dismiss"}
-                      </button>
-                    ) : null}
-                  </td>
                 </tr>
               );
             })}

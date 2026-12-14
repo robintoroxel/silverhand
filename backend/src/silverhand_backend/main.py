@@ -139,7 +139,7 @@ def calendar() -> dict[str, Any]:
     key = ("cal", store().generation)
     data = cache.get(key)
     if data is None:
-        data = json.dumps({**counts_plan(store()), "tz": reporting_tz()}).encode()
+        data = json.dumps({**counts_plan(store(), reporting_tz()), "tz": reporting_tz()}).encode()
         cache.put(key, data)
     return json.loads(data)
 
