@@ -2,14 +2,14 @@
 // Top: one sentence of what was measured, and every finding on one shared axis (× its usual value).
 // Then the findings on one time axis (strongest first, the mild ones folded), with a shared crosshair, the
 // rows per bin, lanes for what overlaps, and example rows of any bin you click. On the side: what the
-// window's rows are made of, what is measured between the findings, and the Explore contrast table.
+// window's rows are made of, what is measured between the findings, and the contrast table.
 // Nothing beyond rows and time is claimed; deciding is the person's (propose, dismiss, take one out).
 
 import { useEffect, useMemo, useState } from "react";
 import { api, type Contrast, type FindingContext, type Relation } from "../api";
-import { ContrastTable } from "../eda/DetailPanel";
-import { fmtSeverity, STATUS_LABEL, type Mark } from "../eda/findingTicks";
-import { fmtLocal } from "../eda/Timeline";
+import { ContrastTable } from "../shared/ContrastTable";
+import { fmtSeverity, STATUS_LABEL, type Mark } from "../shared/findings";
+import { fmtLocal } from "../format";
 import { fmtDuration } from "../format";
 import {
   C_DATA,
@@ -46,6 +46,8 @@ interface Props {
   /** one anomaly for the whole window, with every member attached */
   onPropose: () => void;
   onOpen: () => void;
+  /** the window's first hour on Week Loom */
+  onOpenLoom: () => void;
   onSolo: (f: F) => void;
   onClose: () => void;
 }
@@ -124,7 +126,7 @@ function measured(s: Stat): string {
 }
 
 // ------------------------------------------------------------------ the view
-export function GroupDetail({ g, marks, tz, onPick, onDismissAll, onReopenAll, onPropose, onOpen, onSolo, onClose }: Props) {
+export function GroupDetail({ g, marks, tz, onPick, onDismissAll, onReopenAll, onPropose, onOpen, onOpenLoom, onSolo, onClose }: Props) {
   const ids = g.members.map((m) => m.f.id).join(",");
   const [ctxs, setCtxs] = useState<Record<string, FindingContext>>({});
   const [rels, setRels] = useState<Record<string, Relation[]>>({});
@@ -224,15 +226,18 @@ export function GroupDetail({ g, marks, tz, onPick, onDismissAll, onReopenAll, o
             </button>
           )}
           {dismissing === null ? (
-            <button className="primary" onClick={onPropose} title="Record the window as one anomaly: Explore opens with the window selected and the propose dialog open; every finding of the group is attached">
+            <button className="primary" onClick={onPropose} title="Record the window as one anomaly; every finding of the group is attached">
               Propose as one anomaly…
             </button>
           ) : null}
           <button onClick={copy} title="Copy a link that opens this group">
             {copied ? "Copied ✓" : "Copy link"}
           </button>
-          <button onClick={onOpen} title="Select the window on the Explore page">
-            Open in Explore ↗
+          <button onClick={onOpen} title="Show the window's day on Daily Counts">
+            Daily Counts ↗
+          </button>
+          <button onClick={onOpenLoom} title="Show the window's hours against the same hours in earlier weeks on Week Loom">
+            Week Loom ↗
           </button>
           <button onClick={onClose} title="Close (Esc)">
             ×
@@ -261,7 +266,7 @@ export function GroupDetail({ g, marks, tz, onPick, onDismissAll, onReopenAll, o
               <h4>
                 All columns, the window vs {contrast?.ref_label ?? "a matched reference"}{" "}
                 <span className="muted small">
-                  Explore's contrast table; <span className="flagged-mark">●</span> flagged by the scan
+                  the window against its reference; <span className="flagged-mark">●</span> flagged by the scan
                 </span>
               </h4>
             </summary>

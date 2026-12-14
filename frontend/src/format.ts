@@ -45,3 +45,10 @@ export function timeStep(msPerPx: number, minPx = 110): number {
 
 export const slog = (v: number) => Math.sign(v) * Math.log1p(Math.abs(v));
 export const unslog = (v: number) => Math.sign(v) * Math.expm1(Math.abs(v));
+
+/** A time in the reporting time zone, "Mon, 03/11/2026" or with the hour. */
+export function fmtLocal(ms: number, tz: string, grain: "day" | "hour"): string {
+  const o: Intl.DateTimeFormatOptions = { timeZone: tz, weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" };
+  if (grain === "hour") Object.assign(o, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  return new Intl.DateTimeFormat("en-GB", o).format(new Date(ms));
+}

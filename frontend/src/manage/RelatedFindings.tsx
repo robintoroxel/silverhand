@@ -6,8 +6,8 @@
 
 import type { Relation, Without } from "../api";
 import { fmtNum } from "../format";
-import { fmtSeverity, STATUS_LABEL, type Mark } from "../eda/findingTicks";
-import { fmtLocal } from "../eda/Timeline";
+import { fmtSeverity, STATUS_LABEL, type Mark } from "../shared/findings";
+import { fmtLocal } from "../format";
 
 type F = Mark["f"];
 

@@ -8,9 +8,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Anomaly, Finding, ScanState } from "../api";
 import { fmtDuration } from "../format";
-import { fmtSeverity, linkedAnomaly, STATUS_COLORS, STATUS_LABEL, type FindingStatus, type Mark } from "../eda/findingTicks";
-import { TESTS_HELP } from "../eda/FindingsPanel";
-import { fmtLocal } from "../eda/Timeline";
+import { fmtSeverity, linkedAnomaly, STATUS_COLORS, STATUS_LABEL, type FindingStatus, type Mark } from "../shared/findings";
+import { TESTS_HELP } from "../shared/ScanControl";
+import { fmtLocal } from "../format";
 import { groupFindings, type Group } from "./groups";
 
 export type Sel = { kind: "finding"; id: string } | { kind: "anomaly"; id: string } | { kind: "group"; id: string } | null;
@@ -212,7 +212,7 @@ export function WorkList({ scan, marks, anomalies, sel, onSelect, onDismiss }: P
         {rows.length === 0 ? (
           <p className="muted">
             {recs.length + items.length === 0
-              ? "Nothing yet: run the tests, or select a range in Explore and use Propose anomaly…"
+              ? "Nothing yet: run the tests, or pick a day on Daily Counts or Value Shapes and use Propose anomaly…"
               : "Nothing with the statuses shown: switch one on above."}
           </p>
         ) : null}

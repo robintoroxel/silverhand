@@ -3,24 +3,26 @@
 // the test measured, in context). The selection lives in the URL (#/manage?anomaly=… or ?finding=…).
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type Anomaly, type ScanState } from "../api";
-import { linkedAnomaly, toMarks } from "../eda/findingTicks";
+import { type Anomaly, type Catalog, type ScanState } from "../api";
+import { linkedAnomaly, toMarks } from "../shared/findings";
 import { GroupDetail } from "./GroupDetail";
 import { groupFindings, parseGroupKey } from "./groups";
 import { FindingDetail } from "./FindingDetail";
 import { AnomalyDetail, StaleAnomaly } from "./AnomalyDetail";
-import { ScanControl } from "../eda/FindingsPanel";
+import { ScanControl } from "../shared/ScanControl";
 import { WorkList, type Sel } from "./WorkList";
 import type { ScanApi } from "../scan";
-import { navigate, rangeHash, type FindingRef, type LinkRange } from "../links";
+import { countsHash, dayOf, hourOf, loomHash, navigate, pageHash, pagesOf, PAGE_LABEL, type FindingRef, type LinkRange } from "../links";
+import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
+import { isoNoZ } from "../format";
 
 interface Props {
   anomalies: Anomaly[];
   /** false until the first load of the anomalies: a link to one waits for it */
   anomaliesLoaded: boolean;
   reload: () => void;
-  openInEda: (id: string) => void;
-  /** The generic scan: run it here, watch it, look at a finding below, and open it in Explore. */
+  catalog: Catalog;
+  /** The generic scan: run it here, watch it, look at a finding below, and open it on its page. */
   scan: ScanApi;
   /** The row in the detail view, from the URL, so a link opens it. */
   sel: Sel;
@@ -29,17 +31,13 @@ interface Props {
   select: (f: FindingRef | null, how: { replace?: boolean; view?: string | null }) => void;
   selectAnomaly: (id: string, how: { replace?: boolean }) => void;
   selectGroup: (key: string, how: { replace?: boolean }) => void;
-  openRange: (r: LinkRange) => void;
-  /** propose one anomaly for a time range of a table, attaching these findings once it is recorded */
-  proposeRange: (r: LinkRange, ids: string[]) => void;
-  openFinding: (f: FindingRef) => void;
-  /** promote a finding: Explore with the propose dialog open, seeded from it */
-  proposeFinding: (f: FindingRef) => void;
 }
 
-export function ManagePage({ anomalies, anomaliesLoaded, reload, openInEda, scan, sel, linkRange, linkView, select, selectAnomaly, selectGroup, openRange, proposeRange, openFinding, proposeFinding }: Props) {
+export function ManagePage({ anomalies, anomaliesLoaded, reload, catalog, scan, sel, linkRange, linkView, select, selectAnomaly, selectGroup }: Props) {
+  const [proposal, setProposal] = useState<Proposal | null>(null);
   const marks = useMemo(() => toMarks(scan.scan?.findings ?? [], anomalies), [scan.scan, anomalies]);
   const tz = scan.scan?.tz ?? "UTC";
+  const openRange = (r: LinkRange) => navigate(countsHash({ day: dayOf(r.start, tz), pick: r.table }));
   const selMark = sel?.kind === "finding" ? (marks.find((m) => m.f.id === sel.id) ?? null) : null;
   const selAnomaly = sel?.kind === "anomaly" ? (anomalies.find((a) => a.anomaly_id === sel.id) ?? null) : null;
   const linked = selMark ? linkedAnomaly(selMark.f, anomalies) : null;
@@ -97,14 +95,24 @@ export function ManagePage({ anomalies, anomaliesLoaded, reload, openInEda, scan
             group={groupOf}
             onOpenGroup={(key) => selectGroup(key, {})}
             onSolo={(on) => scan.solo(selMark.f, on)}
-            onPropose={() => proposeFinding(selMark.f)}
+            onPropose={() =>
+              setProposal({
+                table: selMark.f.table,
+                predicate: selMark.f.predicate,
+                title: selMark.f.text,
+                description: `Scan finding: ${selMark.f.test_label}, ${selMark.f.text}`,
+                columns: selMark.f.column ? [selMark.f.column] : [],
+                snapshot: { source: "finding", finding: selMark.f.id, test: selMark.f.test, severity: selMark.f.severity, text: selMark.f.text },
+                findings: [selMark.f],
+              })
+            }
             view={linkView}
             onView={(v) => select(selMark.f, { replace: true, view: v })}
             marks={marks}
             anomalies={anomalies}
             onLink={(ids, aid) => scan.link(ids, aid).then(reload)}
             onPick={(f) => select(f, {})}
-            onOpen={() => openFinding(selMark.f)}
+            open={pagesOf(selMark.f).map((p) => ({ label: PAGE_LABEL[p], go: () => navigate(pageHash(selMark.f, p, tz)) }))}
             onDismiss={(d, comment) => scan.dismiss(selMark.f, d, comment)}
             onClose={() => select(null, {})}
           />
@@ -114,7 +122,6 @@ export function ManagePage({ anomalies, anomaliesLoaded, reload, openInEda, scan
             findings={under}
             tz={tz}
             reload={reload}
-            openInEda={openInEda}
             onPick={(f) => select(f, {})}
             onDetach={(id) => scan.link([id], null).then(reload)}
             onClose={() => select(null, {})}
@@ -127,8 +134,21 @@ export function ManagePage({ anomalies, anomaliesLoaded, reload, openInEda, scan
             onPick={(f) => select(f, {})}
             onDismissAll={(comment) => selGroup.members.filter((m) => m.status === "open").forEach((m) => scan.dismiss(m.f, true, comment))}
             onReopenAll={() => selGroup.members.filter((m) => m.status === "dismissed").forEach((m) => scan.dismiss(m.f, false))}
-            onPropose={() => proposeRange({ table: selGroup.table, start: selGroup.start, end: selGroup.end }, selGroup.members.map((m) => m.f.id))}
+            onPropose={() => {
+              const t = catalog.tables.find((x) => x.name === selGroup.table);
+              const top = selGroup.members[0].f;
+              setProposal({
+                table: selGroup.table,
+                predicate: { table: selGroup.table, time: { column: t?.x ?? "", start: isoNoZ(selGroup.start), end: isoNoZ(selGroup.end) } },
+                title: top.text,
+                description: selGroup.members.map((m) => `${m.f.test_label}: ${m.f.text}`).join("\n"),
+                columns: [...new Set(selGroup.members.map((m) => m.f.column).filter((c): c is string => !!c))],
+                snapshot: { source: "group", findings: selGroup.members.map((m) => m.f.id) },
+                findings: selGroup.members.map((m) => m.f),
+              });
+            }}
             onOpen={() => openRange({ table: selGroup.table, start: selGroup.start, end: selGroup.end })}
+            onOpenLoom={() => navigate(loomHash({ table: selGroup.table, day: dayOf(selGroup.start, tz), hour: hourOf(selGroup.start, tz) }))}
             onSolo={(f) => {
               scan.solo(f, true);
               // two members left means one: the group dissolves, so show the finding that was taken out
@@ -141,15 +161,28 @@ export function ManagePage({ anomalies, anomaliesLoaded, reload, openInEda, scan
         ) : sel?.kind === "anomaly" && anomaliesLoaded ? (
           <StaleAnomaly scan={scan.scan} onClose={() => select(null, {})} />
         ) : sel?.kind === "finding" ? (
-          <StaleLink scan={scan.scan} range={linkRange} onClose={() => select(null, {})} />
+          <StaleLink scan={scan.scan} range={linkRange} openRange={openRange} onClose={() => select(null, {})} />
         ) : null}
       </div>
+      {proposal ? (
+        <ProposeDialog
+          p={proposal}
+          table={catalog.tables.find((t) => t.name === proposal.table)!}
+          onCancel={() => setProposal(null)}
+          onDone={async (a, ids) => {
+            setProposal(null);
+            if (ids.length) await scan.link(ids, a.anomaly_id);
+            reload();
+            selectAnomaly(a.anomaly_id, {});
+          }}
+        />
+      ) : null}
     </div>
   );
 }
 
 /** A link to a finding the current scan does not have: say so, and offer the stretch it pointed at. */
-function StaleLink({ scan, range, onClose }: { scan: ScanState | null; range: LinkRange | null; onClose: () => void }) {
+function StaleLink({ scan, range, openRange, onClose }: { scan: ScanState | null; range: LinkRange | null; openRange: (r: LinkRange) => void; onClose: () => void }) {
   const when = scan?.finished ? new Date(scan.finished * 1000).toLocaleString("en-GB") : null;
   return (
     <div className="detail finding-detail">
@@ -175,8 +208,8 @@ function StaleLink({ scan, range, onClose }: { scan: ScanState | null; range: Li
               <p>
                 It pointed at <b className="mono">{range.table}</b>, {new Date(range.start).toISOString().slice(0, 16).replace("T", " ")} →{" "}
                 {new Date(range.end).toISOString().slice(0, 16).replace("T", " ")} UTC.{" "}
-                <button className="primary" onClick={() => navigate(rangeHash(range))}>
-                  Open that range in Explore ↗
+                <button className="primary" onClick={() => openRange(range)}>
+                  Open that day in Daily Counts ↗
                 </button>
               </p>
             ) : null}
@@ -209,7 +242,7 @@ function StaleGroup({ k, scanReady, openRange, onClose }: { k: string; scanReady
               <>
                 It covered <b className="mono">{r.table}</b>, {new Date(r.start).toISOString().slice(0, 16).replace("T", " ")} → {new Date(r.end).toISOString().slice(0, 16).replace("T", " ")} UTC.{" "}
                 <button className="primary" onClick={() => openRange(r)}>
-                  Open that range in Explore ↗
+                  Open that day in Daily Counts ↗
                 </button>
               </>
             ) : null}

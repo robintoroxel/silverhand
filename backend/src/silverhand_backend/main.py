@@ -20,7 +20,9 @@ from . import classify as classify_mod
 from . import context as context_mod
 from . import scan as scan_mod
 from . import stats
-from .counts import count_cells
+from . import loom as loom_mod
+from . import shapes as shapes_mod
+from .counts import count_cells, fine_cells, plan as counts_plan
 from .store import BASE_MS, TILE_BINS, TOP_K, Store
 from .tiles import TileCache, quantile_tile, raw_tile
 
@@ -28,7 +30,7 @@ DATA_DIR = Path(os.environ.get("SILVERHAND_DATA", "data")).resolve()
 CONTROL_PATH = Path(os.environ.get("SILVERHAND_CONTROL", DATA_DIR / "control.sqlite"))
 FRONTEND_DIST = Path(os.environ.get("SILVERHAND_FRONTEND", Path(__file__).resolve().parents[3] / "frontend" / "dist"))
 
-app = FastAPI(title="Silver Hand", version="0.1.0")
+app = FastAPI(title="Silver Hand", version="0.2.0")
 
 
 @lru_cache(maxsize=1)
@@ -127,6 +129,57 @@ def counts(table: str, grain: str = Query("day", pattern="^(day|hour)$")) -> Res
     data = cache.get(key)
     if data is None:
         data = json.dumps(count_cells(store(), t, grain, tz)).encode()
+        cache.put(key, data)
+    return Response(content=data, media_type="application/json")
+
+
+@app.get("/api/calendar")
+def calendar() -> dict[str, Any]:
+    """Levels of the Daily Counts calendar, decided by the data: top level, and per table the cell sizes below a day."""
+    key = ("cal", store().generation)
+    data = cache.get(key)
+    if data is None:
+        data = json.dumps({**counts_plan(store()), "tz": reporting_tz()}).encode()
+        cache.put(key, data)
+    return json.loads(data)
+
+
+@app.get("/api/counts/{table}/fine")
+def counts_fine(table: str, day: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$"), step: int = 60) -> Response:
+    """Rows per `step`-minute cell of one local day against the same weekday in the weeks around it."""
+    t = _table(table)
+    tz = reporting_tz()
+    key = ("cf", store().generation, table, day, step, tz)
+    data = cache.get(key)
+    if data is None:
+        try:
+            data = json.dumps(fine_cells(store(), t, tz, day, step)).encode()
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        cache.put(key, data)
+    return Response(content=data, media_type="application/json")
+
+
+@app.get("/api/shapes")
+def shapes() -> Response:
+    """Value shapes per period for every column whose shape means something (Value Shapes page)."""
+    tz = reporting_tz()
+    key = ("shapes", store().generation, tz)
+    data = cache.get(key)
+    if data is None:
+        data = json.dumps(shapes_mod.profile(store(), tz)).encode()
+        cache.put(key, data)
+    return Response(content=data, media_type="application/json")
+
+
+@app.get("/api/loom")
+def loom() -> Response:
+    """Rows per hour (or day) of every table on a weeks × weekdays grid, with the scan's baseline (Week Loom page)."""
+    tz = reporting_tz()
+    key = ("loom", store().generation, tz)
+    data = cache.get(key)
+    if data is None:
+        data = json.dumps(loom_mod.loom(store(), tz)).encode()
         cache.put(key, data)
     return Response(content=data, media_type="application/json")
 

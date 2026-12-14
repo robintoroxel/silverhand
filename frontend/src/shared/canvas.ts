@@ -1,0 +1,74 @@
+// Small helpers for the two zoomable canvas pages: size tracking with device pixels, and a 2D camera.
+
+import { useEffect, useState } from "react";
+
+/** The CSS size of an element, kept current. */
+export function useSize(el: HTMLElement | null): { w: number; h: number } {
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    if (!el) return;
+    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    setSize({ w: el.clientWidth, h: el.clientHeight });
+    return () => ro.disconnect();
+  }, [el]);
+  return size;
+}
+
+/** Size a canvas for the device's pixel ratio and return its 2D context, scaled so that 1 unit = 1 CSS px. */
+export function prepare(cv: HTMLCanvasElement, w: number, h: number): CanvasRenderingContext2D | null {
+  const dpr = window.devicePixelRatio || 1;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width = Math.round(w * dpr);
+    cv.height = Math.round(h * dpr);
+    cv.style.width = `${w}px`;
+    cv.style.height = `${h}px`;
+  }
+  const ctx = cv.getContext("2d");
+  if (!ctx) return null;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return ctx;
+}
+
+/** World → screen: x' = (x − cx)·s + w/2. */
+export interface Camera {
+  cx: number;
+  cy: number;
+  s: number;
+}
+
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export const fit = (b: Box, w: number, h: number, fill = 0.92): Camera => ({
+  cx: b.x + b.w / 2,
+  cy: b.y + b.h / 2,
+  s: Math.min(w / Math.max(b.w, 1e-9), h / Math.max(b.h, 1e-9)) * fill,
+});
+
+/** Zoom by factor f keeping the world point under (px, py) in place. */
+export function zoomAt(c: Camera, px: number, py: number, f: number, w: number, h: number, sMin: number, sMax: number): Camera {
+  const s = Math.min(sMax, Math.max(sMin, c.s * f));
+  const wx = c.cx + (px - w / 2) / c.s;
+  const wy = c.cy + (py - h / 2) / c.s;
+  return { s, cx: wx - (px - w / 2) / s, cy: wy - (py - h / 2) / s };
+}
+
+/** Animate the camera from a to b (log-space zoom), calling set each frame. */
+export function fly(a: Camera, b: Camera, set: (c: Camera) => void, ms = 320): () => void {
+  const t0 = performance.now();
+  let raf = 0;
+  const step = (t: number) => {
+    const k = Math.min(1, (t - t0) / ms);
+    const e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+    const s = Math.exp(Math.log(a.s) + (Math.log(b.s) - Math.log(a.s)) * e);
+    set({ s, cx: a.cx + (b.cx - a.cx) * e, cy: a.cy + (b.cy - a.cy) * e });
+    if (k < 1) raf = requestAnimationFrame(step);
+  };
+  raf = requestAnimationFrame(step);
+  return () => cancelAnimationFrame(raf);
+}

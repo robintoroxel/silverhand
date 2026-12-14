@@ -19,6 +19,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from . import shapes as shapes_mod
 from .classify import entity_column
 from .scan import DAY_MS, MIN_HISTORY, NEW_WARMUP_DAYS, TOP_CATS, WEEKS, _grid, _series, _slog
 from .store import Store, TableInfo, q
@@ -126,6 +127,12 @@ class Ctx:
             return f"{self.cq}::VARCHAR NOT IN ({', '.join(map(_lit, self._top_values()))})"
         return f"{self.cq}::VARCHAR = {_lit(self.f.get('value'))}"
 
+    def _shape_cond(self) -> str:
+        """Values in a shape the column rarely has, as in the scan."""
+        if not hasattr(self, "_shape_rule"):
+            self._shape_rule = shapes_mod.learn(self.store, self.t, self.col, self.tz)
+        return self._shape_rule.rare_sql(self.cq)
+
     def _new_sql(self) -> tuple[str, str]:
         """CTE and condition for rows whose value was first seen within a day (after the warm-up), as in the scan."""
         warm = self.g.local[0] + pd.Timedelta(days=NEW_WARMUP_DAYS)
@@ -155,6 +162,8 @@ class Ctx:
         elif test == "extremes":
             v, lo, hi = self._thresholds()
             sel = f"count(*) FILTER (WHERE {v} < {lo!r} OR {v} > {hi!r}) k, count({self.cq}) n"
+        elif test == "shape":
+            sel = f"count(*) FILTER (WHERE {self._shape_cond()}) k, count({self.cq}) n"
         else:
             raise ValueError(test)
         s = _series(g, self._per_bin(sel, self.scope), ["k", "n"], fill=0)
@@ -232,6 +241,9 @@ class Ctx:
             v, lo, hi = self._thresholds()
             c = f"{v} < {lo!r} OR {v} > {hi!r}"
             sel = f"(count(*) FILTER (WHERE {c}))::DOUBLE / nullif(count({cq}), 0) v, count(*) FILTER (WHERE {c}) k, count({cq}) n"
+        elif test == "shape":
+            c = self._shape_cond()
+            sel = f"(count(*) FILTER (WHERE {c}))::DOUBLE / nullif(count({cq}), 0) v, count(*) FILTER (WHERE {c}) k, count({cq}) n"
         elif test == "level":
             sel = f"median({cq}) v, NULL k, count({cq}) n"
         elif test == "spread":
@@ -304,6 +316,11 @@ class Ctx:
         if test == "mix":
             df = self.store.df(f"SELECT side, {cq}::VARCHAR v, count(*) c FROM {src} WHERE side IS NOT NULL AND {cq} IS NOT NULL GROUP BY 1, 2")
             return self._cats(df, "v", highlight=self.f.get("value"), weeks=n_before)
+
+        if test == "shape":
+            self._shape_cond()
+            df = self.store.df(f"SELECT side, {self._shape_rule.sql(cq)} v, count(*) c FROM {src} WHERE side IS NOT NULL AND {cq} IS NOT NULL GROUP BY 1, 2")
+            return self._cats(df, "v", highlight=None, weeks=n_before)
 
         if test == "new values":
             cte, cond = self._new_sql()
@@ -397,6 +414,10 @@ class Ctx:
             extra = "copies"
             sql = (f"SELECT {sel}, count(*) AS copies FROM {q(t.name)} WHERE {where} GROUP BY {allc} HAVING count(*) > 1 "
                    f"ORDER BY copies DESC LIMIT {EXAMPLES}")
+        elif test == "shape":
+            where += f" AND {self._shape_cond()}"
+            note = f"rows where {self.f['column']} has an unusual shape"
+            sql = f"SELECT {sel} FROM {q(t.name)} WHERE {where} ORDER BY hash(_rid) LIMIT {EXAMPLES}"
         elif test == "new values":
             cte, cond = self._new_sql()
             note = f"rows with values of {self.f['column']} not seen before"
@@ -538,6 +559,8 @@ def _row_set(c: Ctx) -> str | None:
         return f"{win} AND ({v} < {lo!r} OR {v} > {hi!r})"
     if c.test == "mix":
         return f"{win} AND {c.cq} IS NOT NULL AND {c._mix_cond()}"
+    if c.test == "shape":
+        return f"{win} AND {c._shape_cond()}"
     if c.test == "duplicates":
         cols = ", ".join(q(x.name) for x in c.t.columns)
         return (f"{win} AND hash({cols}) IN (SELECT hash({cols}) FROM {q(c.t.name)} WHERE _x >= {c.start!r} AND _x < {c.end!r} "

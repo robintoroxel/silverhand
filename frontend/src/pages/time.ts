@@ -1,0 +1,56 @@
+// Calendar arithmetic in the reporting time zone, without a date library.
+
+const offFmt = new Map<string, Intl.DateTimeFormat>();
+const keyFmt = new Map<string, Intl.DateTimeFormat>();
+
+/** Offset of the zone at instant ms: local wall clock minus UTC, in ms. */
+export function tzOffset(ms: number, tz: string): number {
+  let f = offFmt.get(tz);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    offFmt.set(tz, f);
+  }
+  const p = f.formatToParts(new Date(ms));
+  const g = (t: string) => Number(p.find((x) => x.type === t)?.value);
+  return Date.UTC(g("year"), g("month") - 1, g("day"), g("hour") % 24, g("minute"), g("second")) - Math.floor(ms / 1000) * 1000;
+}
+
+/** The UTC instant of a local wall-clock time. */
+export function localToUtc(y: number, m: number, d: number, h: number, min: number, tz: string): number {
+  const guess = Date.UTC(y, m, d, h, min);
+  const off = tzOffset(guess, tz);
+  const t = guess - off;
+  const off2 = tzOffset(t, tz);
+  return off2 === off ? t : guess - off2;
+}
+
+/** "YYYY-MM-DD HH" of an instant in the zone (hour cells). */
+export function hourKey(ms: number, tz: string): string {
+  let f = keyFmt.get(tz);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-CA", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit" });
+    keyFmt.set(tz, f);
+  }
+  const p = f.formatToParts(new Date(ms));
+  const g = (t: string) => p.find((x) => x.type === t)?.value ?? "";
+  return `${g("year")}-${g("month")}-${g("day")} ${g("hour")}`;
+}
+
+export const pad2 = (n: number) => String(n).padStart(2, "0");
+export const dayKey = (y: number, m: number, d: number) => `${y}-${pad2(m + 1)}-${pad2(d)}`;
+export const parseDay = (k: string): [number, number, number] => {
+  const [y, m, d] = k.split("-").map(Number);
+  return [y, m - 1, d];
+};
+export const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+export const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+/** Monday = 0. */
+export const weekday = (y: number, m: number, d: number) => (new Date(Date.UTC(y, m, d)).getUTCDay() + 6) % 7;
+export const daysIn = (y: number, m: number) => new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+
+export function fmtDay(k: string): string {
+  const [y, m, d] = parseDay(k);
+  return `${WEEKDAYS[weekday(y, m, d)]} ${d} ${MONTHS[m]} ${y}`;
+}
+
+export const fmtMult = (x: number) => (!Number.isFinite(x) ? "–" : x >= 10 ? `${Math.round(x)}×` : x >= 0.1 ? `${x.toFixed(x >= 1 ? 1 : 2)}×` : `${x.toFixed(3)}×`);

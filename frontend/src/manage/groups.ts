@@ -5,7 +5,7 @@
 // tables. A person can take a finding out (kept across reruns, `solo`).
 
 import type { Finding } from "../api";
-import type { FindingStatus, Mark } from "../eda/findingTicks";
+import type { FindingStatus, Mark } from "../shared/findings";
 
 export interface Group {
   /** table~start~end: the window, stable across reruns on the same data */
