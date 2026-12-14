@@ -15,7 +15,7 @@ export const STATUS_COLORS: Record<string, string> = {
   proposed: "#e0b341",
   confirmed: "#5aa2f0",
   deployed: "#43c07a",
-  rejected: "#7c818c",
+  rejected: "#4d525c", // shown as dismissed: a person judged it not an anomaly
 };
 
 export type FindingStatus = "open" | "dismissed" | "proposed" | "confirmed" | "deployed" | "rejected";
@@ -28,8 +28,11 @@ export const STATUS_LABEL: Record<FindingStatus, string> = {
   proposed: "proposed",
   confirmed: "confirmed",
   deployed: "deployed",
-  rejected: "rejected",
+  rejected: "dismissed", // a recorded anomaly rejected after review: one status with dismissed findings on screen
 };
+
+/** The status the list filters and counts by: a rejected anomaly is shown as dismissed. */
+export const shownStatus = (s: FindingStatus): FindingStatus => (s === "rejected" ? "dismissed" : s);
 
 const ms = (s: string | null | undefined, fallback: number) => (s ? Date.parse(s.endsWith("Z") ? s : s + "Z") : fallback);
 

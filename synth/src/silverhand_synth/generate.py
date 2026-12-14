@@ -335,6 +335,19 @@ def plant(rng: np.random.Generator, orders: pd.DataFrame, customers: pd.DataFram
               "(Wed 18 Nov, 03:00–03:25 Berlin): a ~14× day",
               {"kind": "flag", "params": {"flag": "migration_import"}}, ["row_count"], None, n_imp)
 
+    # placeholder timestamps: a legacy export writes a missing order time as 0, the Unix epoch
+    # (taken from a quiet stretch, so the other planted windows keep their rows)
+    quiet = tw(o, "order_ts", "2026-06-15T00:00:00", "2026-10-15T00:00:00") & (o["source_system"] == "legacy_pos").to_numpy()
+    m = np.zeros(len(o), dtype=bool)
+    m[np.random.default_rng(1970).choice(np.flatnonzero(quiet), 140, replace=False)] = True  # own stream: the rest stays as it was
+    o.loc[m, "order_ts"] = ts("1970-01-01T00:00:00")
+    o = o.sort_values("order_ts", kind="stable").reset_index(drop=True)
+    truth.add("A23", "placeholder_timestamp", "orders", ["order_ts"],
+              {"time": _window("order_ts", "1970-01-01T00:00:00", "1970-01-02T00:00:00")},
+              "140 legacy_pos orders without an order time are written as 0: order_ts = 1970-01-01 00:00 UTC (the Unix epoch), "
+              "56 years before the rest of the data",
+              {"kind": "quarantine", "params": {}}, ["row_count"], None, m.sum())
+
     # duplicates last, so the copies carry every other fault too
     a, b = "2026-11-09T02:00:00", "2026-11-09T03:30:00"
     m = tw(o, "order_ts", a, b)
@@ -392,6 +405,17 @@ def plant(rng: np.random.Generator, orders: pd.DataFrame, customers: pd.DataFram
               {"time": _window("updated_at", a, b), "value": {"column": "age", "lo": 120, "hi": None}},
               "birth_date defaults to 1900-01-01 in a migration, so age = 126",
               {"kind": "set_null", "params": {"columns": ["age"]}}, ["bands", "dots"], "age", m.sum())
+
+    # placeholder timestamps: a CRM migration defaults a missing change date to 1900-01-01
+    quiet = tw(c, "updated_at", "2026-06-15T00:00:00", "2026-10-15T00:00:00")
+    m = np.zeros(len(c), dtype=bool)
+    m[np.random.default_rng(1900).choice(np.flatnonzero(quiet), 85, replace=False)] = True
+    c.loc[m, "updated_at"] = ts("1900-01-01T00:00:00")
+    c = c.sort_values("updated_at", kind="stable").reset_index(drop=True)
+    truth.add("A24", "placeholder_timestamp", "customers", ["updated_at"],
+              {"time": _window("updated_at", "1900-01-01T00:00:00", "1900-01-02T00:00:00")},
+              "85 customers migrated without a change date get the default updated_at = 1900-01-01 00:00",
+              {"kind": "quarantine", "params": {}}, ["row_count"], None, m.sum())
 
     # ---- sensor_readings ---------------------------------------------------
     batch = DEVICES[:6]

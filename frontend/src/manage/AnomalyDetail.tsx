@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { api, type Anomaly, type ScanState, type Status } from "../api";
 import { KIND_HELP, KINDS } from "../shared/kinds";
 import { fmtNum, fmtPct } from "../format";
-import { fmtSeverity, STATUS_COLORS, type Mark } from "../shared/findings";
+import { fmtSeverity, shownStatus, STATUS_COLORS, STATUS_LABEL, type Mark } from "../shared/findings";
 import { fmtLocal } from "../format";
 import { countsHash, dayOf, hourOf, loomHash, navigate, shapesHash } from "../links";
 import { fmtDuration } from "../format";
@@ -21,7 +21,7 @@ export const ACTIONS: Record<Status, { to: Status; label: string; primary?: bool
     { to: "rejected", label: "Reject", help: "Not an anomaly after all" },
   ],
   deployed: [{ to: "confirmed", label: "Roll back", help: "Stop applying the countermeasure (back to confirmed)" }],
-  rejected: [],
+  rejected: [{ to: "proposed", label: "Reopen", help: "Back to proposed: review it again" }],
 };
 
 const ms = (s: string | null | undefined) => (s ? Date.parse(s.endsWith("Z") ? s : s + "Z") : NaN);
@@ -103,7 +103,10 @@ export function AnomalyDetail({ a, findings, tz, reload, onPick, onDetach, onClo
     <div className="detail finding-detail anomaly-detail">
       <div className="detail-head">
         <i className="status-dot" style={{ background: STATUS_COLORS[a.status] }} />
-        <span className={`badge s-${a.status}`}>{a.status}</span>
+        <span className={`badge s-${shownStatus(a.status)}`} title={a.status === "rejected" ? "rejected after review" : undefined}>
+          {STATUS_LABEL[a.status]}
+          {a.status === "rejected" ? <span className="muted"> · rejected after review</span> : null}
+        </span>
         <b>{a.title}</b>
         <span className="mono small">
           {a.table_name} · {a.columns.join(", ") || "–"}
@@ -150,7 +153,6 @@ export function AnomalyDetail({ a, findings, tz, reload, onPick, onDetach, onClo
             Dry run
           </button>
         ) : null}
-        {a.status === "rejected" ? <span className="muted small">rejected: no further steps</span> : null}
       </div>
       {dry ? <div className="dry">{dry}</div> : null}
       {err ? <div className="error">{err}</div> : null}

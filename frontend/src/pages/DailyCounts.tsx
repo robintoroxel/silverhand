@@ -8,7 +8,7 @@ import { api, ROWS_TRACK, type Anomaly, type CalendarPlan, type Catalog, type Co
 import { countCss, legendGradient, legendPos } from "../shared/countScale";
 import { fmtSeverity, STATUS_COLORS, toMarks, type Mark } from "../shared/findings";
 import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
-import { fit, fly, prepare, useSize, zoomAt, type Box, type Camera } from "../shared/canvas";
+import { clampCam, fit, fly, prepare, useSize, zoomAt, type Box, type Camera } from "../shared/canvas";
 import { countsHash, dayOf, findingHash, fitsCounts, navigate } from "../links";
 import { fmtNum, isoNoZ } from "../format";
 import { daysIn, dayKey, fmtDay, fmtMult, hourKey, localToUtc, MONTHS, pad2, parseDay, weekday } from "./time";
@@ -24,7 +24,9 @@ const YHEAD = 18;
 const YGAP = 30;
 const HOUR_MIN = 96; // px a day (or a table's cell in a day) needs before it shows hours
 const FINE_MIN = 64; // px an hour cell needs before it shows finer cells
-const NEST_MIN = 46; // px a day needs before "All tables" nests one cell per table in it
+const NEST_MIN = 8; // px a day needs before "All tables" nests one cell per table in it (tables show from the first view)
+const NUM_MIN = 60; // px a nested day needs for its number above the tables
+const BREAK = 18; // world units between stray months (placeholder timestamps) and the rest, with a line across
 const TABLE_LABEL = 34; // px a table's cell needs for its name
 const FINE_GRID: Record<number, [number, number]> = { 15: [2, 2], 5: [4, 3], 1: [10, 6] };
 
@@ -38,6 +40,15 @@ interface MonthBox {
   m: number;
   x: number;
   top: number; // top of the day grid (the label sits above)
+  /** a month of stray days only, pulled in next to the rest */
+  stray?: boolean;
+}
+
+/** The line between stray months and the rest of the data. */
+interface Break {
+  y: number;
+  x0: number;
+  x1: number;
 }
 
 interface DayBox {
@@ -49,7 +60,11 @@ interface DayBox {
   inData: boolean;
 }
 
-function layout(plan: CalendarPlan, aspect: number): { months: MonthBox[]; days: DayBox[]; years: { y: number; x: number; top: number }[]; bounds: Box } {
+/**
+ * Months laid out to fill the view. Days with rows far outside their table's span (placeholder timestamps such as
+ * 1970-01-01 or 1900-01-01) get their own months, in a row just above (or below) the rest, behind a dashed line: the calendar stays as tight as the data, and the strays are in sight from the first view.
+ */
+function layout(plan: CalendarPlan, aspect: number): { months: MonthBox[]; days: DayBox[]; years: { y: number; x: number; top: number }[]; breaks: Break[]; bounds: Box } {
   const first = parseDay(dayOf(plan.start, plan.tz));
   const last = parseDay(dayOf(plan.end, plan.tz));
   const firstKey = dayOf(plan.start, plan.tz);
@@ -86,6 +101,28 @@ function layout(plan: CalendarPlan, aspect: number): { months: MonthBox[]; days:
       list.filter(([yy]) => yy === y).forEach(([, m]) => months.push({ y, m, x: x0 + (m % 4) * (MW + MGAP), top: y0 + YHEAD + Math.floor(m / 4) * (MH + HEAD + MGAP) + HEAD }));
     });
   }
+  // stray months: a row before the rest and a row after it
+  const strayDays = new Set((plan.strays ?? []).map((c) => dayOf(c.start, plan.tz)));
+  const mainKeys = new Set(list.map(([y, m]) => `${y}-${pad2(m + 1)}`));
+  const strayMonths = [...new Set([...strayDays].map((k) => k.slice(0, 7)))].filter((k) => !mainKeys.has(k)).sort();
+  const breaks: Break[] = [];
+  const x0 = Math.min(...months.map((m) => m.x));
+  const x1 = Math.max(...months.map((m) => m.x)) + MW;
+  const topEdge = Math.min(...months.map((m) => m.top)) - HEAD - (plan.top === "year" ? YHEAD : 0);
+  const bottomEdge = Math.max(...months.map((m) => m.top)) + MH;
+  const row = (keys: string[], top: number) =>
+    keys.forEach((k, i) => months.push({ y: Number(k.slice(0, 4)), m: Number(k.slice(5, 7)) - 1, x: x0 + i * (MW + MGAP), top, stray: true }));
+  const before = strayMonths.filter((k) => k < firstKey.slice(0, 7));
+  const after = strayMonths.filter((k) => k > lastKey.slice(0, 7));
+  if (before.length) {
+    const top = topEdge - BREAK - MH;
+    row(before, top);
+    breaks.push({ y: topEdge - BREAK / 2, x0, x1: Math.max(x1, x0 + before.length * (MW + MGAP) - MGAP) });
+  }
+  if (after.length) {
+    row(after, bottomEdge + BREAK + HEAD);
+    breaks.push({ y: bottomEdge + BREAK / 2, x0, x1: Math.max(x1, x0 + after.length * (MW + MGAP) - MGAP) });
+  }
   const days: DayBox[] = [];
   for (const mb of months) {
     const off = weekday(mb.y, mb.m, 1);
@@ -98,14 +135,14 @@ function layout(plan: CalendarPlan, aspect: number): { months: MonthBox[]; days:
         b: { x: mb.x + (i % 7) * (D + G), y: mb.top + Math.floor(i / 7) * (D + G), w: D, h: D },
         start: localToUtc(mb.y, mb.m, d, 0, 0, plan.tz),
         end: localToUtc(mb.y, mb.m, d + 1, 0, 0, plan.tz),
-        inData: key >= firstKey && key <= lastKey,
+        inData: mb.stray ? strayDays.has(key) : key >= firstKey && key <= lastKey,
       });
     }
   }
   const xs = months.map((m) => m.x);
   const tops = months.map((m) => m.top);
   const bounds = { x: Math.min(...xs), y: Math.min(...tops) - HEAD - (plan.top === "year" ? YHEAD : 0), w: Math.max(...xs) + MW - Math.min(...xs), h: Math.max(...tops) + MH - Math.min(...tops) + HEAD + (plan.top === "year" ? YHEAD : 0) };
-  return { months, days, years, bounds };
+  return { months, days, years, breaks, bounds };
 }
 
 /** Hour h of a day cell (4 columns × 6 rows), in the same units as the day's box. */
@@ -130,12 +167,17 @@ interface TableDays {
   c: Counts;
   idx: Map<string, number>; // day key → index
   events: Map<string, CountEvent[]>; // day key → row events
+  strays: Map<string, number>; // day key → rows outside the table's span (placeholder timestamps)
 }
 
 interface TableHours {
   c: Counts;
   idx: Map<string, number>; // "YYYY-MM-DD HH" → index
+  strays: Map<string, number>; // "YYYY-MM-DD HH" → rows outside the table's span
 }
+
+/** A cell of stray rows: nothing is usual there, so any row is as far off as the scale goes. */
+const strayVal = (n: number) => ({ n, med: 0, v: Math.min(2, Math.log10(Math.max(n, 1))) });
 
 /** A cell the view shows: a day, a table inside a day ("All tables"), an hour, or a finer cell. */
 interface Node {
@@ -203,7 +245,8 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
                 const k = dayOf(c.starts[i], c.tz);
                 events.set(k, [...(events.get(k) ?? []), e]);
               }
-          return [t.name, { c, idx, events }] as const;
+          const strays = new Map(c.strays.map((x) => [dayOf(x.start, c.tz), x.n]));
+          return [t.name, { c, idx, events, strays }] as const;
         }),
       ),
     )
@@ -223,10 +266,14 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     return m;
   }, [marks, L]);
 
-  // first view: the whole span; a link to a day or finding flies there
+  // first view: the whole span; a link to a day or finding flies there. The calendar can't be dragged out of
+  // view: zoomed out it stays centred, zoomed in its edges stop at the canvas's edges.
+  const PAD = 16;
+  const bound = (c: Camera): Camera => (L && size.w ? clampCam(c, L.bounds, { x: PAD, y: PAD, w: size.w - 2 * PAD, h: size.h - 2 * PAD }, size.w, size.h) : c);
   useEffect(() => {
     if (L && size.w && !cam) setCam(fit(L.bounds, size.w, size.h));
   }, [L, size, cam]);
+  useEffect(() => setCam((c) => (c ? bound(c) : c)), [L, size.w, size.h]); // eslint-disable-line react-hooks/exhaustive-deps
   const flown = useRef<string | null>(null);
   const target = findingId ? (marks.find((m) => m.f.id === findingId)?.f ?? null) : null;
   useEffect(() => {
@@ -244,14 +291,15 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     const vis = cam.s * D;
     if (vis > 40 && Math.abs((d.b.x - cam.cx) * cam.s) < size.w / 2 && Math.abs((d.b.y - cam.cy) * cam.s) < size.h / 2) return; // already in view
     const box = { x: d.month.x - D, y: d.month.top - HEAD, w: MW + 2 * D, h: MH + HEAD + D };
-    return fly(cam, fit(box, size.w, size.h, 0.8), setCam);
+    return fly(cam, bound(fit(box, size.w, size.h, 0.8)), setCam);
   }, [L, cam, size, day, target, table, tz, dayByKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------------------------------------------------------------- values
   const dayVal = (t: string, k: string): { n: number; med: number; v: number | null } | null => {
     const td = days[t];
     const i = td?.idx.get(k);
-    if (td === undefined || i === undefined) return null;
+    if (td === undefined) return null;
+    if (i === undefined) return td.strays.has(k) ? strayVal(td.strays.get(k)!) : null;
     const r = td.c.tracks[ROWS_TRACK];
     return { n: r.n[i], med: r.median[i], v: r.value[i] };
   };
@@ -286,7 +334,9 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     if (n.kind === "day" || n.kind === "table") return dayVal(t, n.d.key);
     if (n.kind === "hour") {
       const th = hourData(t);
-      const i = th?.idx.get(`${n.d.key} ${pad2(n.hour!)}`);
+      const hk = `${n.d.key} ${pad2(n.hour!)}`;
+      const i = th?.idx.get(hk);
+      if (th && i === undefined && th.strays.has(hk)) return strayVal(th.strays.get(hk)!);
       if (!th || i === undefined) return undefined;
       const r = th.c.tracks[ROWS_TRACK];
       return { n: r.n[i], med: r.median[i], v: r.value[i] };
@@ -393,10 +443,23 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     for (const m of L.months) {
       const s = toScreen({ x: m.x, y: m.top - HEAD, w: MW, h: HEAD });
       if (!onScreen(s) || s.w < 30) continue;
-      ctx.fillStyle = "#aab0ba";
       ctx.font = `600 ${Math.min(28, Math.max(9, s.h * 0.62))}px system-ui, sans-serif`;
       ctx.textAlign = "left";
-      ctx.fillText(`${MONTHS[m.m]}${L.years.length ? "" : ` ${m.y}`}`, s.x, s.y + s.h * 0.45);
+      ctx.fillStyle = m.stray ? "#ffb74d" : "#aab0ba";
+      ctx.fillText(`${MONTHS[m.m]}${L.years.length && !m.stray ? "" : ` ${m.y}`}`, s.x, s.y + s.h * 0.45);
+    }
+    // the line between stray months and the rest
+    for (const br of L.breaks) {
+      const a = toScreen({ x: br.x0, y: br.y, w: br.x1 - br.x0, h: 0 });
+      if (a.y < -20 || a.y > size.h + 20) continue;
+      ctx.strokeStyle = "rgba(255,183,77,0.55)";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(a.x + a.w, a.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
     const need = { hours: new Set<string>(), fine: [] as [string, string, number][] };
     const nodes = walk(need);
@@ -443,7 +506,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
           eventDot(s, n.t ? days[n.t]?.events.get(n.d.key) : tables.flatMap((t) => days[t.name]?.events.get(n.d.key) ?? []));
           outline(s, marksOf(n));
         }
-        if (s.w > 22 && (s.w < HOUR_MIN || nested)) {
+        if (nested ? s.w >= NUM_MIN : s.w > 22 && s.w < HOUR_MIN) {
           ctx.fillStyle = "rgba(255,255,255,0.6)";
           ctx.font = `${Math.min(13, s.w * (nested ? 0.07 : 0.28))}px system-ui, sans-serif`;
           ctx.textAlign = "left";
@@ -505,7 +568,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
         .then((c) => {
           const idx = new Map<string, number>();
           c.starts.forEach((s, i) => idx.set(hourKey(s, c.tz), i));
-          hours.current.set(t, { c, idx });
+          hours.current.set(t, { c, idx, strays: new Map(c.strays.map((x) => [hourKey(x.start, c.tz), x.n])) });
         })
         .catch(() => hours.current.delete(t))
         .finally(() => setTick((x) => x + 1));
@@ -542,7 +605,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       const dy = e.clientY - g.y;
       if (Math.abs(dx) + Math.abs(dy) > 4) g.moved = true;
       if (g.moved) {
-        setCam({ ...g.cam, cx: g.cam.cx - dx / g.cam.s, cy: g.cam.cy - dy / g.cam.s });
+        setCam(bound({ ...g.cam, cx: g.cam.cx - dx / g.cam.s, cy: g.cam.cy - dy / g.cam.s }));
         setHover(null);
         return;
       }
@@ -577,7 +640,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
             : n.kind === "hour" || n.kind === "fine"
               ? toWorldHour(n)
               : n.b;
-    fly(cam, fit(box, size.w, size.h, 0.85), setCam);
+    fly(cam, bound(fit(box, size.w, size.h, 0.85)), setCam);
   };
   /** The hour cell a finer cell sits in (or the hour itself). */
   const toWorldHour = (n: Node): Box => walk().find((m) => m.kind === "hour" && m.d === n.d && m.t === n.t && m.hour === n.hour)?.b ?? n.b;
@@ -588,7 +651,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       e.preventDefault();
       const r = c.getBoundingClientRect();
       const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1;
-      setCam((cm) => (cm && L ? zoomAt(cm, e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * k * 0.0016), size.w, size.h, fit(L.bounds, size.w, size.h).s * 0.5, 20000) : cm));
+      setCam((cm) => (cm && L ? bound(zoomAt(cm, e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * k * 0.0016), size.w, size.h, fit(L.bounds, size.w, size.h).s, 20000)) : cm));
     };
     c.addEventListener("wheel", onWheel, { passive: false });
     return () => c.removeEventListener("wheel", onWheel);
@@ -642,7 +705,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
           ) : plan ? (
             <>
               {" "}
-              · zoom into a day for one cell per table (a row per database), then into a table for as deep as its data goes:{" "}
+              · each day holds one cell per table (a row per database); zoom into a table for as deep as its data goes:{" "}
               {tables.map((t, i) => (
                 <span key={t.name}>
                   {i ? ", " : ""}
@@ -663,7 +726,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
         </div>
         <p className="muted small">
           Rows per cell ÷ the median of the same weekday (and hour) in the weeks around it. Cyan: nothing arrived. <span className="dot" style={{ background: "#ff9800" }} /> spike or{" "}
-          <span className="dot" style={{ background: "#00e5ff" }} /> gap by the count rule; outline: a scan finding on row counts, in its status colour. Scroll to zoom, drag to pan, double-click to dive, click a day to read it.
+          <span className="dot" style={{ background: "#00e5ff" }} /> gap by the count rule; outline: a scan finding on row counts, in its status colour. Months behind a dashed line hold rows far outside their table's span (placeholder timestamps such as 1970-01-01), pulled in close. Scroll to zoom, drag to pan, double-click to dive, click a day to read it.
         </p>
         {selDay ? (
           <section className="side-sel">
@@ -768,8 +831,14 @@ function DayTable({ t, k, dayVal, days, onPropose }: { t: string; k: string; day
           .filter((c) => c.v != null && x?.v != null && Math.abs(c.v - (x.v ?? 0)) > 0.15)
       : [];
   const evs = days?.events.get(k) ?? [];
+  const stray = days?.strays.has(k) && i === undefined;
   return (
     <>
+      {stray ? (
+        <p className="small" style={{ color: "#ffb74d" }}>
+          Far outside the rest of the table's data ({dayOf(days!.c.starts[0], days!.c.tz)} – {dayOf(days!.c.ends[days!.c.ends.length - 1] - 1, days!.c.tz)}): a placeholder timestamp, such as the Unix epoch or a default date, more likely than real rows. Nothing is usual on this day.
+        </p>
+      ) : null}
       {x ? (
         <p>
           <b>{fmtNum(x.n)}</b> rows, usually ~{fmtNum(x.med)}

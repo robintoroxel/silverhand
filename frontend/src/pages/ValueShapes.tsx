@@ -256,8 +256,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
       if (Math.abs(dx) + Math.abs(dy) > 4) g.moved = true;
       if (g.moved) {
         const w = g.v.x1 - g.v.x0;
-        const x0 = Math.max(-w * 0.05, Math.min(n - w * 0.95, g.v.x0 - (dx / plotW) * w));
-        setView({ x0, x1: x0 + w, y: clampY(g.v.y - dy) });
+        setView({ ...clampX(g.v.x0 - (dx / plotW) * w, w), y: clampY(g.v.y - dy) });
         setHover(null);
         return;
       }
@@ -274,6 +273,12 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     if (!h) return navigate(shapesHash({}), true);
     navigate(shapesHash({ table: h.col.c.table, column: h.col.c.column, day: prof.labels[h.i] }), true);
   };
+  /** Time can't be panned or zoomed past the data's ends. */
+  const clampX = (x0: number, w: number) => {
+    const ww = Math.min(n, w);
+    const a = Math.max(0, Math.min(n - ww, x0));
+    return { x0: a, x1: a + ww };
+  };
   const clampY = (y: number) => Math.max(0, Math.min(Math.max(0, rows.h - size.h), y));
   useEffect(() => {
     const c = cv.current;
@@ -288,15 +293,13 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
           const f = Math.exp(e.deltaY * k * 0.003);
           const px = e.clientX - r.left;
           const at = v.x0 + ((px - LW) / plotW) * (v.x1 - v.x0);
-          const w = Math.min(n * 1.1, Math.max(6, (v.x1 - v.x0) * f));
-          const x0 = at - ((px - LW) / plotW) * w;
-          return { ...v, x0, x1: x0 + w };
+          const w = Math.min(n, Math.max(6, (v.x1 - v.x0) * f));
+          return { ...v, ...clampX(at - ((px - LW) / plotW) * w, w) };
         }
         if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
           const w = v.x1 - v.x0;
           const d = ((e.shiftKey ? e.deltaY : e.deltaX) * k * w) / plotW;
-          const x0 = Math.max(-w * 0.05, Math.min(n - w * 0.95, v.x0 + d));
-          return { ...v, x0, x1: x0 + w };
+          return { ...v, ...clampX(v.x0 + d, w) };
         }
         return { ...v, y: clampY(v.y + e.deltaY * k) };
       });

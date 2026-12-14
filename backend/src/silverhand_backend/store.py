@@ -72,6 +72,7 @@ class TableInfo:
     database: str = "default"  # catalog location from meta.json; table names stay unique across it
     schema: str = "main"
     order: int = 0  # position in meta.json: the catalog tree keeps that order
+    strays: int = 0  # rows outside [x_min, x_max]: far from the bulk of the data (placeholder timestamps)
 
     def col(self, name: str) -> ColumnInfo:
         for c in self.columns:
@@ -90,8 +91,12 @@ class TableInfo:
             "rows": self.rows,
             "x_min": self.x_min,
             "x_max": self.x_max,
+            "strays": self.strays,
             "columns": [c.to_json() for c in self.columns],
         }
+
+
+STRAY_GAP_DAYS = 60  # this many days without rows split a table's timestamps into separate clusters
 
 
 def q(name: str) -> str:
@@ -163,7 +168,8 @@ class Store:
             f"(row_number() OVER (ORDER BY {q(x)}) - 1)::BIGINT AS _rid "
             f"FROM read_parquet('{path}') ORDER BY _x"
         )
-        rows, x_min, x_max = self.con.execute(f"SELECT count(*), min(_x), max(_x) FROM {q(name)}").fetchone()
+        rows = self.con.execute(f"SELECT count(*) FROM {q(name)}").fetchone()[0]
+        x_min, x_max, strays = self._span(name)
 
         infos: list[ColumnInfo] = []
         ids = set(m.get("ids", []))
@@ -195,8 +201,27 @@ class Store:
         self.tables[name] = TableInfo(
             name=name, x=x, key=m.get("key", []), rows=int(rows), x_min=float(x_min), x_max=float(x_max),
             columns=infos, mtime=mtime, database=m.get("database", "default"), schema=m.get("schema", "main"),
-            order=list(self.meta).index(name) if name in self.meta else len(self.meta),
+            order=list(self.meta).index(name) if name in self.meta else len(self.meta), strays=strays,
         )
+
+    def _span(self, name: str) -> tuple[float, float, int]:
+        """The table's time span: its days cut into clusters wherever STRAY_GAP_DAYS pass without rows, and the
+        cluster with the most rows kept. Rows in the other clusters (1970-01-01, 1900-01-01 and other
+        placeholder timestamps) are strays: they stay in the table but do not stretch the span every page and
+        test works on. Returns (x_min, x_max, stray rows)."""
+        days = self.con.execute(
+            f"SELECT floor(_x / 86400000) d, count(*) n, min(_x), max(_x) FROM {q(name)} WHERE _x IS NOT NULL GROUP BY 1 ORDER BY 1"
+        ).fetchall()
+        if not days:
+            return 0.0, 0.0, 0
+        clusters: list[list[tuple]] = [[days[0]]]
+        for prev, cur in zip(days, days[1:]):
+            if cur[0] - prev[0] > STRAY_GAP_DAYS:
+                clusters.append([])
+            clusters[-1].append(cur)
+        main = max(clusters, key=lambda c: sum(r[1] for r in c))
+        total = sum(r[1] for r in days)
+        return float(main[0][2]), float(main[-1][3]), int(total - sum(r[1] for r in main))
 
     # -------------------------------------------------------------- queries
     def cursor(self) -> duckdb.DuckDBPyConnection:

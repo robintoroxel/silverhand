@@ -26,6 +26,8 @@ export interface TableInfo {
   rows: number;
   x_min: number;
   x_max: number;
+  /** rows outside [x_min, x_max]: far from the bulk of the data (placeholder timestamps) */
+  strays?: number;
   columns: ColumnInfo[];
 }
 
@@ -344,6 +346,14 @@ export interface Counts {
   ends: number[];
   tracks: Record<string, { n: number[]; median: number[]; value: (number | null)[] }>;
   events: CountEvent[];
+  /** rows outside the table's span (placeholder timestamps such as 1970-01-01), per cell; nothing is usual there */
+  strays: StrayCell[];
+}
+
+export interface StrayCell {
+  start: number;
+  end: number;
+  n: number;
 }
 
 export const ROWS_TRACK = "__rows";
@@ -356,6 +366,8 @@ export interface CalendarPlan {
   tz: string;
   /** per table: cell sizes below a day, in minutes, coarse to fine ([] = days only) */
   tables: Record<string, { rows_per_active_hour: number; steps: number[] }>;
+  /** days with rows far outside their table's span (1970-01-01, 1900-01-01 …): drawn as their own months */
+  strays: (StrayCell & { table: string })[];
 }
 
 /** Rows per `step`-minute cell of one local day against the same weekday in the weeks around it. */

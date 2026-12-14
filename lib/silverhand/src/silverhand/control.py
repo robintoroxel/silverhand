@@ -26,6 +26,7 @@ TRANSITIONS = {
     ("confirmed", "rejected"),
     ("confirmed", "deployed"),
     ("deployed", "confirmed"),  # roll back
+    ("rejected", "proposed"),  # reopen: review it again
 }
 
 SCHEMA = """

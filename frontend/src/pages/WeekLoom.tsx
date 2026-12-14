@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Anomaly, type Catalog, type Loom, type ScanState } from "../api";
 import { fmtSeverity, toMarks, type Mark } from "../shared/findings";
 import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
-import { fit, fly, prepare, useSize, zoomAt, type Camera } from "../shared/canvas";
+import { clampCam, fit, fly, prepare, useSize, zoomAt, type Camera } from "../shared/canvas";
 import { countColor, countCss } from "../shared/countScale";
 import { countsHash, dayOf, findingHash, fitsLoom, hourOf, loomHash, navigate } from "../links";
 import { fmtNum, isoNoZ } from "../format";
@@ -140,7 +140,11 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
   }, [tables, table, day, hour, loom, mondayMs, NW, SL]);
 
   // ---------------------------------------------------------------- camera: everything first; links fly to their cell
-  const home = () => fit({ x: -1, y: -2, w: NW * CW + 2, h: H + 4 }, Math.max(10, size.w - LABEL_W), size.h - 24, 0.97);
+  const content = () => ({ x: -1, y: -2, w: NW * CW + 2, h: H + 4 });
+  const home = () => fit(content(), Math.max(10, size.w - LABEL_W), size.h - 24, 0.97);
+  /** The loom can't be dragged out of view: zoomed out it stays centred right of the labels, zoomed in its edges stop at the view's. */
+  const bound = (c: Camera): Camera => (size.w ? clampCam(c, content(), { x: LABEL_W, y: 12, w: Math.max(10, size.w - LABEL_W), h: size.h - 24 }, size.w, size.h) : c);
+  useEffect(() => setCam((c) => (c && loom ? bound(c) : c)), [size.w, size.h]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (loom && size.w && !cam) setCam({ ...home(), cx: home().cx - LABEL_W / 2 / home().s });
   }, [loom, size.w, cam]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -162,7 +166,7 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
     const box = { x: Math.max(0, w - 3) * CW - 1, y: sel.t.y - 1, w: Math.min(NW, 7) * CW, h: TB + 2 };
     flight.current?.();
     // not the effect's cleanup: the camera changes every frame of the flight, which re-runs this effect
-    flight.current = fly(cam, fit(box, size.w - LABEL_W, size.h - 24, 0.9), setCam, 450);
+    flight.current = fly(cam, bound(fit(box, size.w - LABEL_W, size.h - 24, 0.9)), setCam, 450);
   }, [loom, cam, size.w, size.h, sel, target, table, day, hour, tz]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toS = (x: number, y: number, c: Camera) => [(x - c.cx) * c.s + size.w / 2, (y - c.cy) * c.s + size.h / 2] as const;
@@ -193,11 +197,6 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
         ctx.fillText(`${info?.database ?? ""}.${info?.schema ?? ""}.${t.name}`, Math.max(LABEL_W + 4, toS(0, 0, cam)[0]), hy + geo.TH * s * 0.45);
-        if (geo.TH * s > 18 && t.scan_grain === "day") {
-          ctx.fillStyle = "#6c7480";
-          ctx.font = "11px system-ui, sans-serif";
-          ctx.fillText("few rows per hour: the scan compares whole days for this table", Math.max(LABEL_W + 4, toS(0, 0, cam)[0]) + 330, hy + geo.TH * s * 0.45);
-        }
       }
       for (let wd = 0; wd < 7; wd++) {
         const [, ry] = toS(0, yOfRow(t, wd), cam);
@@ -337,7 +336,7 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
       const dy = e.clientY - g.y;
       if (Math.abs(dx) + Math.abs(dy) > 4) g.moved = true;
       if (g.moved) {
-        setCam({ ...g.cam, cx: g.cam.cx - dx / g.cam.s, cy: g.cam.cy - dy / g.cam.s });
+        setCam(bound({ ...g.cam, cx: g.cam.cx - dx / g.cam.s, cy: g.cam.cy - dy / g.cam.s }));
         setHover(null);
         return;
       }
@@ -361,7 +360,7 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
       e.preventDefault();
       const r = c.getBoundingClientRect();
       const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1;
-      setCam((cm) => (cm ? zoomAt(cm, e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * k * 0.0016), size.w, size.h, home().s * 0.5, 200) : cm));
+      setCam((cm) => (cm ? bound(zoomAt(cm, e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * k * 0.0016), size.w, size.h, home().s, 200)) : cm));
     };
     c.addEventListener("wheel", onWheel, { passive: false });
     return () => c.removeEventListener("wheel", onWheel);
