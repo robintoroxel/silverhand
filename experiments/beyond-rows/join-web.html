@@ -1,0 +1,528 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Join web</title>
+<meta name="claude:search" content="The tables of a warehouse as a web: every key that points from one table to another drawn as a bundle of threads, whole where every row finds its partner, frayed red where rows point at keys that do not exist (orphans), amber where a row is older than the row it refers to. Scrub or play through the days to see when a join broke; click a thread for the orphan keys, their range and what the broken rows have in common.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE a spider checking its web: which threads still hold
+   IDEA tables are knots, foreign keys are bundles of threads; the share of rows without a partner frays the
+        bundle; the time strip below replays the web day by day
+   PICTURE three clusters (shop, plant, finance) on a dark field, calm silver threads, one bundle torn red
+   COLOUR deep #08090d; silver-teal threads, coral frays for orphans, amber for rows older than their parent
+   TYPE Red Hat Display 800 + Red Hat Text
+   LAYOUT web in the middle, day strip along the bottom; panel top-left; thread card bottom right */
+:root{--bg:#08090d;--acc:#ff6b5b}
+:root{color-scheme:dark;--ink:#eef0f6;--mute:#9aa1b4;--line:rgba(255,255,255,.12);--glass:rgba(12,14,22,.8)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 "Red Hat Text",system-ui,sans-serif;overflow:hidden}
+canvas.stage{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;display:block}
+canvas.stage.drag{cursor:grabbing}
+.panel{position:fixed;top:calc(16px + env(safe-area-inset-top,0px));left:max(16px,env(safe-area-inset-left,0px));width:320px;max-height:calc(100% - 32px - env(safe-area-inset-top,0px));overflow:auto;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:14px;padding:18px 18px 14px}
+h1{font:800 30px/1.05 "Red Hat Display",sans-serif;letter-spacing:-.02em;margin:0 0 6px}
+.sub{color:var(--mute);font-size:14px;margin:0 0 12px}
+.lab{font-size:13px;color:var(--mute);margin:14px 0 6px}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;background:rgba(255,255,255,.06);border-radius:10px;padding:4px}
+.seg button,.btn{font:600 14px "Red Hat Text",sans-serif;color:var(--ink);background:transparent;border:0;border-radius:7px;padding:9px 4px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:#0a0b10}
+.seg button:not([aria-pressed=true]):hover{background:rgba(255,255,255,.1)}
+.btn{background:rgba(255,255,255,.08);padding:9px 12px}
+.btn:hover{background:rgba(255,255,255,.16)}
+.bar{display:flex;gap:6px;margin-top:14px}.bar .btn{flex:1}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.rl{display:flex;justify-content:space-between;font-size:13px;color:var(--mute)}
+.legend{height:10px;border-radius:5px;margin-top:8px}
+.ends{display:flex;justify-content:space-between;font-size:13px;color:var(--mute);margin-top:4px}
+.hint{font-size:13px;color:var(--mute);margin:12px 0 0}
+.lede{font-size:14px;margin:10px 0 0}
+#tip{position:fixed;pointer-events:none;background:rgba(8,9,14,.93);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px;width:270px;z-index:5}
+#tip b{font:700 15px "Red Hat Display",sans-serif}
+.tsub{color:var(--mute);margin:2px 0 8px}
+.row{display:flex;justify-content:space-between;gap:10px}
+.row span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--mute)}
+.sw{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;vertical-align:0}
+#load{position:fixed;inset:0;display:grid;place-items:center;font:700 20px "Red Hat Display",sans-serif;color:var(--mute);pointer-events:none}
+#toggle{display:none}
+@media(max-width:600px){
+.panel{top:auto;bottom:max(12px,env(safe-area-inset-bottom,0px));left:12px;right:12px;width:auto;max-height:44%;padding:14px}
+.panel.min .more{display:none}
+h1{font-size:24px;padding-right:64px}
+#toggle{display:block;position:absolute;top:10px;right:10px;padding:6px 10px}
+#tip{width:auto;right:12px}
+}
+
+.panel{width:340px}
+.chips{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12.5px;color:var(--mute);margin-top:8px}.chips span{white-space:nowrap}
+.chips i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.toggles{display:flex;flex-direction:column;gap:6px;margin-top:10px;font-size:13.5px}
+.toggles label{display:flex;gap:8px;align-items:center;cursor:pointer}
+#card{position:fixed;right:max(16px,env(safe-area-inset-right,0px));bottom:max(30px,env(safe-area-inset-bottom,0px));width:430px;max-height:calc(100% - 48px);overflow:auto;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+#card h2{font:800 18px/1.15 "Red Hat Display",sans-serif;margin:0;padding-right:30px;overflow-wrap:anywhere}
+#card h3{font:700 14px "Red Hat Display",sans-serif;margin:12px 0 6px}
+#card .dsub{font-size:13px;color:var(--mute);margin:2px 0 8px}
+#card .x{position:absolute;top:8px;right:8px;padding:4px 9px}
+#card table{width:100%;border-collapse:collapse;font-size:12.5px}
+#card td,#card th{padding:2px 6px 2px 0;text-align:left;vertical-align:top}
+#card th{color:var(--mute);font-weight:500}
+#card td.n,#card th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+#card code{font:12.5px ui-monospace,Menlo,monospace}
+#card i.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+#card a{color:#9fc6ff}
+#card .links{margin:12px 0 0;font-size:13px}
+.find{display:grid;grid-template-columns:10px minmax(0,1fr);gap:8px;font-size:12.5px;margin-bottom:8px}
+.find i{width:10px;height:10px;border-radius:2px;margin-top:4px}
+.find em{font-style:normal;color:var(--mute)}
+#tip code{font:12.5px ui-monospace,Menlo,monospace}
+@media(max-width:600px){#card{left:12px;right:12px;width:auto;top:calc(12px + env(safe-area-inset-top,0px));bottom:auto;max-height:46%;padding:12px}}
+
+.playbar{display:flex;gap:8px;align-items:center;margin-top:10px;font-size:13.5px}
+.playbar .day{font-variant-numeric:tabular-nums;color:var(--mute)}
+</style>
+<canvas class="stage" id="cv" aria-label="Tables as nodes and foreign keys as threads, frayed where rows are orphans"></canvas>
+<div id="load">Spinning…</div>
+<div id="tip" hidden></div>
+<aside class="panel" id="panel">
+  <button class="btn" id="toggle" type="button">Hide</button>
+  <h1>Join web</h1>
+  <p class="sub">Every key that points from one table into another, drawn as a bundle of threads. A row whose key has no partner is an orphan and frays the bundle red; a row older than the row it refers to turns a thread amber. Not a scan test yet: this is where one could start.</p>
+  <div class="more">
+    <div class="lab">Days</div>
+    <div class="seg" id="mode"><button data-v="all" aria-pressed="true">All days</button><button data-v="day" aria-pressed="false">One day</button></div>
+    <div class="playbar"><button class="btn" id="play" type="button">▶ Play</button><span class="day" id="dl"></span></div>
+    <p class="lede" id="ml"></p>
+    <div class="chips" id="chips"></div>
+    <div class="bar"><button class="btn" id="zin" type="button">Zoom in</button><button class="btn" id="zout" type="button">Zoom out</button><button class="btn" id="reset" type="button">Everything</button></div>
+    <p class="hint">Thread width grows with the referring table's rows. Devices have no table of their own, so device ids point at the devices that ever sent a sensor reading. The strip at the bottom has a row per thread and a cell per day: click a cell to see the web on that day. Hover a thread for numbers, click it for orphan keys and what the broken rows share.</p>
+  </div>
+</aside>
+<div id="card" hidden>
+  <button class="btn x" id="cx" type="button" aria-label="Close">✕</button>
+  <h2 id="ct"></h2><div class="dsub" id="cs"></div>
+  <div id="ci"></div>
+</div>
+<script>
+{
+// ===== shared UI: zoomable canvas view + tooltip =====
+const $=id=>document.getElementById(id);
+function makeView(cv,opt){
+  const V={cx:0,cy:0,s:1,vw:0,vh:0,dpr:1,busy:false,minS:.01},ctx=cv.getContext('2d');V.ctx=ctx;
+  let need=false,bt=0,anim=0;
+  V.ask=()=>{if(!need){need=true;requestAnimationFrame(t=>{need=false;ctx.setTransform(V.dpr,0,0,V.dpr,0,0);opt.draw(V,t);});}};
+  // opt.ys(s, homeS): optional vertical scale (rows that should not grow as fast as time); default: same as s
+  V.sy=()=>opt.ys?opt.ys(V.s,V.home()[2]):V.s;
+  V.toW=(px,py)=>[V.cx+(px-V.vw/2)/V.s,V.cy+(py-V.vh/2)/V.sy()];
+  V.toS=(x,y)=>[(x-V.cx)*V.s+V.vw/2,(y-V.cy)*V.sy()+V.vh/2];
+  V.padL=()=>V.vw>900?352:0;
+  V.home=()=>{const [x0,y0,x1,y1]=opt.world(),s=Math.min((V.vw-V.padL()-48)/(x1-x0),(V.vh-64)/(y1-y0));return [(x0+x1)/2-V.padL()/2/s,(y0+y1)/2,s];};
+  const clamp=()=>{V.s=Math.max(V.minS,Math.min(opt.maxS,V.s));};
+  V.resize=()=>{V.dpr=Math.min(2,devicePixelRatio||1);V.vw=innerWidth;V.vh=innerHeight;cv.width=V.vw*V.dpr;cv.height=V.vh*V.dpr;V.minS=V.home()[2]*.4;V.ask();};
+  V.poke=()=>{V.busy=true;clearTimeout(bt);bt=setTimeout(()=>{V.busy=false;V.ask();},180);V.ask();};
+  V.zoomAt=(px,py,f)=>{const [wx,wy]=V.toW(px,py);V.s*=f;clamp();V.cx=wx-(px-V.vw/2)/V.s;V.cy=wy-(py-V.vh/2)/V.sy();V.poke();};
+  V.fly=(tx,ty,ts)=>{cancelAnimationFrame(anim);const sx=V.cx,sy=V.cy,ss=V.s,t0=performance.now();
+    const step=now=>{const k=Math.min(1,(now-t0)/600),e=k<.5?4*k*k*k:1-(-2*k+2)**3/2;V.s=Math.exp(Math.log(ss)+(Math.log(ts)-Math.log(ss))*e);V.cx=sx+(tx-sx)*e;V.cy=sy+(ty-sy)*e;clamp();V.poke();if(k<1)anim=requestAnimationFrame(step);};anim=requestAnimationFrame(step);};
+  V.reset=()=>V.fly(...V.home());
+  const pts=new Map();let pinch=null,moved=0,lastTap=0;
+  cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);moved=0;cv.classList.add('drag');if(pts.size===2){const [a,b]=[...pts.values()];pinch=Math.hypot(a[0]-b[0],a[1]-b[1]);}});
+  cv.addEventListener('pointermove',e=>{
+    if(!pts.has(e.pointerId)){if(e.pointerType==='mouse')opt.hover(e.clientX,e.clientY);return;}
+    const p=pts.get(e.pointerId),dx=e.clientX-p[0],dy=e.clientY-p[1];pts.set(e.pointerId,[e.clientX,e.clientY]);moved+=Math.abs(dx)+Math.abs(dy);
+    if(pts.size===1){V.cx-=dx/V.s;V.cy-=dy/V.sy();V.poke();hideTip();}
+    else if(pts.size===2&&pinch){const [a,b]=[...pts.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);V.zoomAt((a[0]+b[0])/2,(a[1]+b[1])/2,d/pinch);pinch=d;}});
+  const up=e=>{pts.delete(e.pointerId);if(pts.size<2)pinch=null;if(!pts.size)cv.classList.remove('drag');
+    if(e.type==='pointerup'&&moved<6&&e.pointerType!=='mouse'){const now=performance.now();if(now-lastTap<320)V.fly(...V.toW(e.clientX,e.clientY),V.s*2.5);else opt.hover(e.clientX,e.clientY);lastTap=now;}};
+  cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);cv.addEventListener('pointerleave',hideTip);
+  cv.addEventListener('dblclick',e=>{const [x,y]=V.toW(e.clientX,e.clientY);V.fly(x,y,V.s*2.5);});
+  cv.addEventListener('wheel',e=>{e.preventDefault();const k=e.deltaMode===1?40:e.deltaMode===2?400:1;V.zoomAt(e.clientX,e.clientY,Math.exp(-e.deltaY*k*.0016));},{passive:false});
+  addEventListener('keydown',e=>{if(/INPUT|SELECT/.test(e.target.tagName))return;const m={'+':1.6,'=':1.6,'-':1/1.6}[e.key];if(m)V.zoomAt(V.vw/2,V.vh/2,m);if(e.key==='0')V.reset();});
+  addEventListener('resize',V.resize);
+  return V;
+}
+function showTip(px,py,title,sub,rows){
+  const t=$('tip');if(!t)return;const w=document.createElement('div'),h=document.createElement('b');h.textContent=title;w.appendChild(h);
+  if(sub){const s=document.createElement('div');s.className='tsub';s.textContent=sub;w.appendChild(s);}
+  for(const [l,r,col] of rows||[]){const row=document.createElement('div');row.className='row';const a=document.createElement('span'),b=document.createElement('span');
+    if(col){const sw=document.createElement('i');sw.className='sw';sw.style.background=col;a.appendChild(sw);}a.appendChild(document.createTextNode(l));b.textContent=r;row.append(a,b);w.appendChild(row);}
+  t.replaceChildren(w);t.hidden=false;
+  if(innerWidth<=600){t.style.left='12px';t.style.top='calc(12px + env(safe-area-inset-top,0px))';return;}
+  t.style.left=Math.min(innerWidth-t.offsetWidth-12,px+16)+'px';t.style.top=Math.max(8,Math.min(innerHeight-t.offsetHeight-12,py+16))+'px';
+}
+function hideTip(){const t=$('tip');if(t)t.hidden=true;}
+function segButtons(id,cb){const bs=document.querySelectorAll('#'+id+' button');bs.forEach(b=>b.onclick=()=>{bs.forEach(x=>x.setAttribute('aria-pressed',x===b));cb(b.dataset.v);});}
+function dayRows(d,n){const C=CORE,rs=[];for(let c=0;c<C.NC;c++){const r=C.R[d*C.NC+c];if(r===r)rs.push([c,r]);}rs.sort((a,b)=>b[1]-a[1]);
+  const pick=rs.length>n+1?[...rs.slice(0,n),rs[rs.length-1]]:rs;
+  return pick.map(([c,r])=>[C.name(c),'p'+Math.round(r*100)+' · '+C.fmt(C.value(d,c))]);}
+function daySub(d){const C=CORE,b=[];if(C.HOL[d])b.push('holiday');if(C.MISS[d])b.push(C.MISS[d]+' of '+C.NC+' columns missing');const f=new Set();for(let c=0;c<C.NC;c++){const x=C.flag[d*C.NC+c];if(x>1)f.add(C.FLAGTXT[x]);}f.forEach(x=>b.push(x));b.push('unusualness p'+Math.round(C.ANOM[d]*100));return b.join(' · ');}
+
+// ===== value checks: one row per column (or table), grouped by table, one slot per day =====
+// A page passes rows; each row draws its own days. The frame does the rest: layout, month grid, sticky
+// labels, the scan's findings as bars above their rows, hover, the detail card, and links into the app.
+const VC = (() => {
+  const APP = new URLSearchParams(location.search).get('app') || 'http://127.0.0.1:8000/';
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const TEST_COL = { level: '#b18cff', spread: '#5aa2f0', extremes: '#ff5d5d', mix: '#ffb347', 'new values': '#7cf29a', nulls: '#ffd23f', duplicates: '#ff6fb5' };
+  const fmt = v => v == null || !isFinite(v) ? '–' : Math.abs(v) >= 1e6 || (Math.abs(v) < 1e-3 && v !== 0) ? v.toExponential(2) : Math.abs(v) >= 1000 ? Math.round(v).toLocaleString('en-US') : +v.toPrecision(3) + '';
+  const pct = v => v == null || !isFinite(v) ? '–' : v === 0 ? '0%' : v < 0.001 ? '<0.1%' : v < 0.1 ? (v * 100).toFixed(1) + '%' : Math.round(v * 100) + '%';
+  const dayName = s => { const d = new Date(s + 'T00:00:00Z'); return `${WD[d.getUTCDay()]} ${d.getUTCDate()} ${MON[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const findingLink = f => `${APP}#/manage?finding=${encodeURIComponent(f.id)}`;
+  const dayLink = (day, table) => `${APP}#/counts?day=${day}${table ? '&pick=' + encodeURIComponent(table) : ''}`;
+  const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  /** Colour along stops [[t, '#hex'], …], t in 0…1. */
+  const ramp = stops => t => {
+    t = Math.max(0, Math.min(1, t));
+    for (let i = 1; i < stops.length; i++) if (t <= stops[i][0]) {
+      const [t0, c0] = stops[i - 1], [t1, c1] = stops[i], k = (t - t0) / (t1 - t0 || 1), a = hex(c0), b = hex(c1);
+      return `rgb(${a.map((x, j) => Math.round(x + (b[j] - x) * k)).join(',')})`;
+    }
+    return stops[stops.length - 1][1];
+  };
+
+  /**
+   * opt: {data, rows: [{table, key, label, sub, h, draw(ctx, S), tip(i, fy) → [title, sub, rows], card(i) → html,
+   *       finds(f) → bool}], findColor?(f), onReady?}
+   */
+  function frame(opt) {
+    const D = opt.data, ND = D.days.length, cv = $('cv');
+    const RG = 2.2, TH = 7, LM = 46; // gap above a row (finding bars), table header, label margin (world)
+    let rows = [], H = 0, selected = null; // {row, i}
+    const layout = () => {
+      rows = [];
+      let y = 0, last = '';
+      for (const r of opt.rows().filter(r => !r.hidden)) {
+        if (r.table !== last) { rows.push({ head: r.table, y }); y += TH; last = r.table; }
+        rows.push({ ...r, y: y + RG });
+        y += RG + r.h;
+      }
+      H = y;
+    };
+    layout();
+    const V = makeView(cv, {
+      maxS: 400,
+      ys: (s, hs) => s <= hs ? s : hs * (s / hs) ** 0.35, // days widen fast, rows grow slowly
+      world: () => [-LM, -6, ND + 2, H + 2],
+      draw,
+      hover: (px, py) => {
+        const h = hit(px, py);
+        if (!h) return hideTip();
+        if (h.f) return showTip(px, py, h.f.label + ' · ×' + fmt(h.f.sev), `${h.f.table}${h.f.column ? '.' + h.f.column : ''} · ${D.days[h.f.d0]}${h.f.d1 > h.f.d0 ? ' → ' + D.days[h.f.d1] : ''}`, [[h.f.text, '']]);
+        const t = h.row.tip(h.i, h.fy);
+        if (t) showTip(px, py, t[0], t[1], t[2]); else hideTip();
+      },
+    });
+    function hit(px, py) {
+      const [x, y] = V.toW(px, py);
+      for (const r of rows) {
+        if (r.head) continue;
+        if (y >= r.y - RG && y < r.y) {
+          const i = Math.floor(x);
+          const f = D.findings.filter(r.finds).find(f => i >= f.d0 && i <= f.d1);
+          if (f) return { row: r, f };
+        }
+        if (y >= r.y && y < r.y + r.h && x >= 0 && x < ND) return { row: r, i: Math.floor(x), fy: (y - r.y) / r.h };
+      }
+      return null;
+    }
+    cv.addEventListener('click', e => {
+      const h = hit(e.clientX, e.clientY);
+      if (!h) return;
+      if (h.f) return showCard(`${h.f.label} · ×${fmt(h.f.sev)}`, `${h.f.table}${h.f.column ? '.' + h.f.column : ''} · ${dayName(D.days[h.f.d0])}${h.f.d1 > h.f.d0 ? ' → ' + dayName(D.days[h.f.d1]) : ''}`, findingHtml([h.f]));
+      selected = { row: h.row, i: h.i };
+      V.ask();
+      const fs = D.findings.filter(h.row.finds).filter(f => h.i >= f.d0 && h.i <= f.d1);
+      showCard(`${h.row.table}${h.row.key ? '.' + h.row.key : ''}`, dayName(D.days[h.i]), h.row.card(h.i) + findingHtml(fs) +
+        `<p class="links"><a href="${dayLink(D.days[h.i], h.row.table)}" target="_blank" rel="noopener">This day in the app ↗</a></p>`);
+    });
+    function findingHtml(fs) {
+      if (!fs.length) return '';
+      return '<h3>Scan findings</h3>' + fs.map(f => `<div class="find"><i style="background:${(opt.findColor || defColor)(f)}"></i><div><b>${esc(f.label)} ×${fmt(f.sev)}</b>${f.dismissed ? ' <em>dismissed</em>' : f.anomaly ? ' <em>recorded</em>' : ''}<br>${esc(f.text)}<br><a href="${findingLink(f)}" target="_blank" rel="noopener">Open in the app ↗</a></div></div>`).join('');
+    }
+    const defColor = f => f.dismissed ? '#4d525c' : TEST_COL[f.tests[0]] || '#9887ef';
+    function showCard(title, sub, html) {
+      $('ct').textContent = title; $('cs').textContent = sub; $('ci').innerHTML = html; $('card').hidden = false;
+    }
+    $('cx').onclick = () => { $('card').hidden = true; selected = null; V.ask(); };
+
+    function draw() {
+      const ctx = V.ctx, vw = V.vw, vh = V.vh;
+      ctx.fillStyle = getComputedStyle(document.body).getPropertyValue('--bg') || '#090a10';
+      ctx.fillRect(0, 0, vw, vh);
+      const [wx0] = V.toW(0, 0), [wx1] = V.toW(vw, 0);
+      const i0 = Math.max(0, Math.floor(wx0)), i1 = Math.min(ND, Math.ceil(wx1));
+      const dw = V.s;
+      // month lines
+      ctx.fillStyle = 'rgba(255,255,255,.07)';
+      for (let i = i0; i < i1; i++) if (D.days[i].endsWith('-01')) ctx.fillRect(Math.round(V.toS(i, 0)[0]) - .5, 0, 1, vh);
+      for (const r of rows) {
+        const [, sy] = V.toS(0, r.y);
+        if (r.head) {
+          const hh = TH * V.sy();
+          if (sy > vh || sy + hh < 0) continue;
+          if (hh > 9) {
+            const t = D.tables.find(t => t.name === r.head);
+            ctx.fillStyle = '#eef0f6'; ctx.font = `700 ${Math.min(16, hh * .55)}px "Red Hat Display",sans-serif`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+            ctx.fillText(`${t ? t.db + '.' + t.schema + '.' : ''}${r.head}`, Math.max(8, V.toS(-LM, 0)[0]), sy + hh * .6);
+          }
+          continue;
+        }
+        const ys = V.sy(), hp = r.h * ys;
+        if (sy > vh || sy + hp < -RG * ys) continue;
+        const S = { x: i => V.toS(i, 0)[0], w: dw, y: sy, h: hp, i0, i1 };
+        ctx.save();
+        r.draw(ctx, S);
+        ctx.restore();
+        // findings above the row
+        for (const f of D.findings.filter(r.finds)) {
+          if (f.d1 < i0 || f.d0 > i1) continue;
+          ctx.fillStyle = (opt.findColor || defColor)(f);
+          const x0 = S.x(f.d0), x1 = S.x(f.d1 + 1);
+          ctx.fillRect(x0, sy - Math.max(2, RG * ys * .75), Math.max(3, x1 - x0 - 1), Math.max(2, RG * ys * .5));
+        }
+        if (selected && selected.row.table === r.table && selected.row.key === r.key) {
+          ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
+          ctx.strokeRect(S.x(selected.i) - 1, sy - 1, Math.max(2, dw) + 2, hp + 2);
+        }
+        // sticky label
+        if (hp >= 7) {
+          const lx = V.toS(-2, 0)[0];
+          const x = Math.max(lx, 200);
+          if (lx < 200) { ctx.fillStyle = 'rgba(9,10,16,.82)'; ctx.fillRect(0, sy, 204, hp); }
+          ctx.fillStyle = '#c9ced8'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+          ctx.font = `500 ${Math.min(14, Math.max(9, hp * .42))}px "Red Hat Text",sans-serif`;
+          ctx.fillText(r.label, x, sy + hp * (r.sub && hp > 22 ? .36 : .5));
+          if (r.sub && hp > 22) { ctx.fillStyle = '#7d8493'; ctx.font = `${Math.min(12, hp * .28)}px "Red Hat Text",sans-serif`; ctx.fillText(r.sub, x, sy + hp * .7); }
+        }
+      }
+      // date axis
+      ctx.fillStyle = 'rgba(9,10,16,.85)'; ctx.fillRect(0, vh - 22, vw, 22);
+      ctx.fillStyle = '#9aa1b4'; ctx.font = '12px "Red Hat Text",sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      const every = dw > 45 ? 1 : dw > 24 ? 2 : dw > 9 ? 7 : 0;
+      for (let i = i0; i < i1; i++) {
+        const s = D.days[i];
+        const lab = every ? (i % every === 0 ? (dw > 130 ? dayName(s) : s.slice(5)) : '') : s.endsWith('-01') ? MON[+s.slice(5, 7) - 1] + ' ' + s.slice(0, 4) : '';
+        if (lab) ctx.fillText(lab, V.toS(i, 0)[0] + 3, vh - 11);
+      }
+    }
+    const api = {
+      V, relayout: () => { layout(); V.minS = V.home()[2] * .4; [V.cx, V.cy, V.s] = V.home(); V.ask(); }, ask: () => V.ask(),
+    };
+    V.resize(); [V.cx, V.cy, V.s] = V.home(); V.ask();
+    $('load').hidden = true;
+    $('zin').onclick = () => V.zoomAt(V.vw / 2, V.vh / 2, 1.6); $('zout').onclick = () => V.zoomAt(V.vw / 2, V.vh / 2, 1 / 1.6); $('reset').onclick = V.reset;
+    $('toggle').onclick = () => { const p = $('panel'); p.classList.toggle('min'); $('toggle').textContent = p.classList.contains('min') ? 'Show' : 'Hide'; };
+    return api;
+  }
+  return { frame, fmt, pct, dayName, esc, ramp, hex, TEST_COL, findingLink, dayLink, MON };
+})();
+
+// ===== beyond rows: the small shared parts (card, panel buttons, finding colours, inline sparklines) =====
+const M = (() => {
+  const { fmt, pct, esc, dayName, findingLink, dayLink } = VC;
+  const TEST_COL = { ...VC.TEST_COL, rows: '#4fd1c5', shape: '#ff8c42' };
+  const findColor = f => f.dismissed ? '#4d525c' : TEST_COL[f.tests ? f.tests[0] : f.test] || '#9887ef';
+  let onClose = null;
+  function card(title, sub, html, close) {
+    $('ct').textContent = title; $('cs').textContent = sub; $('ci').innerHTML = html; $('card').hidden = false; onClose = close || null;
+  }
+  $('cx').onclick = () => { $('card').hidden = true; if (onClose) onClose(); };
+  function chrome(V) {
+    $('load').hidden = true;
+    $('zin').onclick = () => V.zoomAt(V.vw / 2, V.vh / 2, 1.6); $('zout').onclick = () => V.zoomAt(V.vw / 2, V.vh / 2, 1 / 1.6); $('reset').onclick = V.reset;
+    $('toggle').onclick = () => { const p = $('panel'); p.classList.toggle('min'); $('toggle').textContent = p.classList.contains('min') ? 'Show' : 'Hide'; };
+  }
+  function findingsHtml(fs, D) {
+    if (!fs.length) return '';
+    return '<h3>Scan findings</h3>' + fs.map(f => `<div class="find"><i style="background:${findColor(f)}"></i><div><b>${esc(f.label)} ×${fmt(f.sev)}</b> · ${esc(f.table)}${f.column ? '.' + esc(f.column) : ''}${f.dismissed ? ' <em>dismissed</em>' : f.anomaly ? ' <em>recorded</em>' : ''}<br>${esc(f.text)}<br><em>${D.days[f.d0]}${f.d1 > f.d0 ? ' → ' + D.days[f.d1] : ''}</em> · <a href="${findingLink(f)}" target="_blank" rel="noopener">Open in the app ↗</a></div></div>`).join('');
+  }
+  /** Inline SVG bars: vals (null = no data), hi = index to highlight, line = optional reference values. */
+  function bars(vals, { hi = -1, line = null, color = '#4fd1c5', hiColor = '#fff', h = 54, labels = null } = {}) {
+    const n = vals.length, W = 400, mx = Math.max(1e-9, ...vals.filter(v => v != null), ...(line || []).filter(v => v != null)), bw = W / n;
+    let s = `<svg viewBox="0 0 ${W} ${h + (labels ? 14 : 0)}" style="width:100%;display:block;margin:4px 0 2px" preserveAspectRatio="none">`;
+    vals.forEach((v, i) => { if (v == null) return; const bh = Math.max(v > 0 ? 1 : 0, v / mx * (h - 2)); s += `<rect x="${i * bw + .5}" y="${h - bh}" width="${Math.max(.6, bw - 1)}" height="${bh}" fill="${i === hi ? hiColor : color}"/>`; });
+    if (line) { let d = ''; line.forEach((v, i) => { if (v != null) d += `${d && line[i - 1] != null ? 'L' : 'M'}${(i + .5) * bw},${h - v / mx * (h - 2)}`; }); s += `<path d="${d}" fill="none" stroke="#ffd166" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`; }
+    if (labels) labels.forEach(([i, t]) => { s += `<text x="${i * bw}" y="${h + 11}" fill="#8a90a0" font-size="10">${esc(t)}</text>`; });
+    return s + '</svg>';
+  }
+  const appDay = (day, table) => `<p class="links"><a href="${dayLink(day, table)}" target="_blank" rel="noopener">This day in the app ↗</a></p>`;
+  const WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  return { card, chrome, findColor, findingsHtml, bars, appDay, TEST_COL, WD, fmt, pct, esc, dayName };
+})();
+
+const D = {"tz":"Europe/Berlin","days":["2026-06-01","2026-06-02","2026-06-03","2026-06-04","2026-06-05","2026-06-06","2026-06-07","2026-06-08","2026-06-09","2026-06-10","2026-06-11","2026-06-12","2026-06-13","2026-06-14","2026-06-15","2026-06-16","2026-06-17","2026-06-18","2026-06-19","2026-06-20","2026-06-21","2026-06-22","2026-06-23","2026-06-24","2026-06-25","2026-06-26","2026-06-27","2026-06-28","2026-06-29","2026-06-30","2026-07-01","2026-07-02","2026-07-03","2026-07-04","2026-07-05","2026-07-06","2026-07-07","2026-07-08","2026-07-09","2026-07-10","2026-07-11","2026-07-12","2026-07-13","2026-07-14","2026-07-15","2026-07-16","2026-07-17","2026-07-18","2026-07-19","2026-07-20","2026-07-21","2026-07-22","2026-07-23","2026-07-24","2026-07-25","2026-07-26","2026-07-27","2026-07-28","2026-07-29","2026-07-30","2026-07-31","2026-08-01","2026-08-02","2026-08-03","2026-08-04","2026-08-05","2026-08-06","2026-08-07","2026-08-08","2026-08-09","2026-08-10","2026-08-11","2026-08-12","2026-08-13","2026-08-14","2026-08-15","2026-08-16","2026-08-17","2026-08-18","2026-08-19","2026-08-20","2026-08-21","2026-08-22","2026-08-23","2026-08-24","2026-08-25","2026-08-26","2026-08-27","2026-08-28","2026-08-29","2026-08-30","2026-08-31","2026-09-01","2026-09-02","2026-09-03","2026-09-04","2026-09-05","2026-09-06","2026-09-07","2026-09-08","2026-09-09","2026-09-10","2026-09-11","2026-09-12","2026-09-13","2026-09-14","2026-09-15","2026-09-16","2026-09-17","2026-09-18","2026-09-19","2026-09-20","2026-09-21","2026-09-22","2026-09-23","2026-09-24","2026-09-25","2026-09-26","2026-09-27","2026-09-28","2026-09-29","2026-09-30","2026-10-01","2026-10-02","2026-10-03","2026-10-04","2026-10-05","2026-10-06","2026-10-07","2026-10-08","2026-10-09","2026-10-10","2026-10-11","2026-10-12","2026-10-13","2026-10-14","2026-10-15","2026-10-16","2026-10-17","2026-10-18","2026-10-19","2026-10-20","2026-10-21","2026-10-22","2026-10-23","2026-10-24","2026-10-25","2026-10-26","2026-10-27","2026-10-28","2026-10-29","2026-10-30","2026-10-31","2026-11-01","2026-11-02","2026-11-03","2026-11-04","2026-11-05","2026-11-06","2026-11-07","2026-11-08","2026-11-09","2026-11-10","2026-11-11","2026-11-12","2026-11-13","2026-11-14","2026-11-15","2026-11-16","2026-11-17","2026-11-18","2026-11-19","2026-11-20","2026-11-21","2026-11-22","2026-11-23","2026-11-24","2026-11-25","2026-11-26","2026-11-27","2026-11-28","2026-11-29","2026-11-30","2026-12-01"],"tables":[{"name":"orders","db":"shop","schema":"sales","rows":575210,"entity":null},{"name":"customers","db":"shop","schema":"sales","rows":36600,"entity":null},{"name":"returns","db":"shop","schema":"sales","rows":23033,"entity":null},{"name":"products","db":"shop","schema":"catalog","rows":2106,"entity":"supplier"},{"name":"price_changes","db":"shop","schema":"catalog","rows":7400,"entity":null},{"name":"sensor_readings","db":"plant","schema":"telemetry","rows":2096642,"entity":"device_id"},{"name":"machine_events","db":"plant","schema":"telemetry","rows":42000,"entity":"device_id"},{"name":"work_orders","db":"plant","schema":"maintenance","rows":3200,"entity":"device_id"},{"name":"invoices","db":"finance","schema":"ledger","rows":63426,"entity":null},{"name":"payments","db":"finance","schema":"ledger","rows":52494,"entity":null}],"edges":[{"child":"orders","col":"customer_id","parent":"customers","pcol":"customer_id","ordered":false,"n":[2174,2497,2609,2584,2674,3154,3243,2341,2528,2559,2667,2612,3164,3237,2451,2589,2709,2639,2629,3188,3156,2433,2718,2633,2701,2671,3271,3346,2394,2651,2796,2619,2667,3356,3338,2512,2725,2698,2597,2570,3382,3406,2398,2557,2689,2606,2608,3321,3271,2458,2620,2646,2516,2591,3165,3196,2315,2435,2443,2429,2423,3079,3008,2093,2287,2396,2311,2387,2885,2934,2115,2322,2390,2357,2349,2985,2944,2223,2403,2507,2472,2528,3106,3166,2357,2543,2668,2592,2649,3323,3354,2430,2685,2690,2842,2793,3508,3540,2545,2763,2843,2705,2777,3412,3429,2565,2911,2738,2817,2807,3522,3518,2564,2815,2846,2819,2786,3514,3521,2581,2825,2900,2826,2907,3514,3540,2639,2822,2812,2790,2906,3547,3564,2629,2824,2871,2880,2905,3522,3622,2673,2963,2852,2880,2813,3561,3707,2672,2908,2973,2878,2963,3626,3636,2555,3034,2895,2901,2940,3688,3628,2724,2953,2907,2904,2992,3643,3702,2707,2992,42910,2959,3074,3658,3724,2734,3010,3036,3065,9377,3817,3721,5309,107],"o":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,932,19,0,0,0,0,0,0,0,0,0,0,0,0,0],"e":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"nulls":0,"orphan_keys":942,"orphan_lo":"9000024","orphan_hi":"9049987","parent_range":"1 \u2013 36600","parent_keys":36600,"examples":[{"k":"9028599","n":2},{"k":"9003052","n":2},{"k":"9001750","n":2},{"k":"9007060","n":2},{"k":"9038573","n":2},{"k":"9002495","n":2}],"early_examples":[],"lift":[],"lift_early":[]},{"child":"invoices","col":"customer_id","parent":"customers","pcol":"customer_id","ordered":false,"n":[66,205,284,297,330,333,398,344,282,291,310,312,312,360,358,298,320,326,312,319,369,370,334,314,306,314,349,353,369,32,605,320,335,385,423,343,336,329,331,334,317,369,389,302,325,314,287,324,347,349,312,325,310,317,300,331,355,294,307,292,27,531,349,326,300,280,296,274,300,288,310,281,295,292,292,291,366,325,259,285,286,293,322,357,342,289,332,339,336,338,359,48,661,332,329,328,359,417,387,368,321,334,320,352,366,398,323,367,320,361,336,439,386,327,328,348,347,388,383,372,397,31,613,348,388,396,413,359,334,326,337,374,376,397,368,345,357,364,360,403,396,356,331,293,339,373,435,402,348,356,339,354,23,752,391,316,362,377,333,341,440,437,353,347,333,366,353,405,405,366,352,363,365,370,430,407,361,367,371,556,821,515,37,524],"o":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"e":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"nulls":0,"orphan_keys":0,"orphan_lo":null,"orphan_hi":null,"parent_range":"1 \u2013 36600","parent_keys":36600,"examples":[],"early_examples":[],"lift":[],"lift_early":[]},{"child":"returns","col":"order_id","parent":"orders","pcol":"order_id","ordered":true,"n":[2,13,31,47,58,68,74,103,99,101,99,119,108,131,123,110,108,122,127,116,123,123,124,115,127,129,113,130,126,135,123,140,135,130,119,137,116,136,139,121,117,127,148,125,109,132,125,110,125,143,139,150,133,122,127,128,135,113,117,112,123,119,121,101,131,103,116,118,103,113,104,131,114,116,102,109,123,108,91,96,128,119,102,130,98,121,118,118,114,128,135,152,127,113,110,109,148,119,126,141,146,138,116,119,126,141,147,154,131,123,141,124,133,160,131,164,125,137,121,141,153,141,139,130,121,144,140,131,133,117,133,143,136,126,131,157,135,126,111,145,143,144,145,141,131,142,139,125,127,128,113,131,140,146,152,158,148,157,145,110,119,132,136,145,153,137,117,161,146,160,136,142,137,135,136,127,145,132,158,146,182,168,166,7],"o":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"e":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"nulls":0,"orphan_keys":0,"orphan_lo":null,"orphan_hi":null,"parent_range":"10000000 \u2013 20039999","parent_keys":575092,"examples":[],"early_examples":[],"lift":[],"lift_early":[]},{"child":"payments","col":"invoice_id","parent":"invoices","pcol":"invoice_id","ordered":true,"n":[1,6,11,11,20,15,18,78,72,79,75,95,48,69,231,135,165,139,173,124,91,344,198,210,219,235,101,117,443,237,237,245,236,144,145,472,250,241,291,273,169,150,562,297,276,299,290,136,162,548,296,296,300,321,154,178,574,307,315,297,307,170,190,558,293,287,275,291,152,168,558,269,284,297,312,159,175,519,268,277,313,284,128,159,553,267,306,298,280,163,165,610,300,322,320,307,151,171,556,319,310,311,302,204,181,616,332,327,333,308,179,178,628,346,329,334,313,176,190,655,358,354,337,341,198,186,655,323,352,321,335,186,175,636,336,309,329,325,212,211,643,360,360,384,352,193,197,662,319,349,357,324,186,193,641,368,344,335,383,184,175,682,372,294,360,350,195,212,644,355,356,355,333,205,214,655,364,344,338,364,205,214,729,12],"o":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"e":[1,0,0,0,1,0,0,1,0,0,0,1,0,0,1,0,1,0,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1,0,0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,0,0,0,0,0,0,0,0,0,0,1,0,0,0,2,0,0,2,0,0,1,0,0,2,0,0,0,1,0,0,2,0,0,0,2,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1,0,0,1,1,0,0,0,1,0,0,0,0,0,0,0,0,1,1,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,2,0,0,0,0,0,0],"nulls":0,"orphan_keys":0,"orphan_lo":null,"orphan_hi":null,"parent_range":"1 \u2013 63426","parent_keys":63426,"examples":[],"early_examples":[{"payment_id":"45964","ref":"55629","lag_h":-4.1025},{"payment_id":"43872","ref":"53380","lag_h":-4.017777777777778},{"payment_id":"50514","ref":"60536","lag_h":-3.9344444444444444},{"payment_id":"43","ref":"1119","lag_h":-3.696111111111111},{"payment_id":"2343","ref":"7412","lag_h":-3.64},{"payment_id":"24827","ref":"33100","lag_h":-3.6380555555555554}],"lift":[],"lift_early":[{"col":"method","v":"sepa","share":1.0,"base":0.4525}]},{"child":"price_changes","col":"product_id","parent":"products","pcol":"product_id","ordered":false,"n":[46,32,34,28,39,29,27,52,36,43,38,34,28,21,63,30,49,47,43,28,26,70,43,30,35,35,28,20,44,42,40,37,48,30,22,65,37,45,32,38,32,24,65,33,44,44,36,27,24,64,33,36,38,36,23,28,55,37,21,37,38,19,25,70,29,43,36,35,23,21,51,26,35,31,40,18,19,61,45,42,41,43,20,21,61,39,28,41,29,19,15,59,36,40,27,31,17,22,47,42,27,35,38,31,19,51,32,40,43,35,26,22,55,31,30,35,34,21,25,67,36,38,36,43,22,16,63,43,47,30,31,30,25,48,39,40,35,31,16,18,63,44,37,41,24,28,19,51,35,35,32,37,14,18,53,30,34,37,30,21,21,63,50,36,34,44,26,28,51,26,36,42,27,22,223,218,210,211,214,24,31,19,41,0],"o":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"e":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"nulls":0,"orphan_keys":0,"orphan_lo":null,"orphan_hi":null,"parent_range":"1 \u2013 420","parent_keys":420,"examples":[],"early_examples":[],"lift":[],"lift_early":[]},{"child":"machine_events","col":"device_id","parent":"sensor_readings","pcol":"device_id","ordered":false,"n":[237,251,276,249,288,171,86,242,289,278,283,268,171,94,267,258,284,272,275,168,91,232,281,238,264,269,178,110,237,282,266,275,256,163,86,242,303,268,281,275,174,87,241,301,269,264,274,173,86,243,286,282,262,290,161,81,243,294,274,274,278,182,90,252,270,264,254,269,190,98,237,274,273,298,279,157,77,236,294,287,259,281,181,87,219,256,273,278,278,162,77,240,279,268,272,268,178,92,249,258,254,276,274,170,100,242,280,281,289,274,146,84,218,282,298,261,295,155,94,247,273,292,245,280,180,91,248,257,286,272,280,182,96,217,272,296,274,296,183,96,245,271,277,311,280,173,106,297,262,269,281,298,141,91,245,295,281,276,266,135,110,247,267,280,297,298,144,90,268,290,255,265,287,142,82,258,263,292,260,288,144,88,264,8],"o":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"e":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"nulls":0,"orphan_keys":0,"orphan_lo":null,"orphan_hi":null,"parent_range":"dev-01 \u2013 dev-12","parent_keys":12,"examples":[],"early_examples":[],"lift":[],"lift_early":[]},{"child":"work_orders","col":"device_id","parent":"sensor_readings","pcol":"device_id","ordered":false,"n":[25,27,28,19,14,3,1,18,26,28,17,19,2,0,27,27,24,14,28,3,2,29,19,26,22,25,3,1,29,27,23,28,29,1,3,22,16,26,29,20,4,1,20,24,26,15,10,5,1,13,32,27,23,18,1,3,24,22,21,35,23,6,0,29,24,28,27,24,7,1,19,32,20,16,25,3,1,18,27,29,31,23,6,0,32,27,32,30,23,7,1,21,20,30,25,19,4,0,18,27,25,21,13,2,0,16,24,30,25,20,2,4,31,22,20,28,22,3,2,21,25,31,23,19,3,2,16,28,32,32,14,2,1,30,22,20,27,21,6,1,24,22,17,27,7,4,0,23,22,21,27,26,5,0,27,21,24,29,6,2,1,18,28,21,28,20,1,1,21,20,25,33,20,5,1,26,26,22,24,12,4,3,30,0],"o":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"e":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"nulls":0,"orphan_keys":0,"orphan_lo":null,"orphan_hi":null,"parent_range":"dev-01 \u2013 dev-12","parent_keys":12,"examples":[],"early_examples":[],"lift":[],"lift_early":[]}],"findings":[{"id":"1494672a6976","table":"orders","column":"customer_id","test":"level","label":"level shift","tests":["level","spread","extremes","shape"],"sev":11797.14,"text":"customer_id: median moved +8,985,330","entities":null,"d0":169,"d1":170,"dismissed":false,"anomaly":null,"h0":4057,"h1":4093},{"id":"3a889ffd8e30","table":"orders","column":"source_system","test":"mix","label":"category mix","tests":["mix"],"sev":1032.72,"text":"source_system = app: 0.03% of rows (12 of 40,043), 34% is usual","entities":null,"d0":170,"d1":170,"dismissed":false,"anomaly":null,"h0":4083,"h1":4083},{"id":"6ff6c1ed5da1","table":"orders","column":"status","test":"mix","label":"category mix","tests":["mix"],"sev":1013.58,"text":"status = PENDING: 0.0075% of rows (3 of 40,043), 10% is usual","entities":null,"d0":170,"d1":170,"dismissed":false,"anomaly":null,"h0":4083,"h1":4083},{"id":"533639873fc4","table":"orders","column":null,"test":"rows","label":"row count","tests":["rows"],"sev":817.22,"text":"40,043 rows where ~48 are usual","entities":null,"d0":170,"d1":170,"dismissed":false,"anomaly":null,"h0":4083,"h1":4083},{"id":"9f4444d38bba","table":"orders","column":"discount_pct","test":"mix","label":"category mix","tests":["mix"],"sev":484.64,"text":"discount_pct = 0.0: 0% of rows (0 of 9,434), 58% is usual","entities":null,"d0":179,"d1":180,"dismissed":false,"anomaly":null,"h0":4297,"h1":4320},{"id":"9cb426ebd8d5","table":"orders","column":"discount_pct","test":"mix","label":"category mix","tests":["mix"],"sev":257.66,"text":"discount_pct = 0.0: 0% of rows (0 of 5,228), 58% is usual","entities":null,"d0":182,"d1":182,"dismissed":false,"anomaly":null,"h0":4369,"h1":4391},{"id":"772ff57dc2b4","table":"orders","column":null,"test":"duplicates","label":"duplicate rows","tests":["duplicates"],"sev":82.48,"text":"118 exact duplicate rows (60%), none in the same slot of earlier weeks","entities":null,"d0":161,"d1":161,"dismissed":false,"anomaly":null,"h0":3867,"h1":3868},{"id":"24358d66778e","table":"orders","column":"source_system","test":"mix","label":"category mix","tests":["mix"],"sev":75.69,"text":"source_system = web: 0% of rows (0 of 409), 44% is usual","entities":null,"d0":174,"d1":174,"dismissed":false,"anomaly":null,"h0":4190,"h1":4192},{"id":"8fe17a116c26","table":"orders","column":"quantity","test":"shape","label":"format shape","tests":["shape","extremes"],"sev":36.94,"text":"quantity: 289 values (14%) in an unusual shape such as '-3' (-9), none in the same slot of earlier weeks","entities":null,"d0":163,"d1":163,"dismissed":false,"anomaly":null,"h0":3921,"h1":3932},{"id":"857355a54a56","table":"orders","column":"amount","test":"extremes","label":"extreme values","tests":["extremes","shape"],"sev":36.8,"text":"amount: 287 values (14%) far outside the usual range, none in the same slot of earlier weeks","entities":null,"d0":163,"d1":163,"dismissed":false,"anomaly":null,"h0":3921,"h1":3932},{"id":"89536d224006","table":"orders","column":"amount","test":"level","label":"level shift","tests":["level"],"sev":18.13,"text":"amount: median moved -0.707","entities":null,"d0":178,"d1":182,"dismissed":false,"anomaly":null,"h0":4292,"h1":4391},{"id":"dd65dd193f9b","table":"orders","column":"amount","test":"extremes","label":"extreme values","tests":["extremes"],"sev":12.6,"text":"amount: 12 values (6%) far outside the usual range, none in the same slot of earlier weeks","entities":null,"d0":157,"d1":157,"dismissed":false,"anomaly":null,"h0":3783,"h1":3783},{"id":"00135490c47c","table":"orders","column":"amount","test":"level","label":"level shift","tests":["level"],"sev":12.49,"text":"amount: median moved +0.0814","entities":null,"d0":178,"d1":178,"dismissed":false,"anomaly":null,"h0":4284,"h1":4288},{"id":"b6ec3dbe1f27","table":"orders","column":"amount","test":"shape","label":"format shape","tests":["shape","extremes"],"sev":10.94,"text":"amount: 34 values (18%) in an unusual shape such as '-999999.0' (-9.9), none in the same slot of earlier weeks","entities":null,"d0":176,"d1":176,"dismissed":false,"anomaly":null,"h0":4225,"h1":4228},{"id":"caf44ff16090","table":"orders","column":"amount","test":"level","label":"level shift","tests":["level"],"sev":9.2,"text":"amount: median moved -0.38","entities":null,"d0":178,"d1":178,"dismissed":false,"anomaly":null,"h0":4272,"h1":4279},{"id":"6078e8834d85","table":"orders","column":"status","test":"mix","label":"category mix","tests":["mix"],"sev":8.48,"text":"status = CANCELLED: 13% of rows (179 of 1,387), 2.1% is usual","entities":null,"d0":172,"d1":172,"dismissed":false,"anomaly":null,"h0":4139,"h1":4144},{"id":"8acab201dba0","table":"orders","column":"source_system","test":"mix","label":"category mix","tests":["mix"],"sev":5.59,"text":"source_system = legacy_pos: 1.4% of rows (7 of 488), 9% is usual","entities":null,"d0":174,"d1":174,"dismissed":false,"anomaly":null,"h0":4193,"h1":4193},{"id":"341d429db5c4","table":"orders","column":"is_express","test":"nulls","label":"null share","tests":["nulls"],"sev":4.38,"text":"is_express: 0.32% null (129 of 40,043 rows), none in the same slot of earlier weeks","entities":null,"d0":170,"d1":170,"dismissed":false,"anomaly":null,"h0":4083,"h1":4083},{"id":"ed548fb0cc35","table":"orders","column":"quantity","test":"mix","label":"category mix","tests":["mix"],"sev":4.33,"text":"quantity = 9: 0.42% of rows (168 of 40,043), none in the same slot of earlier weeks","entities":null,"d0":170,"d1":170,"dismissed":false,"anomaly":null,"h0":4083,"h1":4083},{"id":"f56ff739b820","table":"orders","column":"discount_pct","test":"mix","label":"category mix","tests":["mix"],"sev":4.16,"text":"discount_pct = 40.0: 0.58% of rows (232 of 39,883), none in the same slot of earlier weeks","entities":null,"d0":170,"d1":170,"dismissed":false,"anomaly":null,"h0":4083,"h1":4083},{"id":"f5c5ff357d50","table":"orders","column":"amount","test":"spread","label":"spread change","tests":["spread"],"sev":3.78,"text":"amount: spread 3.78\u00d7 wider than usual","entities":null,"d0":176,"d1":176,"dismissed":false,"anomaly":null,"h0":4226,"h1":4226},{"id":"695aa6bc46ce","table":"orders","column":null,"test":"rows","label":"row count","tests":["rows"],"sev":3.47,"text":"9,471 rows where ~3,342 are usual","entities":null,"d0":179,"d1":180,"dismissed":false,"anomaly":null,"h0":4297,"h1":4320},{"id":"d39146190575","table":"orders","column":null,"test":"rows","label":"row count","tests":["rows"],"sev":3.05,"text":"488 rows where ~160 are usual","entities":null,"d0":174,"d1":174,"dismissed":false,"anomaly":null,"h0":4193,"h1":4193},{"id":"892ea851f241","table":"customers","column":"country","test":"new values","label":"new values","tests":["new values","shape","mix"],"sev":110.81,"text":"country: 159 rows with values not seen before","entities":null,"d0":177,"d1":178,"dismissed":false,"anomaly":null,"h0":4248,"h1":4295},{"id":"de43a1a8d45e","table":"customers","column":null,"test":"rows","label":"row count","tests":["rows"],"sev":13.84,"text":"2,705 rows where ~194 are usual","entities":null,"d0":173,"d1":173,"dismissed":false,"anomaly":null,"h0":4152,"h1":4175},{"id":"6500b429a148","table":"customers","column":"age","test":"extremes","label":"extreme values","tests":["extremes","shape"],"sev":12.79,"text":"age: 12 values (7.6%) far outside the usual range, none in the same slot of earlier weeks","entities":null,"d0":165,"d1":165,"dismissed":false,"anomaly":null,"h0":3960,"h1":3983},{"id":"1230c40cb464","table":"customers","column":"credit_limit","test":"extremes","label":"extreme values","tests":["extremes"],"sev":4.75,"text":"credit_limit: 31 values (16%) far outside the usual range, ~2.9% is usual","entities":null,"d0":158,"d1":158,"dismissed":false,"anomaly":null,"h0":3792,"h1":3815},{"id":"96d085078abe","table":"returns","column":null,"test":"rows","label":"row count","tests":["rows"],"sev":8.5,"text":"291 rows where ~684 are usual","entities":null,"d0":1,"d1":6,"dismissed":false,"anomaly":null,"h0":24,"h1":167},{"id":"798c017171f1","table":"price_changes","column":"change_pct","test":"level","label":"level shift","tests":["level","extremes"],"sev":103.77,"text":"change_pct: median moved -20.0","entities":null,"d0":170,"d1":181,"dismissed":false,"anomaly":null,"h0":4080,"h1":4367},{"id":"870fdbc08494","table":"price_changes","column":"reason","test":"mix","label":"category mix","tests":["mix"],"sev":11.05,"text":"reason = promo: 86% of rows (921 of 1,076), 10% is usual","entities":null,"d0":174,"d1":178,"dismissed":false,"anomaly":null,"h0":4176,"h1":4295},{"id":"afc60bdea5f9","table":"price_changes","column":"changed_by","test":"mix","label":"category mix","tests":["mix"],"sev":9.17,"text":"changed_by = pricing_bot: 9.7% of rows (104 of 1,076), 62% is usual","entities":null,"d0":174,"d1":178,"dismissed":false,"anomaly":null,"h0":4176,"h1":4295},{"id":"449d876e891f","table":"price_changes","column":null,"test":"rows","label":"row count","tests":["rows"],"sev":6.05,"text":"1,076 rows where ~204 are usual","entities":null,"d0":174,"d1":178,"dismissed":false,"anomaly":null,"h0":4176,"h1":4295},{"id":"a19bfc8b5de5","table":"price_changes","column":"changed_by","test":"mix","label":"category mix","tests":["mix"],"sev":4.33,"text":"changed_by = import: 9.2% of rows (20 of 218), 41% is usual","entities":null,"d0":175,"d1":175,"dismissed":false,"anomaly":null,"h0":4200,"h1":4223},{"id":"83ed718ea934","table":"sensor_readings","column":"pressure","test":"level","label":"level shift","tests":["level","extremes","spread"],"sev":1312.89,"text":"12 device_id values \u00b7 pressure: median moved +336 vs the other entities","entities":["dev-01","dev-02","dev-03","dev-04","dev-05","dev-06","dev-07","dev-08","dev-09","dev-10","dev-11","dev-12"],"d0":163,"d1":165,"dismissed":false,"anomaly":null,"h0":3926,"h1":3973},{"id":"61a3379410e6","table":"sensor_readings","column":null,"test":"rows","label":"row count","tests":["rows","rows"],"sev":482.5,"text":"0 rows where ~11,492 are usual","entities":null,"d0":162,"d1":162,"dismissed":false,"anomaly":null,"h0":3888,"h1":3911},{"id":"b23043ce3bdb","table":"sensor_readings","column":"firmware","test":"new values","label":"new values","tests":["new values"],"sev":182.82,"text":"firmware: 5,762 rows with values not seen before","entities":null,"d0":167,"d1":168,"dismissed":false,"anomaly":null,"h0":4012,"h1":4035},{"id":"25122e2e97d3","table":"sensor_readings","column":"humidity","test":"level","label":"level shift","tests":["level","shape"],"sev":68.97,"text":"dev-02 \u00b7 humidity: median moved +26.8 vs the other entities","entities":["dev-02"],"d0":151,"d1":161,"dismissed":false,"anomaly":null,"h0":3637,"h1":3871},{"id":"42c59fad3ad5","table":"sensor_readings","column":"temperature","test":"shape","label":"format shape","tests":["shape","level"],"sev":60.46,"text":"temperature: 5,863 values (4.4%) in an unusual shape such as '34.602000000000004' (99.999999999999999), none in the same slot of earlier weeks","entities":null,"d0":171,"d1":182,"dismissed":false,"anomaly":null,"h0":4112,"h1":4388},{"id":"4eeb1e065b4f","table":"sensor_readings","column":"temperature","test":"extremes","label":"extreme values","tests":["extremes"],"sev":40.07,"text":"temperature: 320 values (8.3%) far outside the usual range, none in the same slot of earlier weeks","entities":null,"d0":178,"d1":178,"dismissed":false,"anomaly":null,"h0":4279,"h1":4286},{"id":"6583f911bb1b","table":"sensor_readings","column":"humidity","test":"nulls","label":"null share","tests":["nulls","nulls"],"sev":40.02,"text":"dev-04 \u00b7 humidity: 100% null (80 of 80 rows), none in the same slot of earlier weeks","entities":["dev-04"],"d0":160,"d1":160,"dismissed":false,"anomaly":null,"h0":3844,"h1":3845},{"id":"8c5cb037f230","table":"sensor_readings","column":"firmware","test":"mix","label":"category mix","tests":["mix"],"sev":39.3,"text":"firmware = v2.1: 50% of rows (91,201 of 182,399), none in the same slot of earlier weeks","entities":null,"d0":167,"d1":182,"dismissed":false,"anomaly":null,"h0":4012,"h1":4391},{"id":"2b5ed0cb98c1","table":"sensor_readings","column":"pressure","test":"level","label":"level shift","tests":["level"],"sev":16.73,"text":"dev-01 \u00b7 pressure: median moved +0.278 vs the other entities","entities":["dev-01"],"d0":163,"d1":163,"dismissed":false,"anomaly":null,"h0":3927,"h1":3927},{"id":"5bf4500d319b","table":"sensor_readings","column":"alarm","test":"mix","label":"category mix","tests":["mix"],"sev":13.0,"text":"alarm = true: 38% of rows (2,217 of 5,761), 4.8% is usual","entities":null,"d0":61,"d1":61,"dismissed":false,"anomaly":null,"h0":1476,"h1":1487},{"id":"c68e11cbf377","table":"sensor_readings","column":"temperature","test":"level","label":"level shift","tests":["level"],"sev":11.2,"text":"2 device_id values \u00b7 temperature: median moved -6.11 vs the other entities","entities":["dev-02","dev-05"],"d0":168,"d1":170,"dismissed":false,"anomaly":null,"h0":4044,"h1":4085},{"id":"e57713354aa9","table":"sensor_readings","column":"temperature","test":"level","label":"level shift","tests":["level"],"sev":10.83,"text":"dev-02 \u00b7 temperature: median moved +2.25 vs the other entities","entities":["dev-02"],"d0":170,"d1":170,"dismissed":false,"anomaly":null,"h0":4088,"h1":4091},{"id":"a4d63b230088","table":"sensor_readings","column":"temperature","test":"level","label":"level shift","tests":["level"],"sev":10.1,"text":"dev-09 \u00b7 temperature: median moved -4.27 vs the other entities","entities":["dev-09"],"d0":168,"d1":169,"dismissed":false,"anomaly":null,"h0":4050,"h1":4056},{"id":"7347cbabbd0e","table":"sensor_readings","column":"temperature","test":"level","label":"level shift","tests":["level"],"sev":10.1,"text":"dev-09 \u00b7 temperature: median moved -0.929 vs the other entities","entities":["dev-09"],"d0":169,"d1":169,"dismissed":false,"anomaly":null,"h0":4060,"h1":4061},{"id":"2ed6e54f992d","table":"sensor_readings","column":"temperature","test":"level","label":"level shift","tests":["level"],"sev":9.41,"text":"dev-02 \u00b7 temperature: median moved +1.54 vs the other entities","entities":["dev-02"],"d0":170,"d1":170,"dismissed":false,"anomaly":null,"h0":4082,"h1":4082},{"id":"9383cf0484c2","table":"sensor_readings","column":"temperature","test":"level","label":"level shift","tests":["level"],"sev":9.4,"text":"dev-09 \u00b7 temperature: median moved -6.00 vs the other entities","entities":["dev-09"],"d0":168,"d1":168,"dismissed":false,"anomaly":null,"h0":4039,"h1":4045},{"id":"0ee0d02497d7","table":"sensor_readings","column":"alarm","test":"mix","label":"category mix","tests":["mix"],"sev":9.31,"text":"alarm = true: 30% of rows (1,609 of 5,279), 2.1% is usual","entities":null,"d0":47,"d1":47,"dismissed":false,"anomaly":null,"h0":1140,"h1":1150},{"id":"377957f476d0","table":"sensor_readings","column":"temperature","test":"level","label":"level shift","tests":["level"],"sev":9.24,"text":"dev-02 \u00b7 temperature: median moved +2.45 vs the other entities","entities":["dev-02"],"d0":169,"d1":169,"dismissed":false,"anomaly":null,"h0":4077,"h1":4077},{"id":"0473cfbb7b42","table":"sensor_readings","column":"temperature","test":"level","label":"level shift","tests":["level"],"sev":9.21,"text":"dev-12 \u00b7 temperature: median moved -1.99 vs the other entities","entities":["dev-12"],"d0":169,"d1":170,"dismissed":false,"anomaly":null,"h0":4076,"h1":4082},{"id":"fd9d9ad9e653","table":"sensor_readings","column":"temperature","test":"level","label":"level shift","tests":["level"],"sev":8.5,"text":"dev-09 \u00b7 temperature: median moved -1.12 vs the other entities","entities":["dev-09"],"d0":168,"d1":168,"dismissed":false,"anomaly":null,"h0":4032,"h1":4034},{"id":"b17dc507e3f6","table":"sensor_readings","column":"temperature","test":"level","label":"level shift","tests":["level"],"sev":8.3,"text":"2 device_id values \u00b7 temperature: median moved -1.96 vs the other entities","entities":["dev-11","dev-12"],"d0":169,"d1":169,"dismissed":false,"anomaly":null,"h0":4064,"h1":4071},{"id":"74d64c1d05f7","table":"sensor_readings","column":"alarm","test":"mix","label":"category mix","tests":["mix"],"sev":7.95,"text":"alarm = true: 26% of rows (884 of 3,362), 3.7% is usual","entities":null,"d0":48,"d1":48,"dismissed":false,"anomaly":null,"h0":1166,"h1":1172},{"id":"91ddca8d6f44","table":"sensor_readings","column":"alarm","test":"mix","label":"category mix","tests":["mix"],"sev":6.83,"text":"alarm = true: 57% of rows (2,176 of 3,840), 20% is usual","entities":null,"d0":151,"d1":151,"dismissed":false,"anomaly":null,"h0":3632,"h1":3639},{"id":"64b5605cada7","table":"sensor_readings","column":"alarm","test":"mix","label":"category mix","tests":["mix"],"sev":6.81,"text":"alarm = true: 26% of rows (251 of 958), 0.52% is usual","entities":null,"d0":45,"d1":45,"dismissed":false,"anomaly":null,"h0":1101,"h1":1102},{"id":"22c1471d5773","table":"sensor_readings","column":"power","test":"spread","label":"spread change","tests":["spread"],"sev":5.27,"text":"dev-07 \u00b7 power: spread 5.27\u00d7 narrower than usual","entities":["dev-07"],"d0":168,"d1":168,"dismissed":false,"anomaly":null,"h0":4034,"h1":4043},{"id":"fd1ec86d9b87","table":"sensor_readings","column":"power","test":"spread","label":"spread change","tests":["spread"],"sev":4.41,"text":"dev-11 \u00b7 power: spread 4.41\u00d7 wider than usual","entities":["dev-11"],"d0":179,"d1":180,"dismissed":false,"anomaly":null,"h0":4319,"h1":4334},{"id":"23c0aa212fb7","table":"sensor_readings","column":"humidity","test":"spread","label":"spread change","tests":["spread"],"sev":3.08,"text":"dev-02 \u00b7 humidity: spread 3.08\u00d7 narrower than usual","entities":["dev-02"],"d0":156,"d1":157,"dismissed":false,"anomaly":null,"h0":3764,"h1":3771},{"id":"e83d8cc415b7","table":"work_orders","column":"status","test":"new values","label":"new values","tests":["new values"],"sev":19.59,"text":"status: 33 rows with values not seen before","entities":null,"d0":161,"d1":162,"dismissed":false,"anomaly":null,"h0":3864,"h1":3911},{"id":"3b292ca4c585","table":"work_orders","column":"status","test":"mix","label":"category mix","tests":["mix","shape"],"sev":11.19,"text":"status = open: 34% of rows (119 of 352), none in the same slot of earlier weeks","entities":null,"d0":161,"d1":179,"dismissed":false,"anomaly":null,"h0":3864,"h1":4319},{"id":"86973feb663a","table":"invoices","column":"paid","test":"mix","label":"category mix","tests":["mix"],"sev":13.49,"text":"paid = true: 17% of rows (899 of 5,278), 74% is usual","entities":null,"d0":170,"d1":181,"dismissed":false,"anomaly":null,"h0":4080,"h1":4367},{"id":"24fe4bceaef0","table":"payments","column":"days_late","test":"spread","label":"spread change","tests":["spread"],"sev":19.57,"text":"days_late: spread 19.6\u00d7 wider than usual","entities":null,"d0":34,"d1":82,"dismissed":false,"anomaly":null,"h0":816,"h1":1991}]};
+const { fmt, pct, esc } = M;
+const ND = D.days.length;
+const POS = { customers: [180, 120], orders: [430, 120], returns: [680, 120], products: [180, 300], price_changes: [430, 300],
+  invoices: [430, 470], payments: [680, 470], sensor_readings: [960, 220], machine_events: [1180, 110], work_orders: [1180, 330] };
+const GROUPS = [['shop', ['customers', 'orders', 'returns', 'products', 'price_changes']], ['plant', ['sensor_readings', 'machine_events', 'work_orders']], ['finance', ['invoices', 'payments']]];
+const OK = '#9fb8c8', ORPH = '#ff5d4d', EARLY = '#ffb020', K = 14;
+let mode = 'all', day = ND - 1, selEdge = null, timer = 0;
+D.tables.forEach((t, i) => { if (!POS[t.name]) POS[t.name] = [100 + i * 120, 620]; });
+const tinfo = n => D.tables.find(t => t.name === n);
+const sum = a => a.reduce((x, y) => x + y, 0);
+for (const e of D.edges) { e.N = sum(e.n); e.O = sum(e.o); e.E = sum(e.e); }
+const stats = e => mode === 'all' ? { n: e.N, o: e.O, e: e.E } : { n: e.n[day], o: e.o[day], e: e.e[day] };
+const nr = n => 10 + 5 * Math.log10(1 + n);
+
+// curve from child to parent, bowed so that threads between the same row of tables do not overlap the knots
+function curve(e) {
+  const [x0, y0] = POS[e.child], [x1, y1] = POS[e.parent], mx = (x0 + x1) / 2, my = (y0 + y1) / 2, dx = x1 - x0, dy = y1 - y0, L = Math.hypot(dx, dy) || 1;
+  const bow = .18 * L * (e.child < e.parent ? 1 : -1);
+  return [x0, y0, mx - dy / L * bow, my + dx / L * bow, x1, y1];
+}
+const bez = (c, t) => { const u = 1 - t; return [u * u * c[0] + 2 * u * t * c[2] + t * t * c[4], u * u * c[1] + 2 * u * t * c[3] + t * t * c[5]]; };
+const STRIP_ROW = 13, stripH = () => D.edges.length * STRIP_ROW + 30;
+
+const V = makeView($('cv'), { maxS: 12, world: () => [60, -10, 1300, 740], draw, hover }); // the bottom of the world leaves room for the day strip
+function draw() {
+  const ctx = V.ctx, vw = V.vw, vh = V.vh, s = V.s;
+  ctx.fillStyle = '#08090d'; ctx.fillRect(0, 0, vw, vh);
+  // database clusters
+  for (const [db, names] of GROUPS) {
+    const ps = names.filter(n => POS[n]).map(n => POS[n]);
+    if (!ps.length) continue;
+    const x0 = Math.min(...ps.map(p => p[0])) - 90, x1 = Math.max(...ps.map(p => p[0])) + 90, y0 = Math.min(...ps.map(p => p[1])) - 70, y1 = Math.max(...ps.map(p => p[1])) + 60;
+    const [a, b] = V.toS(x0, y0), [c, d] = V.toS(x1, y1);
+    ctx.fillStyle = 'rgba(255,255,255,.025)'; ctx.strokeStyle = 'rgba(255,255,255,.07)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.roundRect(a, b, c - a, d - b, 14); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#5d6373'; ctx.font = `700 ${Math.min(15, 11 * s)}px "Red Hat Display",sans-serif`; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillText(db, a + 10, b + 8);
+  }
+  // threads
+  for (const e of D.edges) {
+    const st = stats(e), c = curve(e), wid = Math.max(.6, (.5 + Math.log10(1 + e.N) * .35) * s * .8);
+    const nb = st.o ? Math.max(1, Math.round(st.o / Math.max(1, st.n) * K)) : 0, ne = st.e ? Math.max(1, Math.round(st.e / Math.max(1, st.n) * K)) : 0;
+    const [x0, y0] = c, [x1, y1] = [c[4], c[5]], L = Math.hypot(x1 - x0, y1 - y0) || 1, nx = -(y1 - y0) / L, ny = (x1 - x0) / L;
+    for (let k = 0; k < K; k++) {
+      const off = (k - (K - 1) / 2) * 1.5, broken = k < nb, early = !broken && k >= K - ne;
+      ctx.strokeStyle = broken ? ORPH : early ? EARLY : OK; ctx.globalAlpha = broken || early ? .95 : (st.n ? .45 : .12); ctx.lineWidth = wid;
+      ctx.beginPath();
+      const end = broken ? .42 + .08 * Math.sin(k * 7.3) : 1;
+      for (let i = 0; i <= 40; i++) {
+        const t = i / 40 * end, [bx, by] = bez(c, t), taper = Math.sin(Math.PI * Math.min(1, t)) * off;
+        const [sx, sy] = V.toS(bx + nx * taper, by + ny * taper);
+        i ? ctx.lineTo(sx, sy) : ctx.moveTo(sx, sy);
+      }
+      ctx.stroke();
+      if (broken) { // frayed end: three short fibres splaying forward
+        const tip = t => { const [bx, by] = bez(c, t), tp = Math.sin(Math.PI * t) * off; return V.toS(bx + nx * tp, by + ny * tp); };
+        const [sx, sy] = tip(end), [rx, ry] = tip(end - .02), a = Math.atan2(sy - ry, sx - rx), len = 7 * Math.min(2, s);
+        ctx.lineWidth = Math.max(.5, wid * .5);
+        for (const da of [-.6, 0, .6]) { ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + len * Math.cos(a + da + k * .13), sy + len * Math.sin(a + da + k * .13)); ctx.stroke(); }
+      }
+    }
+    ctx.globalAlpha = 1;
+    // arrowhead at the parent and the label in the middle
+    const [ax, ay] = bez(c, .93), [px, py] = V.toS(...bez(c, 1 - nr(tinfo(e.parent).rows) / Math.hypot(c[4] - c[0], c[5] - c[1]) * .9));
+    const [qx, qy] = V.toS(ax, ay), ang = Math.atan2(py - qy, px - qx);
+    ctx.fillStyle = st.o ? ORPH : OK; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px - 9 * Math.cos(ang - .4), py - 9 * Math.sin(ang - .4)); ctx.lineTo(px - 9 * Math.cos(ang + .4), py - 9 * Math.sin(ang + .4)); ctx.fill();
+    const [mx, my] = V.toS(...bez(c, .5));
+    if (s > .55) {
+      const match = st.n ? 1 - st.o / st.n : null;
+      ctx.font = `600 ${Math.min(13, 10 * s)}px "Red Hat Text",sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      const label = `${e.col}  ${match == null ? '–' : match === 1 ? '100%' : (match * 100).toFixed(match > .99 ? 2 : 1) + '%'}`;
+      const tw = ctx.measureText(label).width + 12;
+      ctx.fillStyle = selEdge === e ? 'rgba(255,255,255,.95)' : 'rgba(8,9,13,.88)'; ctx.beginPath(); ctx.roundRect(mx - tw / 2, my - 10, tw, 20, 10); ctx.fill();
+      ctx.fillStyle = selEdge === e ? '#08090d' : st.o ? ORPH : st.e ? EARLY : '#c9ced8'; ctx.fillText(label, mx, my);
+    }
+  }
+  // knots
+  for (const t of D.tables) {
+    const [x, y] = V.toS(...POS[t.name]), r = nr(t.rows) * s;
+    const bad = D.edges.some(e => e.child === t.name && stats(e).o);
+    ctx.fillStyle = '#12151c'; ctx.strokeStyle = bad ? ORPH : '#4fd1c5'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, 6.283); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#eef0f6'; ctx.font = `700 ${Math.min(16, 12 * s)}px "Red Hat Display",sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    ctx.fillText(t.name, x, y + r + 4);
+    ctx.fillStyle = '#7d8493'; ctx.font = `${Math.min(12, 9.5 * s)}px "Red Hat Text",sans-serif`; ctx.fillText(`${fmt(t.rows)} rows`, x, y + r + 4 + Math.min(18, 14 * s));
+  }
+  drawStrip(ctx, vw, vh);
+}
+// day strip: screen space along the bottom
+const strip = () => { const vw = V.vw, x0 = V.padL() + 150, x1 = vw - 24, h = stripH(); return { x0, x1, y0: V.vh - h, cw: (x1 - x0) / ND }; };
+function drawStrip(ctx, vw, vh) {
+  const S = strip();
+  ctx.fillStyle = 'rgba(8,9,13,.92)'; ctx.fillRect(V.padL(), S.y0 - 6, vw - V.padL(), vh - S.y0 + 6);
+  D.edges.forEach((e, r) => {
+    const y = S.y0 + r * STRIP_ROW;
+    ctx.fillStyle = selEdge === e ? '#fff' : '#9aa1b4'; ctx.font = '11.5px "Red Hat Text",sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    ctx.fillText(`${e.child}.${e.col}`, S.x0 - 8, y + STRIP_ROW / 2);
+    for (let i = 0; i < ND; i++) {
+      const n = e.n[i], o = e.o[i], ea = e.e[i];
+      ctx.fillStyle = !n ? '#0d0f14' : o ? `rgba(255,93,77,${.35 + .65 * Math.min(1, Math.sqrt(o / n) * 1.5)})` : ea ? EARLY : '#1d2733';
+      ctx.fillRect(S.x0 + i * S.cw, y + 1, Math.max(1, S.cw - (S.cw > 3 ? .6 : 0)), STRIP_ROW - 2);
+    }
+  });
+  const yb = S.y0 + D.edges.length * STRIP_ROW;
+  ctx.fillStyle = '#7d8493'; ctx.font = '11.5px "Red Hat Text",sans-serif'; ctx.textAlign = 'left';
+  for (let i = 0; i < ND; i++) if (D.days[i].endsWith('-01')) ctx.fillText(VC.MON[+D.days[i].slice(5, 7) - 1], S.x0 + i * S.cw + 2, yb + 10);
+  if (mode === 'day') { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.strokeRect(S.x0 + day * S.cw - 1, S.y0 - 2, Math.max(2, S.cw) + 2, D.edges.length * STRIP_ROW + 3); }
+}
+function stripHit(px, py) {
+  const S = strip(), r = Math.floor((py - S.y0) / STRIP_ROW), i = Math.floor((px - S.x0) / S.cw);
+  if (py < S.y0 || r >= D.edges.length || i < 0 || i >= ND || px < S.x0) return null;
+  return { e: D.edges[r], i };
+}
+function edgeHit(px, py) {
+  let best = null, bd = 14;
+  for (const e of D.edges) { const c = curve(e); for (let k = 1; k < 40; k++) { const [sx, sy] = V.toS(...bez(c, k / 40)), d = Math.hypot(sx - px, sy - py); if (d < bd) { bd = d; best = e; } } }
+  return best;
+}
+function nodeHit(px, py) { return D.tables.find(t => { const [x, y] = V.toS(...POS[t.name]); return Math.hypot(x - px, y - py) < nr(t.rows) * V.s + 4; }); }
+function hover(px, py) {
+  const sh = stripHit(px, py);
+  if (sh) { const { e, i } = sh; return showTip(px, py, `${e.child}.${e.col} → ${e.parent}`, VC.dayName(D.days[i]), [['rows', fmt(e.n[i])], ['orphans', fmt(e.o[i]), ORPH], ...(e.ordered ? [['older than their parent', fmt(e.e[i]), EARLY]] : [])]); }
+  const e = edgeHit(px, py);
+  if (e) { const st = stats(e); return showTip(px, py, `${e.child}.${e.col} → ${e.parent}.${e.pcol}`, mode === 'all' ? 'all days' : VC.dayName(D.days[day]), [['rows', fmt(st.n)], ['find their partner', pct(st.n ? 1 - st.o / st.n : null)], ['orphans', fmt(st.o), ORPH], ...(e.ordered ? [['older than their parent', fmt(st.e), EARLY]] : [])]); }
+  const t = nodeHit(px, py);
+  if (t) return showTip(px, py, t.name, `${t.db}.${t.schema}`, [['rows', fmt(t.rows)], ['refers to', D.edges.filter(e => e.child === t.name).map(e => e.parent).join(', ') || '–'], ['referred to by', D.edges.filter(e => e.parent === t.name).map(e => e.child).join(', ') || '–']]);
+  hideTip();
+}
+function edgeCard(e) {
+  selEdge = e; V.ask();
+  const orphShare = e.n.map((n, i) => n ? e.o[i] / n : null), first = e.o.findIndex(x => x), last = e.o.length - 1 - [...e.o].reverse().findIndex(x => x);
+  let h = `<table><tr><td>rows with a ${esc(e.col)}</td><td class="n">${fmt(e.N - e.nulls)}</td></tr><tr><td><i class="sw" style="background:${ORPH}"></i>orphans</td><td class="n">${fmt(e.O)} (${pct(e.O / Math.max(1, e.N))})</td></tr>`;
+  if (e.ordered) h += `<tr><td><i class="sw" style="background:${EARLY}"></i>older than their ${esc(e.parent)} row</td><td class="n">${fmt(e.E)}</td></tr>`;
+  if (e.nulls) h += `<tr><td>no ${esc(e.col)} at all</td><td class="n">${fmt(e.nulls)}</td></tr>`;
+  h += `<tr><td>${esc(e.parent)} keys</td><td class="n">${fmt(e.parent_keys)} · ${esc(e.parent_range)}</td></tr></table>`;
+  if (e.O) {
+    h += `<h3>Orphans per day</h3>${M.bars(orphShare, { color: ORPH })}<p class="hint">${fmt(e.orphan_keys)} distinct missing keys, from ${esc(e.orphan_lo)} to ${esc(e.orphan_hi)}, on ${e.o.filter(x => x).length} days between ${D.days[first]} and ${D.days[last]}.</p>`;
+    h += '<table><tr><th>missing key</th><th class="n">rows</th></tr>' + e.examples.map(x => `<tr><td><code>${esc(x.k)}</code></td><td class="n">${fmt(x.n)}</td></tr>`).join('') + '</table>';
+    if (e.lift.length) h += '<h3>What the orphans share</h3><table>' + e.lift.map(l => `<tr><td>${esc(l.col)} = <code>${esc(l.v)}</code></td><td class="n">${pct(l.share)} of orphans · ${pct(l.base)} of all</td></tr>`).join('') + '</table>';
+  }
+  if (e.E) {
+    h += `<h3>Older than their ${esc(e.parent)} row</h3>${M.bars(e.n.map((n, i) => n ? e.e[i] / n : null), { color: EARLY })}`;
+    h += '<table><tr><th>row</th><th>refers to</th><th class="n">ahead by</th></tr>' + e.early_examples.map(x => `<tr><td><code>${esc(Object.entries(x).filter(([k]) => k !== 'ref' && k !== 'lag_h').map(([, v]) => v).join(' · '))}</code></td><td><code>${esc(x.ref)}</code></td><td class="n">${fmt(-x.lag_h)} h</td></tr>`).join('') + '</table>';
+    if (e.lift_early.length) h += '<table>' + e.lift_early.map(l => `<tr><td>${esc(l.col)} = <code>${esc(l.v)}</code></td><td class="n">${pct(l.share)} of these · ${pct(l.base)} of all</td></tr>`).join('') + '</table>';
+  }
+  if (!e.O && !e.E) h += '<p class="hint">Every row finds its partner on every day.</p>';
+  const days = new Set(e.o.map((x, i) => x || e.e[i] ? i : -1).filter(i => i >= 0));
+  const fs = D.findings.filter(f => (f.table === e.child || f.table === e.parent) && [...days].some(i => i >= f.d0 && i <= f.d1));
+  if (days.size) h += fs.length ? M.findingsHtml(fs, D) : '<h3>Scan findings</h3><p class="hint">None on these tables on these days: the scan does not look at joins.</p>';
+  if (first >= 0) h += M.appDay(D.days[first], e.child);
+  M.card(`${e.child}.${e.col} → ${e.parent}.${e.pcol}`, `${tinfo(e.child).db}.${tinfo(e.child).schema} → ${tinfo(e.parent).db}.${tinfo(e.parent).schema}`, h, () => { selEdge = null; V.ask(); });
+}
+function setDay(i) { day = Math.max(0, Math.min(ND - 1, i)); mode = 'day'; document.querySelectorAll('#mode button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === 'day')); label(); V.ask(); }
+$('cv').addEventListener('click', ev => {
+  const sh = stripHit(ev.clientX, ev.clientY);
+  if (sh) return setDay(sh.i);
+  const e = edgeHit(ev.clientX, ev.clientY);
+  if (e) return edgeCard(e);
+});
+function label() { $('dl').textContent = mode === 'all' ? `${D.days[0]} → ${D.days[ND - 1]}` : VC.dayName(D.days[day]); }
+segButtons('mode', v => { mode = v; label(); V.ask(); });
+$('play').onclick = () => {
+  if (timer) { clearInterval(timer); timer = 0; $('play').textContent = '▶ Play'; return; }
+  if (mode !== 'day' || day >= ND - 1) setDay(0);
+  $('play').textContent = '❚❚ Pause';
+  timer = setInterval(() => { if (day >= ND - 1) { $('play').click(); return; } setDay(day + 1); }, 90);
+};
+addEventListener('keydown', e => { if (e.key === 'ArrowRight') setDay(day + 1); if (e.key === 'ArrowLeft') setDay(day - 1); });
+M.chrome(V); V.resize();
+[V.cx, V.cy, V.s] = V.home(); V.ask(); label();
+const broken = D.edges.filter(e => e.O || e.E);
+$('ml').textContent = `${D.edges.length} keys between ${D.tables.length} tables. ${broken.length ? broken.map(e => `${e.child}.${e.col}: ${e.O ? fmt(e.O) + ' orphans' : ''}${e.O && e.E ? ', ' : ''}${e.E ? fmt(e.E) + ' older than their ' + e.parent + ' row' : ''}`).join('; ') : 'Every key finds its partner.'}`;
+$('chips').innerHTML = [[OK, 'rows that find their partner'], [ORPH, 'orphans'], [EARLY, 'older than their parent']].map(([c, n]) => `<span><i style="background:${c}"></i>${n}</span>`).join('');
+}
+</script>

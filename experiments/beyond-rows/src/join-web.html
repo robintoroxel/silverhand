@@ -1,0 +1,221 @@
+<title>Join web</title>
+<meta name="claude:search" content="The tables of a warehouse as a web: every key that points from one table to another drawn as a bundle of threads, whole where every row finds its partner, frayed red where rows point at keys that do not exist (orphans), amber where a row is older than the row it refers to. Scrub or play through the days to see when a join broke; click a thread for the orphan keys, their range and what the broken rows have in common.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE a spider checking its web: which threads still hold
+   IDEA tables are knots, foreign keys are bundles of threads; the share of rows without a partner frays the
+        bundle; the time strip below replays the web day by day
+   PICTURE three clusters (shop, plant, finance) on a dark field, calm silver threads, one bundle torn red
+   COLOUR deep #08090d; silver-teal threads, coral frays for orphans, amber for rows older than their parent
+   TYPE Red Hat Display 800 + Red Hat Text
+   LAYOUT web in the middle, day strip along the bottom; panel top-left; thread card bottom right */
+:root{--bg:#08090d;--acc:#ff6b5b}
+/*COMMON_CSS*/
+/*VC_CSS*/
+.playbar{display:flex;gap:8px;align-items:center;margin-top:10px;font-size:13.5px}
+.playbar .day{font-variant-numeric:tabular-nums;color:var(--mute)}
+</style>
+<canvas class="stage" id="cv" aria-label="Tables as nodes and foreign keys as threads, frayed where rows are orphans"></canvas>
+<div id="load">Spinning…</div>
+<div id="tip" hidden></div>
+<aside class="panel" id="panel">
+  <button class="btn" id="toggle" type="button">Hide</button>
+  <h1>Join web</h1>
+  <p class="sub">Every key that points from one table into another, drawn as a bundle of threads. A row whose key has no partner is an orphan and frays the bundle red; a row older than the row it refers to turns a thread amber. Not a scan test yet: this is where one could start.</p>
+  <div class="more">
+    <div class="lab">Days</div>
+    <div class="seg" id="mode"><button data-v="all" aria-pressed="true">All days</button><button data-v="day" aria-pressed="false">One day</button></div>
+    <div class="playbar"><button class="btn" id="play" type="button">▶ Play</button><span class="day" id="dl"></span></div>
+    <p class="lede" id="ml"></p>
+    <div class="chips" id="chips"></div>
+    <div class="bar"><button class="btn" id="zin" type="button">Zoom in</button><button class="btn" id="zout" type="button">Zoom out</button><button class="btn" id="reset" type="button">Everything</button></div>
+    <p class="hint">Thread width grows with the referring table's rows. Devices have no table of their own, so device ids point at the devices that ever sent a sensor reading. The strip at the bottom has a row per thread and a cell per day: click a cell to see the web on that day. Hover a thread for numbers, click it for orphan keys and what the broken rows share.</p>
+  </div>
+</aside>
+<div id="card" hidden>
+  <button class="btn x" id="cx" type="button" aria-label="Close">✕</button>
+  <h2 id="ct"></h2><div class="dsub" id="cs"></div>
+  <div id="ci"></div>
+</div>
+<script>
+{
+/*UI_JS*/
+/*VC_JS*/
+/*MAPS_JS*/
+const D = /*DATA*/null;
+const { fmt, pct, esc } = M;
+const ND = D.days.length;
+const POS = { customers: [180, 120], orders: [430, 120], returns: [680, 120], products: [180, 300], price_changes: [430, 300],
+  invoices: [430, 470], payments: [680, 470], sensor_readings: [960, 220], machine_events: [1180, 110], work_orders: [1180, 330] };
+const GROUPS = [['shop', ['customers', 'orders', 'returns', 'products', 'price_changes']], ['plant', ['sensor_readings', 'machine_events', 'work_orders']], ['finance', ['invoices', 'payments']]];
+const OK = '#9fb8c8', ORPH = '#ff5d4d', EARLY = '#ffb020', K = 14;
+let mode = 'all', day = ND - 1, selEdge = null, timer = 0;
+D.tables.forEach((t, i) => { if (!POS[t.name]) POS[t.name] = [100 + i * 120, 620]; });
+const tinfo = n => D.tables.find(t => t.name === n);
+const sum = a => a.reduce((x, y) => x + y, 0);
+for (const e of D.edges) { e.N = sum(e.n); e.O = sum(e.o); e.E = sum(e.e); }
+const stats = e => mode === 'all' ? { n: e.N, o: e.O, e: e.E } : { n: e.n[day], o: e.o[day], e: e.e[day] };
+const nr = n => 10 + 5 * Math.log10(1 + n);
+
+// curve from child to parent, bowed so that threads between the same row of tables do not overlap the knots
+function curve(e) {
+  const [x0, y0] = POS[e.child], [x1, y1] = POS[e.parent], mx = (x0 + x1) / 2, my = (y0 + y1) / 2, dx = x1 - x0, dy = y1 - y0, L = Math.hypot(dx, dy) || 1;
+  const bow = .18 * L * (e.child < e.parent ? 1 : -1);
+  return [x0, y0, mx - dy / L * bow, my + dx / L * bow, x1, y1];
+}
+const bez = (c, t) => { const u = 1 - t; return [u * u * c[0] + 2 * u * t * c[2] + t * t * c[4], u * u * c[1] + 2 * u * t * c[3] + t * t * c[5]]; };
+const STRIP_ROW = 13, stripH = () => D.edges.length * STRIP_ROW + 30;
+
+const V = makeView($('cv'), { maxS: 12, world: () => [60, -10, 1300, 740], draw, hover }); // the bottom of the world leaves room for the day strip
+function draw() {
+  const ctx = V.ctx, vw = V.vw, vh = V.vh, s = V.s;
+  ctx.fillStyle = '#08090d'; ctx.fillRect(0, 0, vw, vh);
+  // database clusters
+  for (const [db, names] of GROUPS) {
+    const ps = names.filter(n => POS[n]).map(n => POS[n]);
+    if (!ps.length) continue;
+    const x0 = Math.min(...ps.map(p => p[0])) - 90, x1 = Math.max(...ps.map(p => p[0])) + 90, y0 = Math.min(...ps.map(p => p[1])) - 70, y1 = Math.max(...ps.map(p => p[1])) + 60;
+    const [a, b] = V.toS(x0, y0), [c, d] = V.toS(x1, y1);
+    ctx.fillStyle = 'rgba(255,255,255,.025)'; ctx.strokeStyle = 'rgba(255,255,255,.07)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.roundRect(a, b, c - a, d - b, 14); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#5d6373'; ctx.font = `700 ${Math.min(15, 11 * s)}px "Red Hat Display",sans-serif`; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillText(db, a + 10, b + 8);
+  }
+  // threads
+  for (const e of D.edges) {
+    const st = stats(e), c = curve(e), wid = Math.max(.6, (.5 + Math.log10(1 + e.N) * .35) * s * .8);
+    const nb = st.o ? Math.max(1, Math.round(st.o / Math.max(1, st.n) * K)) : 0, ne = st.e ? Math.max(1, Math.round(st.e / Math.max(1, st.n) * K)) : 0;
+    const [x0, y0] = c, [x1, y1] = [c[4], c[5]], L = Math.hypot(x1 - x0, y1 - y0) || 1, nx = -(y1 - y0) / L, ny = (x1 - x0) / L;
+    for (let k = 0; k < K; k++) {
+      const off = (k - (K - 1) / 2) * 1.5, broken = k < nb, early = !broken && k >= K - ne;
+      ctx.strokeStyle = broken ? ORPH : early ? EARLY : OK; ctx.globalAlpha = broken || early ? .95 : (st.n ? .45 : .12); ctx.lineWidth = wid;
+      ctx.beginPath();
+      const end = broken ? .42 + .08 * Math.sin(k * 7.3) : 1;
+      for (let i = 0; i <= 40; i++) {
+        const t = i / 40 * end, [bx, by] = bez(c, t), taper = Math.sin(Math.PI * Math.min(1, t)) * off;
+        const [sx, sy] = V.toS(bx + nx * taper, by + ny * taper);
+        i ? ctx.lineTo(sx, sy) : ctx.moveTo(sx, sy);
+      }
+      ctx.stroke();
+      if (broken) { // frayed end: three short fibres splaying forward
+        const tip = t => { const [bx, by] = bez(c, t), tp = Math.sin(Math.PI * t) * off; return V.toS(bx + nx * tp, by + ny * tp); };
+        const [sx, sy] = tip(end), [rx, ry] = tip(end - .02), a = Math.atan2(sy - ry, sx - rx), len = 7 * Math.min(2, s);
+        ctx.lineWidth = Math.max(.5, wid * .5);
+        for (const da of [-.6, 0, .6]) { ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + len * Math.cos(a + da + k * .13), sy + len * Math.sin(a + da + k * .13)); ctx.stroke(); }
+      }
+    }
+    ctx.globalAlpha = 1;
+    // arrowhead at the parent and the label in the middle
+    const [ax, ay] = bez(c, .93), [px, py] = V.toS(...bez(c, 1 - nr(tinfo(e.parent).rows) / Math.hypot(c[4] - c[0], c[5] - c[1]) * .9));
+    const [qx, qy] = V.toS(ax, ay), ang = Math.atan2(py - qy, px - qx);
+    ctx.fillStyle = st.o ? ORPH : OK; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px - 9 * Math.cos(ang - .4), py - 9 * Math.sin(ang - .4)); ctx.lineTo(px - 9 * Math.cos(ang + .4), py - 9 * Math.sin(ang + .4)); ctx.fill();
+    const [mx, my] = V.toS(...bez(c, .5));
+    if (s > .55) {
+      const match = st.n ? 1 - st.o / st.n : null;
+      ctx.font = `600 ${Math.min(13, 10 * s)}px "Red Hat Text",sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      const label = `${e.col}  ${match == null ? '–' : match === 1 ? '100%' : (match * 100).toFixed(match > .99 ? 2 : 1) + '%'}`;
+      const tw = ctx.measureText(label).width + 12;
+      ctx.fillStyle = selEdge === e ? 'rgba(255,255,255,.95)' : 'rgba(8,9,13,.88)'; ctx.beginPath(); ctx.roundRect(mx - tw / 2, my - 10, tw, 20, 10); ctx.fill();
+      ctx.fillStyle = selEdge === e ? '#08090d' : st.o ? ORPH : st.e ? EARLY : '#c9ced8'; ctx.fillText(label, mx, my);
+    }
+  }
+  // knots
+  for (const t of D.tables) {
+    const [x, y] = V.toS(...POS[t.name]), r = nr(t.rows) * s;
+    const bad = D.edges.some(e => e.child === t.name && stats(e).o);
+    ctx.fillStyle = '#12151c'; ctx.strokeStyle = bad ? ORPH : '#4fd1c5'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, 6.283); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#eef0f6'; ctx.font = `700 ${Math.min(16, 12 * s)}px "Red Hat Display",sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    ctx.fillText(t.name, x, y + r + 4);
+    ctx.fillStyle = '#7d8493'; ctx.font = `${Math.min(12, 9.5 * s)}px "Red Hat Text",sans-serif`; ctx.fillText(`${fmt(t.rows)} rows`, x, y + r + 4 + Math.min(18, 14 * s));
+  }
+  drawStrip(ctx, vw, vh);
+}
+// day strip: screen space along the bottom
+const strip = () => { const vw = V.vw, x0 = V.padL() + 150, x1 = vw - 24, h = stripH(); return { x0, x1, y0: V.vh - h, cw: (x1 - x0) / ND }; };
+function drawStrip(ctx, vw, vh) {
+  const S = strip();
+  ctx.fillStyle = 'rgba(8,9,13,.92)'; ctx.fillRect(V.padL(), S.y0 - 6, vw - V.padL(), vh - S.y0 + 6);
+  D.edges.forEach((e, r) => {
+    const y = S.y0 + r * STRIP_ROW;
+    ctx.fillStyle = selEdge === e ? '#fff' : '#9aa1b4'; ctx.font = '11.5px "Red Hat Text",sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    ctx.fillText(`${e.child}.${e.col}`, S.x0 - 8, y + STRIP_ROW / 2);
+    for (let i = 0; i < ND; i++) {
+      const n = e.n[i], o = e.o[i], ea = e.e[i];
+      ctx.fillStyle = !n ? '#0d0f14' : o ? `rgba(255,93,77,${.35 + .65 * Math.min(1, Math.sqrt(o / n) * 1.5)})` : ea ? EARLY : '#1d2733';
+      ctx.fillRect(S.x0 + i * S.cw, y + 1, Math.max(1, S.cw - (S.cw > 3 ? .6 : 0)), STRIP_ROW - 2);
+    }
+  });
+  const yb = S.y0 + D.edges.length * STRIP_ROW;
+  ctx.fillStyle = '#7d8493'; ctx.font = '11.5px "Red Hat Text",sans-serif'; ctx.textAlign = 'left';
+  for (let i = 0; i < ND; i++) if (D.days[i].endsWith('-01')) ctx.fillText(VC.MON[+D.days[i].slice(5, 7) - 1], S.x0 + i * S.cw + 2, yb + 10);
+  if (mode === 'day') { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.strokeRect(S.x0 + day * S.cw - 1, S.y0 - 2, Math.max(2, S.cw) + 2, D.edges.length * STRIP_ROW + 3); }
+}
+function stripHit(px, py) {
+  const S = strip(), r = Math.floor((py - S.y0) / STRIP_ROW), i = Math.floor((px - S.x0) / S.cw);
+  if (py < S.y0 || r >= D.edges.length || i < 0 || i >= ND || px < S.x0) return null;
+  return { e: D.edges[r], i };
+}
+function edgeHit(px, py) {
+  let best = null, bd = 14;
+  for (const e of D.edges) { const c = curve(e); for (let k = 1; k < 40; k++) { const [sx, sy] = V.toS(...bez(c, k / 40)), d = Math.hypot(sx - px, sy - py); if (d < bd) { bd = d; best = e; } } }
+  return best;
+}
+function nodeHit(px, py) { return D.tables.find(t => { const [x, y] = V.toS(...POS[t.name]); return Math.hypot(x - px, y - py) < nr(t.rows) * V.s + 4; }); }
+function hover(px, py) {
+  const sh = stripHit(px, py);
+  if (sh) { const { e, i } = sh; return showTip(px, py, `${e.child}.${e.col} → ${e.parent}`, VC.dayName(D.days[i]), [['rows', fmt(e.n[i])], ['orphans', fmt(e.o[i]), ORPH], ...(e.ordered ? [['older than their parent', fmt(e.e[i]), EARLY]] : [])]); }
+  const e = edgeHit(px, py);
+  if (e) { const st = stats(e); return showTip(px, py, `${e.child}.${e.col} → ${e.parent}.${e.pcol}`, mode === 'all' ? 'all days' : VC.dayName(D.days[day]), [['rows', fmt(st.n)], ['find their partner', pct(st.n ? 1 - st.o / st.n : null)], ['orphans', fmt(st.o), ORPH], ...(e.ordered ? [['older than their parent', fmt(st.e), EARLY]] : [])]); }
+  const t = nodeHit(px, py);
+  if (t) return showTip(px, py, t.name, `${t.db}.${t.schema}`, [['rows', fmt(t.rows)], ['refers to', D.edges.filter(e => e.child === t.name).map(e => e.parent).join(', ') || '–'], ['referred to by', D.edges.filter(e => e.parent === t.name).map(e => e.child).join(', ') || '–']]);
+  hideTip();
+}
+function edgeCard(e) {
+  selEdge = e; V.ask();
+  const orphShare = e.n.map((n, i) => n ? e.o[i] / n : null), first = e.o.findIndex(x => x), last = e.o.length - 1 - [...e.o].reverse().findIndex(x => x);
+  let h = `<table><tr><td>rows with a ${esc(e.col)}</td><td class="n">${fmt(e.N - e.nulls)}</td></tr><tr><td><i class="sw" style="background:${ORPH}"></i>orphans</td><td class="n">${fmt(e.O)} (${pct(e.O / Math.max(1, e.N))})</td></tr>`;
+  if (e.ordered) h += `<tr><td><i class="sw" style="background:${EARLY}"></i>older than their ${esc(e.parent)} row</td><td class="n">${fmt(e.E)}</td></tr>`;
+  if (e.nulls) h += `<tr><td>no ${esc(e.col)} at all</td><td class="n">${fmt(e.nulls)}</td></tr>`;
+  h += `<tr><td>${esc(e.parent)} keys</td><td class="n">${fmt(e.parent_keys)} · ${esc(e.parent_range)}</td></tr></table>`;
+  if (e.O) {
+    h += `<h3>Orphans per day</h3>${M.bars(orphShare, { color: ORPH })}<p class="hint">${fmt(e.orphan_keys)} distinct missing keys, from ${esc(e.orphan_lo)} to ${esc(e.orphan_hi)}, on ${e.o.filter(x => x).length} days between ${D.days[first]} and ${D.days[last]}.</p>`;
+    h += '<table><tr><th>missing key</th><th class="n">rows</th></tr>' + e.examples.map(x => `<tr><td><code>${esc(x.k)}</code></td><td class="n">${fmt(x.n)}</td></tr>`).join('') + '</table>';
+    if (e.lift.length) h += '<h3>What the orphans share</h3><table>' + e.lift.map(l => `<tr><td>${esc(l.col)} = <code>${esc(l.v)}</code></td><td class="n">${pct(l.share)} of orphans · ${pct(l.base)} of all</td></tr>`).join('') + '</table>';
+  }
+  if (e.E) {
+    h += `<h3>Older than their ${esc(e.parent)} row</h3>${M.bars(e.n.map((n, i) => n ? e.e[i] / n : null), { color: EARLY })}`;
+    h += '<table><tr><th>row</th><th>refers to</th><th class="n">ahead by</th></tr>' + e.early_examples.map(x => `<tr><td><code>${esc(Object.entries(x).filter(([k]) => k !== 'ref' && k !== 'lag_h').map(([, v]) => v).join(' · '))}</code></td><td><code>${esc(x.ref)}</code></td><td class="n">${fmt(-x.lag_h)} h</td></tr>`).join('') + '</table>';
+    if (e.lift_early.length) h += '<table>' + e.lift_early.map(l => `<tr><td>${esc(l.col)} = <code>${esc(l.v)}</code></td><td class="n">${pct(l.share)} of these · ${pct(l.base)} of all</td></tr>`).join('') + '</table>';
+  }
+  if (!e.O && !e.E) h += '<p class="hint">Every row finds its partner on every day.</p>';
+  const days = new Set(e.o.map((x, i) => x || e.e[i] ? i : -1).filter(i => i >= 0));
+  const fs = D.findings.filter(f => (f.table === e.child || f.table === e.parent) && [...days].some(i => i >= f.d0 && i <= f.d1));
+  if (days.size) h += fs.length ? M.findingsHtml(fs, D) : '<h3>Scan findings</h3><p class="hint">None on these tables on these days: the scan does not look at joins.</p>';
+  if (first >= 0) h += M.appDay(D.days[first], e.child);
+  M.card(`${e.child}.${e.col} → ${e.parent}.${e.pcol}`, `${tinfo(e.child).db}.${tinfo(e.child).schema} → ${tinfo(e.parent).db}.${tinfo(e.parent).schema}`, h, () => { selEdge = null; V.ask(); });
+}
+function setDay(i) { day = Math.max(0, Math.min(ND - 1, i)); mode = 'day'; document.querySelectorAll('#mode button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === 'day')); label(); V.ask(); }
+$('cv').addEventListener('click', ev => {
+  const sh = stripHit(ev.clientX, ev.clientY);
+  if (sh) return setDay(sh.i);
+  const e = edgeHit(ev.clientX, ev.clientY);
+  if (e) return edgeCard(e);
+});
+function label() { $('dl').textContent = mode === 'all' ? `${D.days[0]} → ${D.days[ND - 1]}` : VC.dayName(D.days[day]); }
+segButtons('mode', v => { mode = v; label(); V.ask(); });
+$('play').onclick = () => {
+  if (timer) { clearInterval(timer); timer = 0; $('play').textContent = '▶ Play'; return; }
+  if (mode !== 'day' || day >= ND - 1) setDay(0);
+  $('play').textContent = '❚❚ Pause';
+  timer = setInterval(() => { if (day >= ND - 1) { $('play').click(); return; } setDay(day + 1); }, 90);
+};
+addEventListener('keydown', e => { if (e.key === 'ArrowRight') setDay(day + 1); if (e.key === 'ArrowLeft') setDay(day - 1); });
+M.chrome(V); V.resize();
+[V.cx, V.cy, V.s] = V.home(); V.ask(); label();
+const broken = D.edges.filter(e => e.O || e.E);
+$('ml').textContent = `${D.edges.length} keys between ${D.tables.length} tables. ${broken.length ? broken.map(e => `${e.child}.${e.col}: ${e.O ? fmt(e.O) + ' orphans' : ''}${e.O && e.E ? ', ' : ''}${e.E ? fmt(e.E) + ' older than their ' + e.parent + ' row' : ''}`).join('; ') : 'Every key finds its partner.'}`;
+$('chips').innerHTML = [[OK, 'rows that find their partner'], [ORPH, 'orphans'], [EARLY, 'older than their parent']].map(([c, n]) => `<span><i style="background:${c}"></i>${n}</span>`).join('');
+}
+</script>

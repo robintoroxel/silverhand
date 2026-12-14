@@ -6,8 +6,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, type Anomaly, type FindingContext, type Relation } from "../api";
 import { isStrong, RelatedFindings } from "./RelatedFindings";
 import { fmtDuration, fmtNum, unslog } from "../format";
-import { fmtSeverity, STATUS_LABEL, type Mark } from "../eda/findingTicks";
-import { fmtLocal } from "../eda/Timeline";
+import { fmtSeverity, STATUS_LABEL, type Mark } from "../shared/findings";
+import { fmtLocal } from "../format";
 import type { Group } from "./groups";
 
 // colours: the finding's own bins are yellow (a highlight, not a status); the rest of the data is blue; usual is grey
@@ -26,19 +26,22 @@ const TEST_HELP: Record<string, string> = {
   spread: "Watches the interquartile range (the middle 50 % of values) per bin.",
   mix: "Watches the share of rows with this value among all rows of the column.",
   "new values": "Counts rows whose value was first seen within a day, after a two-week warm-up.",
+  shape: "Counts values whose shape (A capitals, a lower case, 9 digits) the column rarely has: under 5 % of its values and seen on fewer than half of its days.",
 };
 
 interface Props {
   mark: Mark;
   tz: string;
-  onOpen: () => void;
+  /** show it on the page it fits (Daily Counts, Value Shapes); absent when it fits neither */
+  /** The pages that show this finding, best first. */
+  open: { label: string; go: () => void }[];
   /** dismiss as ordinary (with an optional reason), or withdraw the dismissal */
   onDismiss: (dismissed: boolean, comment?: string) => void;
   onClose: () => void;
   /** the recorded anomaly this finding has become (attached, or same table and overlapping time) */
   linked: Anomaly | null;
   onOpenAnomaly: (id: string) => void;
-  /** promote: open it in Explore with the propose dialog, seeded from the finding */
+  /** promote: the propose dialog, seeded from the finding */
   onPropose: () => void;
   /** the automatic group it is in (same table, same window), if any */
   group: Group | null;
@@ -55,7 +58,7 @@ interface Props {
   onLink: (ids: string[], anomalyId: string | null) => void;
 }
 
-export function FindingDetail({ mark, tz, onOpen, onDismiss, onClose, linked, onOpenAnomaly, onPropose, group, onOpenGroup, onSolo, view, onView, marks, anomalies, onPick, onLink }: Props) {
+export function FindingDetail({ mark, tz, open, onDismiss, onClose, linked, onOpenAnomaly, onPropose, group, onOpenGroup, onSolo, view, onView, marks, anomalies, onPick, onLink }: Props) {
   const [dismissing, setDismissing] = useState<string | null>(null); // the reason being typed
   useEffect(() => setDismissing(null), [mark.f.id]);
   const [relations, setRelations] = useState<{ id: string; relations: Relation[] } | null>(null);
@@ -182,7 +185,7 @@ export function FindingDetail({ mark, tz, onOpen, onDismiss, onClose, linked, on
             </button>
           ) : null}
           {!linked && dismissing === null ? (
-            <button className="primary" onClick={onPropose} title="Record it as an anomaly: opens it in Explore with the propose dialog, the predicate taken from the finding (edit it there before proposing)">
+            <button className="primary" onClick={onPropose} title="Record it as an anomaly: the predicate is the finding's">
               Propose as anomaly…
             </button>
           ) : null}
@@ -203,9 +206,11 @@ export function FindingDetail({ mark, tz, onOpen, onDismiss, onClose, linked, on
           <button onClick={copy} title="Copy a link that opens this finding (and this chart view)">
             {copied ? "Copied ✓" : "Copy link"}
           </button>
-          <button onClick={onOpen} title="Zoom the Explore page to this finding and select it, to look closer">
-            Open in Explore ↗
-          </button>
+          {open.map((o) => (
+            <button key={o.label} onClick={o.go} title={`Show this finding's day on ${o.label}`}>
+              {o.label} ↗
+            </button>
+          ))}
           <button onClick={onClose} title="Close (Esc)">
             ×
           </button>

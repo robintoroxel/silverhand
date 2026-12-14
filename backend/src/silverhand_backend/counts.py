@@ -152,3 +152,65 @@ def count_cells(store: Store, t: TableInfo, grain: str, tz: str, now: pd.Timesta
         "tracks": tracks,
         "events": events,
     }
+
+
+# ------------------------------------------------------------------ the Daily Counts calendar
+# Which levels the calendar has is decided by the data, not fixed: the top level is years for data that spans
+# more than about three years, months otherwise; below a day, a table gets hours and finer cells only as long
+# as an average cell (over the hours that ever have rows) still holds FINE_MIN_ROWS rows.
+FINE_STEPS = [60, 15, 5, 1]  # minutes per cell, coarse to fine
+FINE_MIN_ROWS = 5
+FINE_GAP_BASELINE = 3
+
+
+def plan(store: Store) -> dict[str, Any]:
+    tables = sorted(store.tables.values(), key=lambda t: t.order)
+    if not tables:
+        return {"top": "month", "start": 0, "end": 0, "tables": {}}
+    lo, hi = min(t.x_min for t in tables), max(t.x_max for t in tables)
+    out: dict[str, Any] = {}
+    for t in tables:
+        active = store.df(f"SELECT count(DISTINCT date_trunc('hour', to_timestamp(_x / 1000))) h FROM {q(t.name)}").iloc[0]["h"]
+        per_hour = t.rows / max(int(active), 1)
+        steps = [s for s in FINE_STEPS if per_hour * s / 60 >= FINE_MIN_ROWS]
+        out[t.name] = {"rows_per_active_hour": round(per_hour, 2), "steps": steps}
+    return {"top": "year" if hi - lo > 3 * 365.25 * 86_400_000 else "month", "start": lo, "end": hi, "tables": out}
+
+
+def fine_cells(store: Store, t: TableInfo, tz: str, day: str, step: int) -> dict[str, Any]:
+    """Rows per `step`-minute cell of one local day, against the median of the same cell on the same weekday
+    within ±WEEKS weeks (days outside the data are left out, days inside it count as 0 where empty)."""
+    if step not in FINE_STEPS:
+        raise ValueError(f"step must be one of {FINE_STEPS}")
+    d0 = pd.Timestamp(day).normalize()
+    lo = pd.Timestamp(t.x_min, unit="ms", tz="UTC").tz_convert(tz).tz_localize(None)
+    hi = pd.Timestamp(t.x_max, unit="ms", tz="UTC").tz_convert(tz).tz_localize(None)
+    days = [d0 + pd.Timedelta(weeks=k) for k in range(-WEEKS, WEEKS + 1)]
+    days = [d for d in days if d >= lo.normalize() and d + pd.Timedelta(days=1) <= hi.normalize() + pd.Timedelta(days=1)]
+    if d0 not in days:
+        days.append(d0)
+    lits = ", ".join(f"DATE '{d.date()}'" for d in days)
+    local = f"timezone('{tz}', to_timestamp(_x / 1000))"
+    df = store.df(
+        f"SELECT CAST({local} AS DATE) d, floor((hour({local}) * 60 + minute({local})) / {step})::INT s, count(*) n "
+        f"FROM {q(t.name)} WHERE CAST({local} AS DATE) IN ({lits}) GROUP BY 1, 2"
+    )
+    slots = 24 * 60 // step
+    mat = np.zeros((len(days), slots))
+    ix = {d.date(): i for i, d in enumerate(days)}
+    for d, s, n in zip(df["d"], df["s"], df["n"]):
+        i = ix.get(pd.Timestamp(d).date())
+        if i is not None and 0 <= s < slots:
+            mat[i, s] = n
+    me = ix[d0.date()]
+    n = mat[me]
+    med = np.median(mat, axis=0)
+    mult = n / np.maximum(med, 1.0)
+    with np.errstate(divide="ignore"):
+        val = np.clip(np.log10(np.maximum(mult, 1e-12)), FLOOR, CEILING)
+    value = [None if (k == 0 and m < FINE_GAP_BASELINE) else round(float(v), 3) for v, k, m in zip(val, n, med)]
+    start = pd.Timestamp(d0).tz_localize(tz, ambiguous=False, nonexistent="shift_forward").tz_convert("UTC")
+    return {
+        "table": t.name, "day": str(d0.date()), "step": step, "start": start.value / 1e6, "weeks": len(days) - 1,
+        "n": n.astype(int).tolist(), "median": np.round(med, 2).tolist(), "value": value,
+    }

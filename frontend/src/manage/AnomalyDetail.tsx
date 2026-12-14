@@ -4,10 +4,11 @@
 
 import { useEffect, useState } from "react";
 import { api, type Anomaly, type ScanState, type Status } from "../api";
-import { KIND_HELP, KINDS } from "../eda/ProposeDialog";
+import { KIND_HELP, KINDS } from "../shared/kinds";
 import { fmtNum, fmtPct } from "../format";
-import { fmtSeverity, STATUS_COLORS, type Mark } from "../eda/findingTicks";
-import { fmtLocal } from "../eda/Timeline";
+import { fmtSeverity, STATUS_COLORS, type Mark } from "../shared/findings";
+import { fmtLocal } from "../format";
+import { countsHash, dayOf, hourOf, loomHash, navigate, shapesHash } from "../links";
 import { fmtDuration } from "../format";
 
 export const ACTIONS: Record<Status, { to: Status; label: string; primary?: boolean; help: string }[]> = {
@@ -31,13 +32,12 @@ interface Props {
   findings: Mark[];
   tz: string;
   reload: () => void;
-  openInEda: (id: string) => void;
   onPick: (f: Mark["f"]) => void;
   onDetach: (id: string) => void;
   onClose: () => void;
 }
 
-export function AnomalyDetail({ a, findings, tz, reload, openInEda, onPick, onDetach, onClose }: Props) {
+export function AnomalyDetail({ a, findings, tz, reload, onPick, onDetach, onClose }: Props) {
   const [comment, setComment] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [dry, setDry] = useState<string | null>(null);
@@ -118,9 +118,21 @@ export function AnomalyDetail({ a, findings, tz, reload, openInEda, onPick, onDe
           <button onClick={copy} title="Copy a link that opens this anomaly">
             {copied ? "Copied ✓" : "Copy link"}
           </button>
-          <button onClick={() => openInEda(a.anomaly_id)} title="Show its selection on the Explore page">
-            Open in Explore ↗
-          </button>
+          {Number.isFinite(st) ? (
+            <button onClick={() => navigate(countsHash({ day: dayOf(st, tz), pick: a.table_name }))} title="Show its first day on Daily Counts">
+              Daily Counts ↗
+            </button>
+          ) : null}
+          {Number.isFinite(st) ? (
+            <button onClick={() => navigate(loomHash({ table: a.table_name, day: dayOf(st, tz), hour: hourOf(st, tz) }))} title="Show its first hour on Week Loom, against the same hour in earlier weeks">
+              Week Loom ↗
+            </button>
+          ) : null}
+          {Number.isFinite(st) && a.columns.length ? (
+            <button onClick={() => navigate(shapesHash({ table: a.table_name, column: a.columns[0], day: dayOf(st, tz) }))} title="Show its first day on Value Shapes">
+              Value Shapes ↗
+            </button>
+          ) : null}
           <button onClick={onClose} title="Close (Esc)">
             ×
           </button>
@@ -151,12 +163,44 @@ export function AnomalyDetail({ a, findings, tz, reload, openInEda, onPick, onDe
                 {a.predicate_text}
               </div>
               {a.description ? <p className="small">{a.description}</p> : null}
-              <div className="metrics">
-                <span title="largest |robust z| in the contrast table">max |z| {fmtNum(snap.max_robust_z)}</span>
-                <span title="share of selected rows above the Q limit">&gt;Q {fmtPct(snap.share_q_selected)}</span>
-                <span title="share of selected rows above the T² limit">&gt;T² {fmtPct(snap.share_t2_selected)}</span>
-                {snap.n_sel ? <span>{Number(snap.n_sel).toLocaleString()} rows</span> : null}
-              </div>
+              {snap.source === "daily-counts" ? (
+                <div className="metrics">
+                  <span>proposed on Daily Counts, {snap.day}</span>
+                  {snap.rows != null ? <span>{Number(snap.rows).toLocaleString()} rows, usually ~{fmtNum(snap.usual)}</span> : null}
+                  {snap.multiple != null ? <span>{fmtNum(snap.multiple)}×</span> : null}
+                </div>
+              ) : snap.source === "week-loom" ? (
+                <div className="metrics">
+                  <span>
+                    proposed on Week Loom, {String(snap.day)}
+                    {snap.hour != null ? ` ${String(snap.hour).padStart(2, "0")}:00` : ""}
+                  </span>
+                  {snap.rows != null ? <span>{Number(snap.rows).toLocaleString()} rows, earlier weeks ~{fmtNum(snap.usual)}</span> : null}
+                </div>
+              ) : snap.source === "value-shapes" ? (
+                <div className="metrics">
+                  <span>proposed on Value Shapes, {snap.period}</span>
+                  {(snap.shapes as { shape: string; values: number; usual: boolean; example: string }[] | undefined)
+                    ?.filter((x) => !x.usual)
+                    .slice(0, 4)
+                    .map((x) => (
+                      <span key={x.shape} className="mono" title={`example: ${x.example}`}>
+                        {x.shape}: {x.values.toLocaleString()}
+                      </span>
+                    ))}
+                </div>
+              ) : snap.source === "finding" || snap.source === "group" ? (
+                <div className="metrics">
+                  <span>proposed from {snap.source === "finding" ? "a scan finding" : "a group of scan findings"}</span>
+                </div>
+              ) : (
+                <div className="metrics">
+                  <span title="largest |robust z| in the contrast table">max |z| {fmtNum(snap.max_robust_z)}</span>
+                  <span title="share of selected rows above the Q limit">&gt;Q {fmtPct(snap.share_q_selected)}</span>
+                  <span title="share of selected rows above the T² limit">&gt;T² {fmtPct(snap.share_t2_selected)}</span>
+                  {snap.n_sel ? <span>{Number(snap.n_sel).toLocaleString()} rows</span> : null}
+                </div>
+              )}
               <div className="small">
                 {a.countermeasure ? <span className="mono">⚙ {a.countermeasure.kind} v{a.countermeasure.version}</span> : <span className="muted">no countermeasure</span>}
                 {a.status === "deployed" && a.last_apply ? (

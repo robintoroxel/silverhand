@@ -121,7 +121,7 @@ export interface CategoricalDist {
 export interface Finding {
   id: string;
   table: string;
-  test: string; // rows | duplicates | nulls | extremes | level | spread | mix | new values
+  test: string; // rows | duplicates | nulls | extremes | level | spread | mix | new values | shape
   test_label: string;
   column: string | null;
   entity_column: string | null;
@@ -348,6 +348,79 @@ export interface Counts {
 
 export const ROWS_TRACK = "__rows";
 
+/** Levels of the Daily Counts calendar, decided by the data (GET /api/calendar). */
+export interface CalendarPlan {
+  top: "year" | "month";
+  start: number;
+  end: number;
+  tz: string;
+  /** per table: cell sizes below a day, in minutes, coarse to fine ([] = days only) */
+  tables: Record<string, { rows_per_active_hour: number; steps: number[] }>;
+}
+
+/** Rows per `step`-minute cell of one local day against the same weekday in the weeks around it. */
+export interface FineCells {
+  table: string;
+  day: string;
+  step: number;
+  start: number;
+  weeks: number;
+  n: number[];
+  median: number[];
+  value: (number | null)[];
+}
+
+export interface ShapeInfo {
+  shape: string;
+  usual: boolean;
+  share: number;
+  count: number;
+  first: number;
+  last: number;
+  example: string;
+  /** [period index, values, example] */
+  cells: [number, number, string][];
+}
+
+export interface ShapeColumn {
+  table: string;
+  column: string;
+  kind: string;
+  /** exact: digit counts kept (fixed layouts); runs: each run of digits is one 9 */
+  digits: "exact" | "runs";
+  usual: string[];
+  /** the table's rows per period (nulls are rows minus the shapes' values) */
+  rows: number[];
+  shapes: ShapeInfo[];
+}
+
+/** Rows per hour (or day) of every table on a weeks × weekdays grid (GET /api/loom). Cell k is slot k % slots of
+ * grid day ⌊k / slots⌋, counted from `monday` in `tz`; `b` is the scan's baseline (median of the same slot in
+ * earlier weeks), null outside the data [lo, hi]. */
+export interface Loom {
+  tz: string;
+  grain: "hour" | "day";
+  slots: number;
+  monday: string | null;
+  weeks: number;
+  lo: number;
+  hi: number;
+  baseline_weeks: number;
+  min_history: number;
+  tables: { name: string; scan_grain: "hour" | "day"; n: number[]; b: (number | null)[] }[];
+}
+
+/** Value shapes per period for every shape column (GET /api/shapes). */
+export interface ShapeProfile {
+  grain: "day" | "week" | "month";
+  tz: string;
+  usual_share: number;
+  starts: number[];
+  ends: number[];
+  labels: string[];
+  columns: ShapeColumn[];
+}
+
 export type Status = "proposed" | "confirmed" | "rejected" | "deployed";
 
 export interface Anomaly {
@@ -436,6 +509,11 @@ export const api = {
     ),
   counts: (table: string, grain: Grain) => fetch(`/api/counts/${encodeURIComponent(table)}?grain=${grain}`).then((r) => json<Counts>(r)),
   kinds: () => fetch("/api/kinds").then((r) => json<string[]>(r)),
+  calendar: () => fetch("/api/calendar").then((r) => json<CalendarPlan>(r)),
+  countsFine: (table: string, day: string, step: number) =>
+    fetch(`/api/counts/${encodeURIComponent(table)}/fine?day=${day}&step=${step}`).then((r) => json<FineCells>(r)),
+  shapes: () => fetch("/api/shapes").then((r) => json<ShapeProfile>(r)),
+  loom: () => fetch("/api/loom").then((r) => json<Loom>(r)),
 };
 
 // ------------------------------------------------------------ binary tiles

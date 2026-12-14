@@ -1,0 +1,169 @@
+<title>Rule lattice</title>
+<meta name="claude:search" content="Rules that should hold between columns of a warehouse, one scatter plot each: order amount against quantity times unit price less discount, new price against old price and change, payment against invoice net plus VAT, days late against the due date, refund against the order, payment after invoice, return after order. Rows that keep the rule sit on the diagonal in calm teal; rows that break it glow coral off it, with a day strip of how many broke and what the broken rows share.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE an auditor's lattice: does every row still add up?
+   IDEA one scatter per rule, expected against actual, so a rule is a line and every broken row a point off it;
+        marginals can look fine while the relationship breaks, and only this view shows it
+   PICTURE a grid of small dark plots, teal clouds hugging their diagonals, coral stars scattered off them
+   COLOUR deep #09090d; teal for rows that hold, coral for rows that break, faint red for forbidden regions
+   TYPE Red Hat Display 800 + Red Hat Text
+   LAYOUT plots in a grid; panel top-left; rule card bottom right; phone: bottom sheet */
+:root{--bg:#09090d;--acc:#ff6b5b}
+/*COMMON_CSS*/
+/*VC_CSS*/
+</style>
+<canvas class="stage" id="cv" aria-label="Scatter plots of rules between columns, broken rows highlighted"></canvas>
+<div id="load">Checking the sums…</div>
+<div id="tip" hidden></div>
+<aside class="panel" id="panel">
+  <button class="btn" id="toggle" type="button">Hide</button>
+  <h1>Rule lattice</h1>
+  <p class="sub">Rules that should hold between columns, one plot each: what a row should be against what it is. Rows that keep the rule sit on the line; rows that break it glow off it. A column can look normal on its own while its relationship to another breaks: only this view sees that. Not a scan test yet.</p>
+  <div class="more">
+    <div class="toggles"><label><input type="checkbox" id="only"> Only rules that break</label></div>
+    <p class="lede" id="ml"></p>
+    <div class="chips" id="chips"></div>
+    <div class="bar"><button class="btn" id="zin" type="button">Zoom in</button><button class="btn" id="zout" type="button">Zoom out</button><button class="btn" id="reset" type="button">Everything</button></div>
+    <p class="hint">Money and day axes are signed-log, so a sentinel of −999,999 and a €3 order fit one plot. Each plot holds up to 2,500 rows that keep the rule and 2,500 that break it. The strip under a plot is the share of broken rows per day; ticks below it are the scan's findings on the same columns. Hover a point for its row, click a plot for the rule, click the strip for a day.</p>
+  </div>
+</aside>
+<div id="card" hidden>
+  <button class="btn x" id="cx" type="button" aria-label="Close">✕</button>
+  <h2 id="ct"></h2><div class="dsub" id="cs"></div>
+  <div id="ci"></div>
+</div>
+<script>
+{
+/*UI_JS*/
+/*VC_JS*/
+/*MAPS_JS*/
+const D = /*DATA*/null;
+const { fmt, pct, esc } = M;
+const ND = D.days.length, PW = 100, PH = 100, TT = 22, SH = 12, GAP = 34, COLS = 4;
+const HOLD = '#3fb8ac', BREAK = '#ff5d4d';
+const slog = v => Math.sign(v) * Math.log1p(Math.abs(v)), unslog = v => Math.sign(v) * Math.expm1(Math.abs(v));
+let only = false, sel = null;
+
+for (const r of D.rules) {
+  const lag = r.ref === 'zero';
+  r.P = r.pts.map(p => ({ x: lag ? p[0] : slog(p[0]), y: slog(p[1]), d: p[2], b: p[3], k: p[4], rx: p[0], ry: p[1] }));
+  const xs = r.P.map(p => p.x), ys = r.P.map(p => p.y);
+  if (lag) { r.x0 = 0; r.x1 = ND; r.y0 = Math.min(-1, ...ys); r.y1 = Math.max(1, ...ys); }
+  else { const lo = Math.min(...xs, ...ys), hi = Math.max(...xs, ...ys), pad = (hi - lo) * .04 || 1; r.x0 = r.y0 = lo - pad; r.x1 = r.y1 = hi + pad; }
+  r.P.sort((a, b) => a.b - b.b); // broken rows drawn last
+  r.share = r.n.map((n, i) => n ? r.v[i] / n : null);
+  r.smax = Math.max(1e-9, ...r.share.filter(x => x != null));
+  r.finds = D.findings.filter(f => f.table === r.table && (!r.cols.length || r.cols.includes(f.column)));
+}
+let shown = [];
+const layout = () => { shown = D.rules.filter(r => !only || r.broken); shown.forEach((r, i) => { r.gx = (i % COLS) * (PW + GAP); r.gy = Math.floor(i / COLS) * (TT + PH + SH + GAP + 8); }); };
+layout();
+const rows = () => Math.ceil(shown.length / COLS);
+const V = makeView($('cv'), { maxS: 60, world: () => [-12, -8, COLS * (PW + GAP), rows() * (TT + PH + SH + GAP + 8)], draw, hover });
+const px = (r, x) => r.gx + (x - r.x0) / (r.x1 - r.x0) * PW, py = (r, y) => r.gy + TT + PH - (y - r.y0) / (r.y1 - r.y0) * PH;
+
+function draw() {
+  const ctx = V.ctx, vw = V.vw, vh = V.vh, s = V.s;
+  ctx.fillStyle = '#09090d'; ctx.fillRect(0, 0, vw, vh);
+  for (const r of shown) {
+    const [a, b] = V.toS(r.gx, r.gy + TT), [c, d] = V.toS(r.gx + PW, r.gy + TT + PH);
+    if (c < 0 || a > vw || d < -TT * s || b > vh + 40) continue;
+    // title
+    ctx.fillStyle = '#eef0f6'; ctx.font = `700 ${Math.min(18, 7 * s)}px "Red Hat Display",sans-serif`; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    ctx.fillText(r.title, a, b - 11 * s * .5 - 2);
+    ctx.fillStyle = '#7d8493'; ctx.font = `${Math.min(12, 4 * s)}px "Red Hat Text",sans-serif`; ctx.textAlign = 'left';
+    ctx.fillText(r.text, a, b - 3);
+    // plot
+    ctx.fillStyle = '#0f1016'; ctx.fillRect(a, b, c - a, d - b);
+    ctx.strokeStyle = sel === r ? '#fff' : 'rgba(255,255,255,.1)'; ctx.lineWidth = sel === r ? 1.5 : 1; ctx.strokeRect(a, b, c - a, d - b);
+    ctx.save(); ctx.beginPath(); ctx.rect(a, b, c - a, d - b); ctx.clip();
+    // the rule: diagonal or zero line, forbidden side shaded
+    ctx.fillStyle = 'rgba(255,93,77,.07)';
+    if (r.ref === 'diag') {
+      const [x0, y0] = V.toS(px(r, r.x0), py(r, r.x0)), [x1, y1] = V.toS(px(r, r.x1), py(r, r.x1));
+      if (r.kind === 'le') { ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.lineTo(a, b); ctx.closePath(); ctx.fill(); }
+      ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke(); ctx.setLineDash([]);
+    } else {
+      const [, z] = V.toS(0, py(r, 0));
+      ctx.fillRect(a, z, c - a, d - z);
+      ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(a, z); ctx.lineTo(c, z); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = '#7d8493'; ctx.font = '11px "Red Hat Text",sans-serif'; ctx.textAlign = 'left';
+      for (let i = 0; i < ND; i++) if (D.days[i].endsWith('-01') && s > 3) ctx.fillText(VC.MON[+D.days[i].slice(5, 7) - 1], V.toS(px(r, i), 0)[0] + 2, d - 4);
+    }
+    const rh = Math.max(1.2, Math.min(3, s * .25)), rb = Math.max(1.8, Math.min(4, s * .3));
+    for (const p of r.P) {
+      const [x, y] = V.toS(px(r, p.x), py(r, p.y));
+      if (p.b) { ctx.fillStyle = BREAK; ctx.beginPath(); ctx.arc(x, y, rb, 0, 6.283); ctx.fill(); }
+      else { ctx.fillStyle = 'rgba(63,184,172,.45)'; ctx.fillRect(x - rh / 2, y - rh / 2, rh, rh); }
+    }
+    ctx.restore();
+    // axis names
+    ctx.fillStyle = '#5d6373'; ctx.font = `${Math.min(11.5, 3.6 * s)}px "Red Hat Text",sans-serif`; ctx.textAlign = 'right'; ctx.textBaseline = 'top';
+    ctx.fillText(r.x + ' →', c, d + 2);
+    ctx.save(); ctx.translate(a - 3, b); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'right'; ctx.textBaseline = 'bottom'; ctx.fillText(r.y + ' →', 0, 0); ctx.restore();
+    // day strip: share of broken rows
+    const [, sy] = V.toS(0, r.gy + TT + PH + 6), sh = SH * s * .55, cw = (c - a) / ND;
+    ctx.fillStyle = '#111219'; ctx.fillRect(a, sy, c - a, sh);
+    for (let i = 0; i < ND; i++) {
+      const v = r.share[i];
+      if (!v) continue;
+      const h = Math.max(1.5, Math.sqrt(v / r.smax) * sh);
+      ctx.fillStyle = BREAK; ctx.fillRect(a + i * cw, sy + sh - h, Math.max(1, cw - (cw > 3 ? .4 : 0)), h);
+    }
+    for (const f of r.finds) { ctx.fillStyle = M.findColor(f); ctx.fillRect(a + f.d0 * cw, sy + sh + 2, Math.max(2, (f.d1 - f.d0 + 1) * cw), Math.max(2, s * .5)); }
+    ctx.fillStyle = r.broken ? BREAK : '#7d8493'; ctx.font = `600 ${Math.min(13, 4.4 * s)}px "Red Hat Text",sans-serif`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    ctx.fillText(r.broken ? `${fmt(r.broken)} of ${fmt(r.rows)} rows break it (${pct(r.broken / r.rows)})` : `all ${fmt(r.rows)} rows keep it`, a, sy + sh + Math.max(5, s * .9));
+  }
+}
+function find(pxs, pys) {
+  const [wx, wy] = V.toW(pxs, pys);
+  for (const r of shown) {
+    if (wx < r.gx || wx > r.gx + PW) continue;
+    if (wy >= r.gy + TT && wy <= r.gy + TT + PH) {
+      let best = null, bd = 9;
+      for (const p of r.P) { const [x, y] = V.toS(px(r, p.x), py(r, p.y)), dd = Math.hypot(x - pxs, y - pys) - (p.b ? 3 : 0); if (dd < bd) { bd = dd; best = p; } }
+      return { r, p: best };
+    }
+    if (wy > r.gy + TT + PH + 4 && wy < r.gy + TT + PH + SH + 4) return { r, day: Math.floor((wx - r.gx) / PW * ND) };
+    if (wy >= r.gy && wy < r.gy + TT) return { r };
+  }
+  return null;
+}
+const val = (r, v, axis) => r.ref === 'zero' && axis === 'x' ? D.days[Math.max(0, Math.min(ND - 1, Math.floor(v)))] : r.unit === 'days' || r.unit === 'lag' ? fmt(v) + ' days' : fmt(v);
+function hover(pxs, pys) {
+  const h = find(pxs, pys);
+  if (!h) return hideTip();
+  const { r, p, day } = h;
+  if (p) return showTip(pxs, pys, p.b ? 'Breaks the rule' : 'Keeps the rule', `${r.table}${p.k ? ' · ' + p.k : ''} · ${D.days[p.d]}`, [[r.x, val(r, p.rx, 'x')], [r.y, val(r, p.ry, 'y')], ...(r.ref === 'diag' ? [['off by', fmt(p.ry - p.rx), p.b ? BREAK : HOLD]] : [])]);
+  if (day != null) return showTip(pxs, pys, r.title, VC.dayName(D.days[day]), [['rows', fmt(r.n[day])], ['broken', `${fmt(r.v[day])} (${pct(r.share[day])})`, BREAK], ...r.finds.filter(f => day >= f.d0 && day <= f.d1).map(f => [f.label + (f.column ? ' · ' + f.column : ''), '×' + fmt(f.sev), M.findColor(f)])]);
+  showTip(pxs, pys, r.title, r.text, [['rows checked', fmt(r.rows)], ['broken', fmt(r.broken), BREAK]]);
+}
+function ruleCard(r, day) {
+  sel = r; V.ask();
+  let h = `<p><code>${esc(r.text)}</code></p><table><tr><td>rows checked</td><td class="n">${fmt(r.rows)}</td></tr><tr><td><i class="sw" style="background:${BREAK}"></i>broken</td><td class="n">${fmt(r.broken)} (${pct(r.broken / r.rows)})</td></tr>`;
+  if (day != null) h += `<tr><td>on ${D.days[day]}</td><td class="n">${fmt(r.v[day])} of ${fmt(r.n[day])}</td></tr>`;
+  h += '</table>';
+  if (r.broken) {
+    const bd = r.v.map((v, i) => [i, v]).filter(([, v]) => v).sort((a, b) => b[1] - a[1]);
+    h += `<h3>Broken rows per day</h3>${M.bars(r.share, { color: BREAK, hi: day ?? -1 })}<p class="hint">On ${bd.length} days; most on ${bd.slice(0, 3).map(([i, v]) => `${D.days[i]} (${fmt(v)})`).join(', ')}.</p>`;
+    if (r.lift.length) h += '<h3>What the broken rows share</h3><table>' + r.lift.map(l => `<tr><td>${esc(l.col)} = <code>${esc(l.v)}</code></td><td class="n">${pct(l.share)} of broken · ${pct(l.base)} of all</td></tr>`).join('') + '</table>';
+    h += `<h3>${r.ref === 'diag' ? 'Furthest off' : 'Earliest'}</h3><table><tr><th>row</th><th>day</th>${r.ref === 'diag' ? `<th class="n">${esc(r.x)}</th>` : ''}<th class="n">${esc(r.y)}</th></tr>` +
+      r.worst.map(w => `<tr><td><code>${esc(w.k)}</code></td><td>${D.days[w.day].slice(5)}</td>${r.ref === 'diag' ? `<td class="n">${fmt(w.x)}</td>` : ''}<td class="n">${fmt(w.y)}</td></tr>`).join('') + '</table>';
+    const days = new Set(r.v.map((v, i) => v ? i : -1).filter(i => i >= 0));
+    const fs = r.finds.filter(f => [...days].some(i => i >= f.d0 && i <= f.d1) && (day == null || (day >= f.d0 && day <= f.d1)));
+    h += fs.length ? M.findingsHtml(fs, D) : `<h3>Scan findings</h3><p class="hint">None on these columns ${day == null ? 'on the days the rule breaks' : 'that day'}: each column alone looks normal.</p>`;
+    h += M.appDay(D.days[day ?? bd[0][0]], r.table);
+  } else h += '<p class="hint">Every row keeps the rule.</p>';
+  M.card(r.title, `${r.table} · ${day == null ? 'all days' : VC.dayName(D.days[day])}`, h, () => { sel = null; V.ask(); });
+}
+$('cv').addEventListener('click', e => { const h = find(e.clientX, e.clientY); if (h) ruleCard(h.r, h.day ?? (h.p && h.p.b ? h.p.d : null)); });
+M.chrome(V); V.resize(); [V.cx, V.cy, V.s] = V.home(); V.ask();
+$('only').onchange = e => { only = e.target.checked; layout(); V.minS = V.home()[2] * .4; [V.cx, V.cy, V.s] = V.home(); V.ask(); };
+const nb = D.rules.filter(r => r.broken);
+$('ml').textContent = `${D.rules.length} rules over ${new Set(D.rules.map(r => r.table)).size} tables; ${nb.length} break: ${nb.map(r => `${r.title.toLowerCase()} (${fmt(r.broken)})`).join(', ')}.`;
+$('chips').innerHTML = [[HOLD, 'keeps the rule'], [BREAK, 'breaks it'], ['#3a1c1e', 'forbidden side'], ...[...new Set(D.rules.flatMap(r => r.finds.map(f => f.tests[0])))].map(t => [M.TEST_COL[t], (D.findings.find(f => f.tests[0] === t) || {}).label + ' finding'])].map(([c, n]) => `<span><i style="background:${c}"></i>${esc(n)}</span>`).join('');
+}
+</script>

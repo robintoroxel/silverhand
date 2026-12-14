@@ -1,8 +1,10 @@
 # Silver Hand
 
+Version 0.2. There is no stable version yet: expect breaking changes. 0.2 replaced 0.1's Explore page (every column as a track on one time axis) with three pages: Daily Counts, Week Loom and Value Shapes.
+
 Anomaly management, integrated into the ETL silver layer. See [docs/plan.md](docs/plan.md).
 
-Version 1 runs fully locally on synthetic data with planted anomalies.
+It runs fully locally on synthetic data with planted anomalies.
 
 ## Quick start
 
@@ -17,13 +19,26 @@ For frontend development, run `npm run dev` in `frontend/` (Vite on :5173, proxi
 
 The end-to-end loop:
 
-1. **Explore** (`#/eda`). Every column is a track on a shared time axis.
-   - The left side is the catalog tree: database ▸ schema ▸ table ▸ columns, from `database` / `schema` in `meta.json`. Click a database or schema row to collapse it; a collapsed group keeps showing the finding ticks of its tables in its lane. Table names stay unique across the catalog.
-   - Fold any track to a thin strip that still draws its data, like folding a track in a DAW: click its ▾. Alt+click folds or unfolds every track of that table; Alt+U folds or unfolds all tracks. Collapsed and folded state is remembered in the browser. Selecting something in a hidden table opens its database and schema.
-   - The wheel scrolls the tracks. Ctrl+wheel or a trackpad pinch zooms time; Shift+wheel, a sideways swipe or a drag pans it. The view stops at the data range, with a small margin.
-   - Zoomed out, numeric tracks show a density: each time bin is split into 16 value bins, shaded by row count, with the median as a line. Category tracks show stacked shares; booleans, the share of true. A red strip marks nulls. Bins are never narrower than what holds about 30 rows of that table on average, so sparse tables stay readable. Zoomed in to about 2.5 rows per pixel (or at any zoom for tables under 40k rows), it crossfades to raw dots.
-   - A numeric track's value range is its 3×IQR fences, capped at p0.5/p99.5, so a few sentinels or a unit change don't squash the rest. Values outside are clipped to the edge.
-   - **Run tests** (in the toolbar of the **Anomalies** page) scans every table with generic statistical tests that need no domain knowledge and no column semantics. A progress bar shows the test that is running, and findings appear in the list on that page as each table finishes. The tests are:
+1. **Daily Counts** (`#/counts`, the start page). Rows per cell of a zoomable, nested calendar in the reporting time zone (`Europe/Berlin` by default, from `meta.json`, overridable with `SILVERHAND_TZ`).
+   - The levels are decided by the data, not fixed: the top level is years when the data spans more than about three years, months otherwise; then days; then, for one table, hours and finer cells (15, 5 or 1 minute) only as long as an average cell, over the hours that ever have rows, still holds 5 rows (`GET /api/calendar`). On the synthetic data: orders go down to 5 minutes, sensor readings to single minutes, products, price changes and work orders stop at days.
+   - Each cell is coloured by n ÷ the median of the same weekday (and hour, and minute) within ±9 weeks, on a log scale clamped to 0.05×–100×. Near 1× stays dark, cyan means nothing arrived, orange and red mean spikes.
+   - **All tables** (the default) nests the tables in each day: zoomed out, a day takes the colour of the table that deviates most; zoomed in, it holds one equal cell per table, a row per database, always in the same place, with its name, rows and × usual once there is room. Each table cell then opens into that table's hours and finer cells, as deep as its own data goes. Choosing one table in the picker fills every day with that table instead.
+   - Count-rule events get a dot in the corner of their day, or of their table's cell once the day is nested (orange spike, cyan gap): day spike > 10× and ≥ 100 rows; gap: 0 rows where the median is ≥ 10.
+   - Scan findings on row counts (spikes, gaps, backfills) outline their day, table cell and hours in their status colour and are listed in the side panel; ↗ opens a finding on the Anomalies page.
+   - Scroll or pinch to zoom, drag to pan, double-click to dive one level (month, day, table, hour). Click a day, or a table inside it, to read it: rows against usual, count-rule events, columns whose non-null count moved apart from the rows, every table's day, and the findings on that day. **Propose anomaly…** records the picked table's day (one button per table in the list), the findings on it ticked to attach.
+   - The day is in the URL: `#/counts?day=2026-11-18&pick=orders` (a table picked inside the day), or `#/counts?table=orders&day=2026-11-18` (one table filling every day).
+2. **Week Loom** (`#/loom`). Every table as weeks across and weekdays down, each day split into its 24 hours (one cell per day when the data spans more than about two years), in the reporting time zone. The same hour of the same weekday lines up in a row, which is how the scan judges a slot: against the median of that slot over the previous 6 weeks, or the next ones while history is short (`GET /api/loom`, using the scan's own baseline).
+   - **vs earlier weeks** colours each hour by that ratio on the Daily Counts scale; a slot within a quarter of usual, or within counting noise (3 Poisson standard deviations), stays calm, so halving 300 rows shows and 5 rows where 10 are usual does not. **rows per hour** shows each table's rhythm instead (office hours, night batches, shift changes).
+   - Row-count and duplicate-row findings are outlined on their hours in their status colour; **all findings** adds the value findings (only their time shows here). Zoomed in, each hour turns into a bar with its baseline as a yellow tick.
+   - Click an hour for that slot in every week and the day hour by hour, both against the baseline, the findings on that day, **Propose this hour…** or **Propose the day…**, and a link to the day on Daily Counts. The selection is in the URL: `#/loom?table=orders&day=2026-11-18&hour=3`.
+   - It shows load faults by their hour: the bulk import (40,043 orders at Wed 18 Nov 03:00 where ~47 are usual), the triple-written batch, the re-saved customers at 02:00, the sensor feed's empty Tuesday, and the outage on Sun 22 Nov afternoon with its backlog at 17:00. A real event (Black Friday) runs hot across every hour instead.
+3. **Value Shapes** (`#/shapes`). Every value reduced to its shape: `A` for a run of capitals, `a` for a run of lower case, `9` for digits. One river per column (text and numbers; ids, time and booleans are left out), grouped by table, one stacked bar per day (weeks or months for long spans), nulls as dark gaps on top.
+   - Digits: a column with a fixed layout (its three most common exact shapes cover 99 % of its values: counts, ages, codes) keeps the exact digit count, so a quantity of `9999` stands out among `9` and `99`; anywhere else each run of digits is one `9`, so an amount of 1519.95 is as usual as 31.50.
+   - Usual shapes are at least 5 % of the column's values over all the data, or seen on at least half of its days (a steady minority format, such as customer ids below 1000), in slate; rare shapes in hot colours, one hue per shape. **only surprises** greys out the usual ones; **only columns with rare shapes** hides the rest.
+   - Scan findings on format shapes are bars above their river, in their status colour. Click a bar for that day's shapes with counts and examples, the column's shape inventory, the findings on the column, and **Propose anomaly…** for the column on that day.
+   - Ctrl+scroll or pinch zooms time, drag pans, scroll moves through the columns. The selection is in the URL: `#/shapes?table=customers&column=country&day=2026-11-25`.
+4. **Anomalies** (`#/manage`). One list and one lifecycle for recorded anomalies and scan findings: **open** (the scan flagged it) → **proposed** (a person recorded it) → **confirmed** → **deployed**; or **dismissed** (a finding judged ordinary) or **rejected** (a recorded anomaly turned down).
+   - **Run tests** (in the toolbar) scans every table with generic statistical tests that need no domain knowledge and no column semantics. A progress bar shows the test that is running, and findings appear in the list on that page as each table finishes. The tests are:
      - row count (spikes, gaps, backfills);
      - exact duplicate rows;
      - null share;
@@ -31,7 +46,8 @@ The end-to-end loop:
      - level shift: the median, at 1 h / 6 h / 1 d / 1 w scales;
      - spread change: the IQR;
      - category mix: also for numeric columns whose top 12 values hold 99 % of rows;
-     - new values: categories first seen after a two-week warm-up.
+     - new values: categories first seen after a two-week warm-up;
+     - format shape: values in a shape the column rarely has (see Value Shapes), such as free-text countries, sentinels or a sign flip.
 
      Rows go into hour bins (≥ 40 rows/hour on average) or day bins in the reporting time zone. Each bin is compared with the median of the same weekday (and hour) over the previous six weeks, and with the same day of month / days-before-month-end, so month-end habits don't fire. Where a categorical column splits a table evenly (devices), rows, nulls, level and spread also run per entity, level relative to the other entities so shared swings such as weather cancel.
 
@@ -54,59 +70,31 @@ The end-to-end loop:
      - **on one time axis**, strongest first and the mild ones folded: each finding's own number on its own scale with its usual range, the window in the accent colour and the rest quiet, its "usual → now" written beside the window, the rows per bin underneath, and lanes for findings that overlap without being in the group (**window** / **context** zoom). Hover reads every row at one bin; click a bin for its rows;
      - **rows**: a sample of the window, or of the clicked bin (`GET /api/sample/{table}?start=&end=`);
      - **what the window's rows are made of**: for the columns a category-mix finding is about, the value shares in the window next to earlier weeks;
-     - **measured between them** (flagged rows in common, and whether leaving one's rows out moves the other's number) and the Explore contrast table with the flagged columns marked, both foldable;
-     - **Propose as one anomaly…** (Explore opens with the window selected and the dialog seeded; every member is attached once it is recorded), **Dismiss all…** with one reason, and **take out** per finding (kept in `data/scan.json` across reruns; **put back** from the finding's view).
+     - **measured between them** (flagged rows in common, and whether leaving one's rows out moves the other's number) and the contrast of the window against its reference with the flagged columns marked, both foldable;
+     - **Propose as one anomaly…** (the propose dialog, seeded from the group; every member is attached once it is recorded), **Dismiss all…** with one reason, and **take out** per finding (kept in `data/scan.json` across reruns; **put back** from the finding's view).
 
      Grouping beyond that is yours: **Attach to anomaly…** attaches the finding, and the related ones you ticked, to a recorded anomaly (kept in `data/scan.json` across reruns; they fold under the anomaly in the list, and their ticks take its status). Proposing an anomaly from a finding attaches that finding.
 
-     The selected finding (and a non-default chart view) is in the URL, `#/manage?finding=<id>&table=…&start=…&end=…`; **Copy link** copies it. The id hashes table, test, column, entities, value and start, so it survives reruns on the same data; a link to a finding the current scan does not have says so and offers the time range in Explore.
+     The selected finding (and a non-default chart view) is in the URL, `#/manage?finding=<id>&table=…&start=…&end=…`; **Copy link** copies it. The id hashes table, test, column, entities, value and start, so it survives reruns on the same data; a link to a finding the current scan does not have says so and offers its day on Daily Counts.
 
      Deciding on a finding:
-     - **Propose as anomaly…** promotes it: Explore opens on the finding with the propose dialog already open, its title, description and column taken from the finding. The predicate is the finding's; edit the selection there before proposing if it should cover more or less. Nothing is recorded automatically: a finding's predicate is not always a safe target for a countermeasure.
+     - **Propose as anomaly…** promotes it: the propose dialog opens with its title, description, column and predicate taken from the finding. Nothing is recorded automatically: a finding's predicate is not always a safe target for a countermeasure.
      - **Dismiss…** records that it is ordinary, with an optional reason: who, when and why are kept in `data/scan.json` by finding id, so the decision survives reruns on the same data. **Reopen** withdraws it.
-     - **Open in Explore ↗** zooms the Explore page to the finding and selects it, to look closer.
+     - **Daily Counts ↗** and **Week Loom ↗** (row-count findings), **Week Loom ↗** (duplicate rows) or **Value Shapes ↗** (format-shape findings) show the finding on that page. A finding that folded such a test in ("+1") opens there too.
 
      The context comes from `GET /api/scan/findings/{id}/context`.
 
-     Results, dismissals and attachments persist in `data/scan.json`; open findings never go into `data/control.sqlite`. On the planted data, 20 of the 22 anomalies are found in ~10 s. The two misses, a correlation break and scattered fat-finger rows, need relationships or semantics.
-   - **Finding ticks** on the time axis (and on the track each was found in, with a thin bar for its extent) are coloured by status:
-     - violet: open (the scan flagged it, nobody has decided);
-     - once an anomaly is recorded over it, that anomaly's status (yellow proposed, blue confirmed, green deployed, grey rejected). A finding belongs to an anomaly when it is attached to it, or when it is on the same table and overlaps in time; a rejected anomaly only keeps the findings attached to it;
-     - dark grey: dismissed.
-
-     Hover a tick for the finding.
-   - Switch the toolbar from **values** to **row counts** to turn every track into a strip of calendar cells: rows per cell, or non-null values per cell for a column. Cells are days (or hours, with the **hour** toggle) in the reporting time zone, `Europe/Berlin` by default, from `meta.json`, overridable with `SILVERHAND_TZ`. Each cell is coloured by n ÷ the median of the same weekday (and hour) over ±9 weeks, centred and zero-filled, on a log scale clamped to 0.05×–100×. Near 1× stays dark, cyan means nothing arrived, orange and red mean spikes. Cells are flagged as events when:
-     - **day spike:** > 10× and ≥ 100 rows;
-     - **hour spike:** > 2.5× and ≥ 50 rows;
-     - **gap:** 0 rows where the median is ≥ 10.
-
-     Unfinished periods and partly covered edge cells are left blank. Events get size-scaled markers, with a green ring if an anomaly record already covers them. They are listed in a panel below the timeline. Click one to zoom in and select it.
-2. **Select.** Shift+drag selects a time range. Its edges snap to finding ticks within 10 px, with a small triangle showing the snap; hold Alt to place them freely. Selections are [start, end): a left edge snaps to where a finding begins and a right edge to where it ends, so snapping both edges onto one tick selects the whole finding. In a numeric track, drag up or down as well to select a value range too (time × value). The detail panel then shows:
-   - a contrast table of the selection vs. a reference, with an optional pivot. The reference is a matched window from before the selection, shaded blue on the timeline. PCA is fitted on it too, and rows of recorded (not rejected) anomalies never count as reference.
-     - Under a day: the same clock window on each of the 7 previous days.
-     - Longer: the preceding period, about 3× as long, in whole days.
-     - Open-ended: up to 28 days before the start.
-     - Too little data before the selection: the period after it, with a note.
-
-     The selection's category filters carry over, so dev-07 is compared with dev-07. The API also accepts `ref=rest|around|weekly`.
-
-     Each row draws both distributions on shared bins: the reference in grey, the selection as an outline. Side slots hold values below or above the column's usual p0.5–p99.5 range (where sentinels and unit changes land) and nulls. Rows rank by the strongest of robust z, null shift, spread and PSI on those same bins. PSI is reduced by what sampling noise alone would give, so a 12-row selection doesn't look dramatic by chance. Click a row for a larger histogram (with every value marked when the selection is small) and a shift function: selected minus reference per quantile, with a bootstrap band and a one-line reading (level shift, unit change, spread, tails only),
-   - two tabs on the right, both plotted for the before | selected | after windows (`context ×` sets their length), zoomable (Ctrl+wheel or pinch, drag to pan, double-click resets), with the finding ticks above:
-     - **Classifier** (default): a LightGBM model learns to tell selected rows from reference rows on all columns at once: numeric, categorical, boolean, nulls and their combinations. Everything it reports is out-of-sample (5-fold cross-fitting): a score per row (how many times more likely the row is under the selection than the reference), a limit at the reference's (1−α) quantile and the share of each window above it, AUC against what chance gives, per-column contributions (TreeSHAP) and up to three rules in real values, checked on held-out rows, that a click turns into filters. A verdict compares the selection with up to three comparable ordinary periods (same length, nearby, each against its own reference), on both the average separation and the share of rows above the limit: *clearly different*, *slightly different*, *within normal variation* (as different as ordinary periods are, e.g. weather) or *no different from normal*. Id-like columns, columns that follow time and the columns that define the selection are left out. When the selection picks some devices (the table's entity column), numeric columns are taken relative to all devices at the same moment, (value − median) / spread, and each also gets "Δ", the change from the device's previous reading relative to the others' typical change: weather and table-wide changes cancel, each device is compared with its own past, and a stuck or oscillating sensor shows in how its readings move. Rules on such columns are shown but cannot become filters.
-     - **PCA**: T²/Q fitted on the reference, with Q contributions.
-3. **Propose anomaly…** saves the predicate, a stats snapshot, a thumbnail and a suggested countermeasure.
-4. **Anomalies** (`#/manage`). One list and one lifecycle for recorded anomalies and scan findings: **open** (the scan flagged it) → **proposed** (a person recorded it) → **confirmed** → **deployed**; or **dismissed** (a finding judged ordinary) or **rejected** (a recorded anomaly turned down).
+     Results, dismissals and attachments persist in `data/scan.json`; open findings never go into `data/control.sqlite`. On the planted data, 20 of the 22 anomalies are found in ~30 s (half of it the format-shape test's one pass over every value). The two misses, a correlation break and scattered fat-finger rows, need relationships or semantics.
    - Recorded anomalies come first, ordered by status (proposed, confirmed, deployed, rejected), then newest first; **▸ N findings** unfolds the scan findings under each. Open findings follow, most severe first, then dismissed ones.
    - The list fills the page until a row is selected; then a bar splits it from the detail view. Drag the bar to share the height (remembered in the browser); double-click it to reset.
    - The status buttons above the list show or hide each status (rejected and dismissed are hidden by default; the choice is remembered), next to a table filter.
-   - Click an anomaly for its detail view below: confirm, deploy, roll back or reject, with a comment for the history; dry run; edit the countermeasure (each edit is a new version, locked while deployed); its findings, each opening the finding's own view; the snapshot taken at proposal; history; delete. The selected anomaly is in the URL, `#/manage?anomaly=<id>`.
-5. Run the ETL job:
+   - Click an anomaly for its detail view below: confirm, deploy, roll back or reject, with a comment for the history; dry run; edit the countermeasure (each edit is a new version, locked while deployed); its findings, each opening the finding's own view; the snapshot taken at proposal; history; delete; **Daily Counts ↗**, **Week Loom ↗** and **Value Shapes ↗** open its first day (or hour). The selected anomaly is in the URL, `#/manage?anomaly=<id>`.
+4. Run the ETL job:
    ```bash
    uv run python examples/etl_job.py
    ```
    It reads `data/raw`, applies the deployed countermeasures, writes `data/silver` and logs the rows touched. The app reloads on its own and the anomaly's detail view shows "touched N rows in the last ETL run".
 
-Tick **show planted anomalies** in the toolbar to overlay `truth.json`: red for planted anomalies, green for decoys. Click a marker to select it.
 
 ## Layout
 
@@ -114,8 +102,8 @@ Tick **show planted anomalies** in the toolbar to overlay `truth.json`: red for 
 |---|---|
 | `lib/silverhand/` | ETL library: predicates, 9 declarative countermeasures, control schema, `sh.connect(...).apply(df, table=...)` |
 | `synth/` | `silverhand-synth`: seeded generator with 22 planted anomalies and 4 decoys |
-| `backend/` | FastAPI: catalog, LOD quantile and density tiles, raw tiles, generic scan (background job), contrast with distributions, PCA, anomaly CRUD and workflow, dry run |
-| `frontend/` | Vite + React + TS, raw WebGL2 renderer (`src/gl/renderer.ts`) |
+| `backend/` | FastAPI: catalog, day/hour/minute count cells and the calendar plan, the week loom, value shapes, generic scan (background job), contrast with distributions, PCA, anomaly CRUD and workflow, dry run |
+| `frontend/` | Vite + React + TS: Daily Counts, Week Loom and Value Shapes (canvas, `src/pages/`), Anomalies (`src/manage/`) |
 | `examples/etl_job.py` | Demo silver job |
 | `tests/` | Ground-truth tests: contrast ranks the planted column first, Q catches the correlation break, `apply` restores clean values and is idempotent |
 

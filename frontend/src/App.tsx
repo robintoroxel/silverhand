@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type Anomaly, type Catalog, type Truth } from "./api";
-import { EdaPage } from "./eda/EdaPage";
+import { api, type Anomaly, type Catalog } from "./api";
 import { ManagePage } from "./manage/ManagePage";
+import { DailyCounts } from "./pages/DailyCounts";
+import { ValueShapes } from "./pages/ValueShapes";
+import { WeekLoom } from "./pages/WeekLoom";
 import { useScan } from "./scan";
-import { findingStatus } from "./eda/findingTicks";
-import { anomalyHash, findingHash, groupHash, navigate, parseRange, rangeHash } from "./links";
+import { findingStatus } from "./shared/findings";
+import { anomalyHash, findingHash, groupHash, navigate, parseRange } from "./links";
+
+const VERSION = "0.2";
 
 function useHash() {
-  const [hash, setHash] = useState(window.location.hash || "#/eda");
+  const [hash, setHash] = useState(window.location.hash || "#/counts");
   useEffect(() => {
-    const on = () => setHash(window.location.hash || "#/eda");
+    const on = () => setHash(window.location.hash || "#/counts");
     window.addEventListener("hashchange", on);
     return () => window.removeEventListener("hashchange", on);
   }, []);
@@ -19,7 +23,6 @@ function useHash() {
 export function App() {
   const hash = useHash();
   const [catalog, setCatalog] = useState<Catalog | null>(null);
-  const [truth, setTruth] = useState<Truth | null>(null);
   const [anomalies, setAnomalies] = useState<Anomaly[]>([]);
   const [anomaliesLoaded, setAnomaliesLoaded] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -48,34 +51,36 @@ export function App() {
         })
         .catch((e) => setErr(String(e.message ?? e)));
     poll();
-    api.truth().then(setTruth);
     reload();
     const t = setInterval(poll, 4000);
     return () => clearInterval(t);
   }, [reload]);
 
   const scan = useScan(catalog?.generation);
-  const route = hash.startsWith("#/manage") ? "manage" : "eda";
+  const route = hash.startsWith("#/manage") ? "manage" : hash.startsWith("#/shapes") ? "shapes" : hash.startsWith("#/loom") ? "loom" : "counts";
   const params = new URLSearchParams(hash.split("?")[1] ?? "");
-  const focusId = params.get("focus");
   const findingId = params.get("finding");
   const linkRange = parseRange(params);
   const linkView = params.get("view");
   const anomalyId = params.get("anomaly");
   const groupId = params.get("group");
-  const attach = (params.get("attach") ?? "").split(",").filter(Boolean);
-  const propose = params.get("propose") === "1";
   const nOpen = (scan.scan?.findings ?? []).filter((f) => findingStatus(f, anomalies) === "open").length;
 
   return (
     <div className="app">
       <header>
         <div className="brand">
-          <span className="logo">✋</span> Silver Hand
+          <span className="logo">✋</span> Silver Hand <span className="version" title="No stable version yet: expect breaking changes">{VERSION}</span>
         </div>
         <nav>
-          <a href="#/eda" className={route === "eda" ? "active" : ""}>
-            Explore
+          <a href="#/counts" className={route === "counts" ? "active" : ""}>
+            Daily Counts
+          </a>
+          <a href="#/loom" className={route === "loom" ? "active" : ""}>
+            Week Loom
+          </a>
+          <a href="#/shapes" className={route === "shapes" ? "active" : ""}>
+            Value Shapes
           </a>
           <a href="#/manage" className={route === "manage" ? "active" : ""}>
             Anomalies <span className="count" title="recorded anomalies, not rejected">{anomalies.filter((a) => a.status !== "rejected").length}</span>
@@ -108,25 +113,45 @@ export function App() {
         </div>
       ) : null}
       {catalog && catalog.tables.length > 0 ? (
-        route === "eda" ? (
-          <EdaPage catalog={catalog} truth={truth} anomalies={anomalies} focusId={focusId} findingId={findingId} propose={propose} attach={attach} linkRange={linkRange} scan={scan.scan} onCreated={reload} onLinkFindings={(ids, aid) => scan.link(ids, aid)} />
+        route === "counts" ? (
+          <DailyCounts catalog={catalog} scan={scan.scan} anomalies={anomalies} table={params.get("table")} day={params.get("day")} pick={params.get("pick")} findingId={findingId} onCreated={reload} onLink={(ids, aid) => scan.link(ids, aid)} />
+        ) : route === "loom" ? (
+          <WeekLoom
+            catalog={catalog}
+            scan={scan.scan}
+            anomalies={anomalies}
+            table={params.get("table")}
+            day={params.get("day")}
+            hour={params.get("hour") != null && params.get("hour") !== "" ? Number(params.get("hour")) : null}
+            findingId={findingId}
+            onCreated={reload}
+            onLink={(ids, aid) => scan.link(ids, aid)}
+          />
+        ) : route === "shapes" ? (
+          <ValueShapes
+            catalog={catalog}
+            scan={scan.scan}
+            anomalies={anomalies}
+            table={params.get("table")}
+            column={params.get("column")}
+            day={params.get("day")}
+            findingId={findingId}
+            onCreated={reload}
+            onLink={(ids, aid) => scan.link(ids, aid)}
+          />
         ) : (
           <ManagePage
             anomalies={anomalies}
             anomaliesLoaded={anomaliesLoaded}
             reload={reload}
-            openInEda={(id) => (window.location.hash = `#/eda?focus=${id}`)}
+            catalog={catalog}
             scan={scan}
             sel={findingId ? { kind: "finding", id: findingId } : anomalyId ? { kind: "anomaly", id: anomalyId } : groupId ? { kind: "group", id: groupId } : null}
             linkRange={linkRange}
             linkView={linkView}
-            select={(f, how) => navigate(f ? findingHash("manage", f, how.view) : "#/manage", how.replace)}
+            select={(f, how) => navigate(f ? findingHash(f, how.view) : "#/manage", how.replace)}
             selectAnomaly={(id, how) => navigate(anomalyHash(id), how.replace)}
             selectGroup={(key, how) => navigate(groupHash(key), how.replace)}
-            openRange={(r) => navigate(rangeHash(r))}
-            proposeRange={(r, ids) => navigate(`${rangeHash(r)}&propose=1&attach=${ids.join(",")}`)}
-            openFinding={(f) => navigate(findingHash("eda", f))}
-            proposeFinding={(f) => navigate(findingHash("eda", f) + "&propose=1")}
           />
         )
       ) : null}

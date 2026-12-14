@@ -13,6 +13,7 @@ previous six weeks (the next six while there is not enough history yet).
   spread      change of a numeric column's IQR                   (stuck values, oscillation)
   mix         share of one category or of true                   (status bursts, a source going quiet)
   new values  rows with category values never seen before        (free text, new codes)
+  shape       values in a shape the column rarely has             (format switches, sentinels, free text)
 
 Where a table has an entity column (a categorical that splits it evenly: devices, sensors) rows, nulls,
 level and spread also run per entity, level relative to the other entities so that what moves all of them
@@ -42,6 +43,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import poisson
 
+from . import shapes as shapes_mod
 from .classify import entity_column
 from .store import Store, TableInfo, q
 
@@ -60,12 +62,13 @@ Z_COUNT = 5.0  # |obs − exp| in units of the series' own (overdispersed) noise
 MIN_EXCESS = 5  # rows more (or fewer) than expected before a count test may fire
 
 # minimum severity per test (× normal)
-MIN_SEV = {"rows": 3.0, "duplicates": 5.0, "nulls": 4.0, "extremes": 4.0, "level": 8.0, "spread": 3.0, "mix": 3.0, "new values": 5.0}
+MIN_SEV = {"rows": 3.0, "duplicates": 5.0, "nulls": 4.0, "extremes": 4.0, "level": 8.0, "spread": 3.0, "mix": 3.0, "new values": 5.0, "shape": 4.0}
 SPREAD_Z = 6.0
 
 TEST_LABEL = {
     "rows": "row count", "duplicates": "duplicate rows", "nulls": "null share", "extremes": "extreme values",
     "level": "level shift", "spread": "spread change", "mix": "category mix", "new values": "new values",
+    "shape": "format shape",
 }
 
 
@@ -480,6 +483,27 @@ class TableScan:
         k = np.where(after, k, 0)
         return [_rate_test("new values", k, self.n, self.g.period, column=c.name, n=self.n, valid=after)]
 
+    def shape(self, c) -> list[Hit]:
+        rule = shapes_mod.learn(self.store, self.t, c, self.tz)
+        h = shapes_mod.hourly(self.store, self.t, c)
+        df = h.assign(bin=shapes_mod.local(h, self.tz, self.g.grain), s=h["s"].map(rule.of))
+        df["rare"] = ~df["s"].isin(rule.usual)
+        per = df.groupby("bin", as_index=False).agg(nn=("n", "sum"))
+        per = per.merge(df[df["rare"]].groupby("bin", as_index=False).agg(k=("n", "sum")), on="bin", how="left").fillna({"k": 0})
+        s = _series(self.g, per, ["nn", "k"], fill=0)
+        hit = _rate_test("shape", s["k"], s["nn"], self.g.period, floor_abs=1e-4, column=c.name, n=s["nn"], valid=s["nn"] > 0)
+        if hit.flag.any():
+            # the most common unusual shape per bin, with an example, for the words
+            top = (df[df["rare"]].groupby(["bin", "s"], as_index=False).agg(n=("n", "sum"), ex=("ex", "first"))
+                   .sort_values("n").drop_duplicates("bin", keep="last"))
+            m = len(self.g.local)
+            shp, ex, cnt = np.full(m, None, dtype=object), np.full(m, None, dtype=object), np.zeros(m)
+            ix = self.g.index(top["bin"])
+            ok = ix >= 0
+            shp[ix[ok]], ex[ix[ok]], cnt[ix[ok]] = top["s"].to_numpy()[ok], top["ex"].to_numpy()[ok], top["n"].to_numpy(float)[ok]
+            hit.extra.update({"shape": shp, "example": ex, "shape_n": cnt})
+        return [hit]
+
     def steps(self) -> list[Step]:
         name = self.t.name
         out = [Step(name, f"{name} · row count", self.rows), Step(name, f"{name} · duplicate rows", self.duplicates)]
@@ -493,6 +517,9 @@ class TableScan:
                 out.append(Step(name, f"{name} · {c.name} · category mix", lambda c=c: self.mix(c)))
             if c.kind == "categorical":
                 out.append(Step(name, f"{name} · {c.name} · new values", lambda c=c: self.new_values(c)))
+        for c in shapes_mod.columns(self.t):
+            if c.name != self.entity:
+                out.append(Step(name, f"{name} · {c.name} · format shape", lambda c=c: self.shape(c)))
         return out
 
 
@@ -579,6 +606,13 @@ def _describe(h: Hit, i: int, j: int, direction: int) -> str:
         return f"{h.column} = {h.value}: {_pct(share)} of rows ({obs:,.0f} of {n:,.0f}), {was(_pct(usual))}"
     if h.test == "new values":
         return f"{h.column}: {obs:,.0f} rows with values not seen before"
+    if h.test == "shape":
+        what = ""
+        if "shape_n" in h.extra:
+            k = i + int(np.argmax(h.extra["shape_n"][sl]))
+            if h.extra["shape"][k] is not None:
+                what = f" such as {h.extra['example'][k]!r} ({h.extra['shape'][k]})"
+        return f"{h.column}: {obs:,.0f} values ({_pct(share)}) in an unusual shape{what}, {was(_pct(usual))}"
     return h.test
 
 
@@ -751,7 +785,7 @@ def run_scan(store: Store, tz: str, progress: Callable[[int, int, str | None, li
     progress = progress or (lambda *a: None)
     names = sorted(store.tables, key=lambda n: store.tables[n].order)
     def est(t: TableInfo) -> int:
-        return 2 + sum(2 + (c.kind == "categorical") for c in t.columns if c.role == "value" and c.kind != "timestamp")
+        return 2 + sum(3 + (c.kind == "categorical") for c in t.columns if c.role == "value" and c.kind != "timestamp")
 
     total_est = sum(est(store.tables[n]) for n in names)
     done = 0
