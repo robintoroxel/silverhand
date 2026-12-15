@@ -36,6 +36,20 @@ export function hourKey(ms: number, tz: string): string {
   return `${g("year")}-${g("month")}-${g("day")} ${g("hour")}`;
 }
 
+/** hourKey of many instants in ascending order: the zone's offset is looked up once per run of up to a day
+ * between whose ends it does not change, not once per hour. */
+export function hourKeys(starts: number[], tz: string): string[] {
+  const out: string[] = new Array(starts.length);
+  const CHUNK = 24;
+  for (let i = 0; i < starts.length; i += CHUNK) {
+    const j = Math.min(starts.length, i + CHUNK) - 1;
+    const off = tzOffset(starts[i], tz);
+    const even = starts[j] - starts[i] <= 864e5 && tzOffset(starts[j], tz) === off;
+    for (let k = i; k <= j; k++) out[k] = even ? new Date(starts[k] + off).toISOString().slice(0, 13).replace("T", " ") : hourKey(starts[k], tz);
+  }
+  return out;
+}
+
 export const pad2 = (n: number) => String(n).padStart(2, "0");
 export const dayKey = (y: number, m: number, d: number) => `${y}-${pad2(m + 1)}-${pad2(d)}`;
 export const parseDay = (k: string): [number, number, number] => {

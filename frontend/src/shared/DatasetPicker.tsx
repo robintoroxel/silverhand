@@ -40,7 +40,7 @@ export function DatasetPicker({ catalog }: { catalog: Catalog | null }) {
   if (list.length <= 1)
     return (
       <span className="muted small">
-        {summary} {catalog ? <>· data gen {catalog.generation}</> : null}
+        {summary} {catalog ? <>· data {catalog.generation.toString(16).padStart(12, "0").slice(0, 7)}</> : null}
       </span>
     );
   return (

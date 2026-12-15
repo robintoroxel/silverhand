@@ -81,6 +81,7 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
   const [wrap, setWrap] = useState<HTMLDivElement | null>(null);
   const size = useSize(wrap);
   const cv = useRef<HTMLCanvasElement>(null);
+  const over = useRef<HTMLCanvasElement>(null); // the hovered cell's outline, so that hovering does not redraw everything
   const [cam, setCam] = useState<Camera | null>(null);
   const [mode, setMode] = useState<"ratio" | "rows">(() => (localStorage.getItem("sh.loom.mode") === "rows" ? "rows" : "ratio"));
   const [allFindings, setAllFindings] = useState(() => localStorage.getItem("sh.loom.all") === "1");
@@ -113,6 +114,32 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
     [loom, TB],
   );
   const H = tables.length * TB;
+  /** every cell's colour, and the same as an image (a pixel per hour, a row per weekday) for when cells are tiny */
+  const paint = useMemo(
+    () =>
+      new Map(
+        tables.map((t): [string, { css: string[]; img: HTMLCanvasElement | null }] => {
+          const css = t.n.map((n, k) => {
+            if (!loom || k < loom.lo || k > loom.hi) return OUT;
+            const v = mode === "ratio" ? ratioValue(n, t.b[k]) : null;
+            const u = Math.sqrt(Math.min(1, n / t.p99));
+            return mode === "rows" ? flow(u) : v == null ? flow(u * 0.35) : rgb(countColor(v));
+          });
+          if (SL !== 24) return [t.name, { css, img: null }];
+          const img = document.createElement("canvas");
+          img.width = Math.max(1, NW * SL);
+          img.height = 7;
+          const ctx = img.getContext("2d")!;
+          css.forEach((c, k) => {
+            const g = Math.floor(k / SL);
+            ctx.fillStyle = c;
+            ctx.fillRect(Math.floor(g / 7) * SL + (k % SL), g % 7, 1, 1);
+          });
+          return [t.name, { css, img }];
+        }),
+      ),
+    [tables, mode, loom, SL, NW],
+  );
 
   // grid arithmetic: cell k = slot k % SL of grid day ⌊k / SL⌋, counted from the Monday in the reporting zone
   const inData = (k: number) => !!loom && k >= loom.lo && k <= loom.hi;
@@ -187,7 +214,9 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
     const w1 = Math.min(NW, Math.ceil(wx1 / CW));
     const bars = SL === 24 && s >= 7; // far enough in: each hour a bar with its baseline as a tick
     const sw = Math.max(0.6, s - (s > 3 ? 0.5 : 0));
+    ctx.imageSmoothingEnabled = s < 1; // shrunk, every hour still counts; enlarged, cells stay crisp
     for (const t of tables) {
+      const { css, img } = paint.get(t.name)!;
       if (t.y > wy1 || t.y + TB < wy0) continue;
       const [, hy] = toS(0, t.y, cam);
       if (geo.TH * s > 10) {
@@ -209,6 +238,10 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
             ctx.fillStyle = "#15191e";
             ctx.fillRect(cx, ry, SL * s, rh);
           }
+          if (img && s <= 3) {
+            ctx.drawImage(img, w * SL, wd, SL, 1, cx, ry, SL * s, rh);
+            continue;
+          }
           for (let h = 0; h < SL; h++) {
             const k = g * SL + h;
             const x = cx + h * s;
@@ -218,9 +251,7 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
               continue;
             }
             const n = t.n[k];
-            const v = ratioValue(n, t.b[k]);
-            const col = mode === "ratio" ? (v == null ? flow(Math.sqrt(Math.min(1, n / t.p99)) * 0.35) : rgb(countColor(v))) : flow(Math.sqrt(Math.min(1, n / t.p99)));
-            ctx.fillStyle = col;
+            ctx.fillStyle = css[k];
             if (bars) {
               const bh = Math.min(1, n / t.p99) * (rh - 2);
               ctx.fillRect(x, ry + rh - 1 - bh, sw, Math.max(n ? 1 : 0, bh));
@@ -261,13 +292,6 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
           for (let k = w0; k < w1; k++) if (k !== w) ctx.fillRect(toS(k * CW + sel.h, 0, cam)[0], y - 3, Math.max(1.5, s), 2);
         }
       }
-      if (hover && hover.t === t) {
-        const g = Math.floor(hover.k / SL);
-        const [x, y] = toS(xOfCell(hover.k), yOfRow(t, g % 7), cam);
-        ctx.strokeStyle = "rgba(255,255,255,0.6)";
-        ctx.lineWidth = 1;
-        ctx.strokeRect(x - 0.5, y - 0.5, Math.max(2, s) + 1, geo.RH * s + 1);
-      }
       // sticky weekday labels
       if (geo.RH * s >= 7) {
         ctx.fillStyle = "rgba(15,17,20,0.9)";
@@ -305,7 +329,18 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
             ctx.fillText(pad2(h), x + 1, size.h - 10);
           }
         }
-  });
+  }, [loom, cam, size, tables, paint, marks, sel, findingId, catalog, tz]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const c = over.current;
+    const ctx = c && cam && size.w ? prepare(c, size.w, size.h) : null;
+    if (!ctx || !cam) return;
+    ctx.clearRect(0, 0, size.w, size.h);
+    if (!hover) return;
+    const [x, y] = toS(xOfCell(hover.k), yOfRow(hover.t, Math.floor(hover.k / SL) % 7), cam);
+    ctx.strokeStyle = "rgba(255,255,255,0.6)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x - 0.5, y - 0.5, Math.max(2, cam.s) + 1, geo.RH * cam.s + 1);
+  }, [hover, cam, size]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------------------------------------------------------------- interaction
   const hit = (px: number, py: number): { t: T; k: number } | null => {
@@ -407,6 +442,7 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
     <div className="page-canvas">
       <div className="canvas-wrap" ref={setWrap}>
         <canvas ref={cv} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => setHover(null)} />
+        <canvas ref={over} className="over" />
         {!loom ? <div className="canvas-note">Threading the loom…</div> : null}
         {hover && loom ? <LoomTip t={hover.t} k={hover.k} x={hover.x} y={hover.y} w={size.w} SL={SL} day={dayKeyOf(Math.floor(hover.k / SL))} marks={cellMarks(hover.t.name, cellStart(hover.k), cellStart(hover.k + 1))} /> : null}
       </div>

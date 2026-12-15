@@ -1735,6 +1735,9 @@ body.dragging-split {
   touch-action: none;
   cursor: grab;
 }
+.canvas-wrap canvas.over {
+  pointer-events: none;
+}
 .canvas-wrap canvas:active {
   cursor: grabbing;
 }

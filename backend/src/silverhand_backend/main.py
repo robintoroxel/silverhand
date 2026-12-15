@@ -5,6 +5,8 @@ from __future__ import annotations
 import base64
 import json
 import os
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from functools import lru_cache
 from urllib.parse import parse_qs
 from pathlib import Path
@@ -25,14 +27,25 @@ from . import loom as loom_mod
 from . import shapes as shapes_mod
 from . import datasets as datasets_mod
 from .datasets import Dataset, Registry
-from .counts import count_cells, fine_cells, grain_cells, plan as counts_plan
+from .counts import count_cells, fine_cells, grain_cells, holds_until, plan as counts_plan
+from .pages import dumps
 from .store import BASE_MS, TILE_BINS, TOP_K, Store
 from .tiles import TileCache, quantile_tile, raw_tile
 
 DATA_ROOT = Path(os.environ.get("SILVERHAND_DATA", "data")).resolve()
 FRONTEND_DIST = Path(os.environ.get("SILVERHAND_FRONTEND", Path(__file__).resolve().parents[3] / "frontend" / "dist"))
 
-app = FastAPI(title="Silver Hand", version="0.3.0")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    registry.watch(prepare)
+    try:
+        yield
+    finally:
+        registry.close()
+
+
+app = FastAPI(title="Silver Hand", version="0.3.1", lifespan=lifespan)
 registry = Registry(DATA_ROOT, os.environ.get("SILVERHAND_CONTROL"))
 
 
@@ -98,20 +111,91 @@ def list_datasets() -> dict[str, Any]:
     return {"default": registry.default_name(), "datasets": [d.info() for d in registry.all()]}
 
 
+# ------------------------------------------------------------- saved page results
+# What the pages load first. Each is computed once per version of the dataset and kept on disk (pages.py), so
+# none of these touch the tables or the files when the result is there. `prepare` computes the missing ones in
+# the background once a dataset is in use.
+def _json(body: bytes) -> Response:
+    return Response(content=body, media_type="application/json")
+
+
+def _catalog(d: Dataset) -> bytes:
+    version = d.version
+
+    def make(s: Store) -> tuple[bytes, None]:
+        return dumps({
+            "dataset": d.name,
+            "generation": int(version[:12], 16),  # the pages reload when it changes; fits a JavaScript number
+            "origin_ms": s.origin_ms(),
+            "base_ms": BASE_MS,
+            "tile_bins": TILE_BINS,
+            "top_k": TOP_K,
+            "tables": [t.to_json() for t in s.tables.values()],
+        }), None
+
+    return d.page("catalog", make)
+
+
+def _calendar(d: Dataset) -> bytes:
+    tz = d.reporting_tz()
+    return d.page("calendar", lambda s: (dumps({**counts_plan(s, tz), "tz": tz}), None))
+
+
+def _counts(d: Dataset, table: str, grain: str) -> bytes:
+    tz = d.reporting_tz()
+
+    def make(s: Store) -> tuple[bytes, float | None]:
+        t = s.table(table)
+        until = holds_until(t, grain, tz)  # before counting: a period that ends meanwhile is counted again
+        return dumps(count_cells(s, t, grain, tz)), until
+
+    return d.page(f"counts {grain} {table}", make)
+
+
+def _grain(d: Dataset, table: str, step: int) -> bytes:
+    tz = d.reporting_tz()
+    return d.page(f"grain {step} {table}", lambda s: (dumps(grain_cells(s, s.table(table), tz, step)), None))
+
+
+def _loom(d: Dataset) -> bytes:
+    tz = d.reporting_tz()
+    return d.page("loom", lambda s: (dumps(loom_mod.loom(s, tz)), None))
+
+
+def _shapes(d: Dataset) -> bytes:
+    tz = d.reporting_tz()
+    return d.page("shapes", lambda s: (dumps(shapes_mod.profile(s, tz)), None))
+
+
+def prepare(d: Dataset, wanted: Callable[[], bool]) -> None:
+    """Everything the pages load first, in the order they are likely to be opened, then the tables themselves
+    (details, proposals and the finest cells read them). Stops between two results when no longer wanted."""
+    tables = [t["name"] for t in json.loads(_catalog(d))["tables"]]
+    steps = {n: p["steps"] for n, p in json.loads(_calendar(d))["tables"].items()}
+    jobs: list[Callable[[], Any]] = [lambda n=n: _counts(d, n, "day") for n in tables]
+    jobs += [lambda: _loom(d)]
+    jobs += [lambda n=n: _counts(d, n, "hour") for n in tables if steps.get(n)]  # others stop at days
+    # the two grains the map look offers: the finest cells, and one level coarser
+    jobs += [lambda n=n, s=s: _grain(d, n, s) for n in tables for s in steps.get(n, [])[-2:]]
+    jobs += [lambda: _shapes(d), lambda: d.store]
+    for job in jobs:
+        if not wanted():
+            return
+        job()
+
+
+def _or_404(table: str, f: Callable[[], bytes]) -> Response:
+    try:
+        return _json(f())
+    except KeyError:
+        raise HTTPException(404, f"unknown table {table!r}")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 @app.get("/api/catalog")
-def catalog() -> dict[str, Any]:
-    d = dataset()
-    s = d.store
-    s.refresh()
-    return {
-        "dataset": d.name,
-        "generation": s.generation,
-        "origin_ms": s.origin_ms(),
-        "base_ms": BASE_MS,
-        "tile_bins": TILE_BINS,
-        "top_k": TOP_K,
-        "tables": [t.to_json() for t in s.tables.values()],
-    }
+def catalog() -> Response:
+    return _json(_catalog(dataset()))
 
 
 @app.get("/api/truth")
@@ -160,25 +244,13 @@ def reporting_tz() -> str:
 @app.get("/api/counts/{table}")
 def counts(table: str, grain: str = Query("day", pattern="^(day|hour)$")) -> Response:
     """Row and non-null counts on a fixed day/hour grid with baseline, multiple, spikes and gaps."""
-    t = _table(table)
-    tz = reporting_tz()
-    key = ("c", store().generation, table, grain, tz)
-    data = cache.get(key)
-    if data is None:
-        data = json.dumps(count_cells(store(), t, grain, tz)).encode()
-        cache.put(key, data)
-    return Response(content=data, media_type="application/json")
+    return _or_404(table, lambda: _counts(dataset(), table, grain))
 
 
 @app.get("/api/calendar")
-def calendar() -> dict[str, Any]:
+def calendar() -> Response:
     """Levels of the Daily Counts calendar, decided by the data: top level, and per table the cell sizes below a day."""
-    key = ("cal", store().generation)
-    data = cache.get(key)
-    if data is None:
-        data = json.dumps({**counts_plan(store(), reporting_tz()), "tz": reporting_tz()}).encode()
-        cache.put(key, data)
-    return json.loads(data)
+    return _json(_calendar(dataset()))
 
 
 @app.get("/api/counts/{table}/fine")
@@ -200,41 +272,19 @@ def counts_fine(table: str, day: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$"
 @app.get("/api/counts/{table}/grain")
 def counts_grain(table: str, step: int = 60) -> Response:
     """Rows per `step`-minute cell of every day of the table's span, in one go (no baseline)."""
-    t = _table(table)
-    tz = reporting_tz()
-    key = ("cg", store().generation, table, step, tz)
-    data = cache.get(key)
-    if data is None:
-        try:
-            data = json.dumps(grain_cells(store(), t, tz, step)).encode()
-        except ValueError as e:
-            raise HTTPException(400, str(e))
-        cache.put(key, data)
-    return Response(content=data, media_type="application/json")
+    return _or_404(table, lambda: _grain(dataset(), table, step))
 
 
 @app.get("/api/shapes")
 def shapes() -> Response:
     """Value shapes per period for every column whose shape means something (Value Shapes page)."""
-    tz = reporting_tz()
-    key = ("shapes", store().generation, tz)
-    data = cache.get(key)
-    if data is None:
-        data = json.dumps(shapes_mod.profile(store(), tz)).encode()
-        cache.put(key, data)
-    return Response(content=data, media_type="application/json")
+    return _json(_shapes(dataset()))
 
 
 @app.get("/api/loom")
 def loom() -> Response:
     """Rows per hour (or day) of every table on a weeks × weekdays grid, with the scan's baseline (Week Loom page)."""
-    tz = reporting_tz()
-    key = ("loom", store().generation, tz)
-    data = cache.get(key)
-    if data is None:
-        data = json.dumps(loom_mod.loom(store(), tz)).encode()
-        cache.put(key, data)
-    return Response(content=data, media_type="application/json")
+    return _json(_loom(dataset()))
 
 
 # ------------------------------------------------------------------ analysis
@@ -285,9 +335,9 @@ def scan_state() -> dict[str, Any]:
 @app.post("/api/scan")
 def scan_start() -> dict[str, Any]:
     """Runs every generic test on every table in the background; poll GET /api/scan for progress."""
-    st = store()
-    st.refresh()
-    scanner().start(st, reporting_tz())
+    d = dataset()
+    d.check()  # an ETL run that just ended counts, even before the watcher notices it
+    scanner().start(d.store, reporting_tz())
     return scanner().snapshot()
 
 

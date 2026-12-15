@@ -1,4 +1,5 @@
-"""Silver data access: Parquet → in-memory DuckDB tables, reloaded when files change."""
+"""Silver data access: Parquet → in-memory DuckDB tables. refresh() reloads the ones whose files changed; datasets.py
+decides when to look, so reading a table costs no file access."""
 
 from __future__ import annotations
 
@@ -134,6 +135,25 @@ def _duck_config() -> dict[str, str]:
     return {"memory_limit": mem, "temp_directory": tmp}
 
 
+def silver_files(silver: Path) -> dict[str, Path]:
+    """The table files of a silver directory (not quarantines, temporary or hidden files), by table name."""
+    if not silver.exists():
+        return {}
+    return {p.stem: p for p in sorted(silver.glob("*.parquet")) if "__" not in p.stem and not p.stem.startswith("_")}
+
+
+def _stamp(p: Path) -> tuple[int, int]:
+    st = p.stat()
+    return st.st_mtime_ns, st.st_size
+
+
+def signature(data_dir: Path) -> tuple:
+    """What a dataset's tables are read from, without reading them: name, modification time and size of each file."""
+    meta = data_dir / "meta.json"
+    files = silver_files(data_dir / "silver")
+    return (("meta.json", _stamp(meta) if meta.exists() else None), *((n, _stamp(p)) for n, p in files.items()))
+
+
 class Store:
     def __init__(self, data_dir: Path):
         self.data_dir = Path(data_dir)
@@ -142,37 +162,38 @@ class Store:
         self.lock = threading.RLock()
         self.tables: dict[str, TableInfo] = {}
         self.generation = 0
+        self.signature: tuple | None = None  # the files the loaded tables came from; None while (re)loading
+        self._stamps: dict[str, tuple[int, int]] = {}
         self.meta: dict[str, Any] = {}
         self.refresh()
 
     # -------------------------------------------------------------- loading
-    def _files(self) -> dict[str, Path]:
-        if not self.silver.exists():
-            return {}
-        return {
-            p.stem: p
-            for p in sorted(self.silver.glob("*.parquet"))
-            if "__" not in p.stem and not p.stem.startswith("_")
-        }
-
     def refresh(self) -> bool:
-        """Reload tables whose Parquet changed. Returns True when anything changed."""
+        """Reload tables whose Parquet, or entry in meta.json, changed. Returns True when anything changed."""
         with self.lock:
-            files = self._files()
+            sig = signature(self.data_dir)  # before reading: a file replaced meanwhile shows up as a change next time
+            if sig == self.signature:
+                return False
+            self.signature = None
+            files = silver_files(self.silver)
+            stamps = dict(sig[1:])
             meta_path = self.data_dir / "meta.json"
-            self.meta = json.loads(meta_path.read_text())["tables"] if meta_path.exists() else {}
+            before, self.meta = self.meta, json.loads(meta_path.read_text())["tables"] if meta_path.exists() else {}
             changed = set(files) != set(self.tables)
             for name, path in files.items():
-                mtime = path.stat().st_mtime
-                if name in self.tables and self.tables[name].mtime == mtime:
+                stamp = stamps.get(name)
+                if name in self.tables and self._stamps.get(name) == stamp and before.get(name) == self.meta.get(name):
                     continue
-                self._load(name, path, mtime)
+                self._load(name, path, path.stat().st_mtime)
+                self._stamps[name] = stamp
                 changed = True
             for gone in set(self.tables) - set(files):
                 del self.tables[gone]
+                self._stamps.pop(gone, None)
                 self.con.execute(f"DROP TABLE IF EXISTS {q(gone)}")
             if changed:
                 self.generation = next(_GENERATIONS)
+            self.signature = sig
             return changed
 
     def _load(self, name: str, path: Path, mtime: float) -> None:
@@ -248,7 +269,6 @@ class Store:
         return self.con.cursor()
 
     def table(self, name: str) -> TableInfo:
-        self.refresh()
         if name not in self.tables:
             raise KeyError(name)
         return self.tables[name]

@@ -11,7 +11,8 @@ import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
 import { clampCam, fit, fly, prepare, useSize, zoomAt, type Box, type Camera } from "../shared/canvas";
 import { countsHash, dayOf, findingHash, fitsCounts, navigate } from "../links";
 import { fmtNum, isoNoZ } from "../format";
-import { daysIn, dayKey, fmtDay, fmtMult, hourKey, localToUtc, MONTHS, pad2, parseDay, weekday, WEEKDAYS } from "./time";
+import { ranker } from "../shared/rank";
+import { daysIn, dayKey, fmtDay, fmtMult, hourKey, hourKeys, localToUtc, MONTHS, pad2, parseDay, weekday, WEEKDAYS } from "./time";
 import "@fontsource/red-hat-display/700.css";
 import "@fontsource/red-hat-display/800.css";
 import "@fontsource/red-hat-text/400.css";
@@ -80,7 +81,9 @@ interface Grain {
   slots: number; // cells a day
   first: number; // UTC ms of the first day (calendar arithmetic, not an instant)
   rank: (x: number) => number;
-  pics: Map<string, HTMLCanvasElement>;
+  /** every day's picture, in one image (a canvas per day and table is thousands of them) */
+  atlas: HTMLCanvasElement;
+  across: number; // pictures in a row of it
 }
 const dayNum = (k: string) => {
   const [y, m, d] = parseDay(k);
@@ -88,14 +91,47 @@ const dayNum = (k: string) => {
 };
 function makeGrain(g: GrainCells): Grain {
   const [c, r] = g.step === 60 ? [4, 4] : FINE_GRID[g.step];
-  return { g, step: g.step, c, r, slots: (24 * 60) / g.step, first: dayNum(g.first), rank: ranker(g.n), pics: new Map() };
+  const rank = ranker(g.n);
+  const { w, h } = picSize({ c, r });
+  const across = Math.max(1, Math.ceil(Math.sqrt((g.days * h) / w))); // about square: far below any canvas limit
+  const atlas = document.createElement("canvas");
+  atlas.width = across * w;
+  atlas.height = Math.max(1, Math.ceil(g.days / across)) * h;
+  const ctx = atlas.getContext("2d")!;
+  const img = ctx.createImageData(atlas.width, atlas.height);
+  const px = new Uint32Array(img.data.buffer);
+  const word = new Uint8ClampedArray(4);
+  const colours = new Map<number, number>(); // value → pixel: there are few distinct values
+  const colour = (n: number) => {
+    let p = colours.get(n);
+    if (p === undefined) {
+      word.set([...EMBER_RGB[Math.max(0, Math.min(255, Math.floor(rank(n) * 256)))], 255]);
+      colours.set(n, (p = new Uint32Array(word.buffer)[0]));
+    }
+    return p;
+  };
+  const per = 60 / g.step; // cells an hour
+  for (let d = 0, k = 0; d < g.days; d++) {
+    const at = Math.floor(d / across) * h * atlas.width + (d % across) * w;
+    for (let hr = 0; hr < 24; hr++) {
+      const o = at + (1 + Math.floor(hr / 4) * (r + 1)) * atlas.width + 1 + (hr % 4) * (c + 1);
+      for (let j = 0; j < per; j++, k++) {
+        const p = colour(g.n[k]);
+        if (per === 1) {
+          for (let y = 0; y < r; y++) px.fill(p, o + y * atlas.width, o + y * atlas.width + c);
+        } else px[o + Math.floor(j / c) * atlas.width + (j % c)] = p;
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return { g, step: g.step, c, r, slots: (24 * 60) / g.step, first: dayNum(g.first), rank, atlas, across };
 }
 /** index of the day in the grain, or -1 */
 const grainDay = (gr: Grain, k: string) => {
   const i = dayNum(k) - gr.first;
   return i >= 0 && i < gr.g.days ? i : -1;
 };
-const picSize = (gr: Grain) => ({ w: 4 * gr.c + 5, h: 6 * gr.r + 7 });
+const picSize = (gr: { c: number; r: number }) => ({ w: 4 * gr.c + 5, h: 6 * gr.r + 7 });
 /** hour h inside a day's box, on the picture's pixel grid */
 function grainHourBox(gr: Grain, b: Box, h: number): Box {
   const { w, h: hh } = picSize(gr);
@@ -103,64 +139,12 @@ function grainHourBox(gr: Grain, b: Box, h: number): Box {
   const uy = b.h / hh;
   return { x: b.x + ux * (1 + (h % 4) * (gr.c + 1)), y: b.y + uy * (1 + Math.floor(h / 4) * (gr.r + 1)), w: gr.c * ux, h: gr.r * uy };
 }
-function grainPic(gr: Grain, k: string): HTMLCanvasElement | null {
-  const di = grainDay(gr, k);
-  if (di < 0) return null;
-  let cv = gr.pics.get(k);
-  if (cv) return cv;
+/** where the day's picture sits in the atlas */
+function grainPic(gr: Grain, k: string): { x: number; y: number; w: number; h: number } | null {
+  const i = grainDay(gr, k);
+  if (i < 0) return null;
   const { w, h } = picSize(gr);
-  cv = document.createElement("canvas");
-  cv.width = w;
-  cv.height = h;
-  const ctx = cv.getContext("2d")!;
-  const img = ctx.createImageData(w, h);
-  const per = 60 / gr.step; // cells an hour
-  const put = (x: number, y: number, rgb: number[]) => {
-    const o = (y * w + x) * 4;
-    img.data[o] = rgb[0];
-    img.data[o + 1] = rgb[1];
-    img.data[o + 2] = rgb[2];
-    img.data[o + 3] = 255;
-  };
-  for (let hr = 0; hr < 24; hr++) {
-    const x0 = 1 + (hr % 4) * (gr.c + 1);
-    const y0 = 1 + Math.floor(hr / 4) * (gr.r + 1);
-    for (let j = 0; j < per; j++) {
-      const rgb = EMBER_RGB[Math.max(0, Math.min(255, Math.floor(gr.rank(gr.g.n[di * gr.slots + hr * per + j]) * 256)))];
-      if (per === 1) {
-        for (let y = 0; y < gr.r; y++) for (let x = 0; x < gr.c; x++) put(x0 + x, y0 + y, rgb);
-      } else put(x0 + (j % gr.c), y0 + Math.floor(j / gr.c), rgb);
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-  gr.pics.set(k, cv);
-  return cv;
-}
-
-/** Rank of x among the values, 0…1 (ties share their middle rank; the lowest value is 0). */
-function ranker(values: ArrayLike<number>): (x: number) => number {
-  const a = Float64Array.from(Array.from(values).filter((v) => Number.isFinite(v))).sort();
-  const n = a.length;
-  const lower = (x: number) => {
-    let lo = 0;
-    let hi = n;
-    while (lo < hi) {
-      const m = (lo + hi) >> 1;
-      if (a[m] < x) lo = m + 1;
-      else hi = m;
-    }
-    return lo;
-  };
-  return (x: number) => {
-    if (n < 2 || !Number.isFinite(x)) return 0.5;
-    if (x <= a[0]) return 0;
-    if (x >= a[n - 1]) return 1;
-    const lo = lower(x); // values below x
-    let hi = lo;
-    while (hi < n && a[hi] === x) hi++; // values up to x
-    if (hi > lo) return (lo + hi - 1) / 2 / (n - 1);
-    return (lo - 1 + (x - a[lo - 1]) / (a[lo] - a[lo - 1])) / (n - 1);
-  };
+  return { x: (i % gr.across) * w, y: Math.floor(i / gr.across) * h, w, h };
 }
 
 type Look = "classic" | "map";
@@ -346,11 +330,12 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   const [days, setDays] = useState<Record<string, TableDays>>({});
   const hours = useRef(new Map<string, TableHours | "loading">());
   const fine = useRef(new Map<string, FineCells | "loading">());
-  const [, setTick] = useState(0);
+  const [tick, setTick] = useState(0); // data in the refs above arrived: draw again
   const [err, setErr] = useState<string | null>(null);
   const [wrap, setWrap] = useState<HTMLDivElement | null>(null);
   const size = useSize(wrap);
   const cv = useRef<HTMLCanvasElement>(null);
+  const over = useRef<HTMLCanvasElement>(null); // the hovered cell's outline, so that hovering does not redraw everything
   const [cam, setCam] = useState<Camera | null>(null);
   const [hover, setHover] = useState<{ n: Node; x: number; y: number } | null>(null);
   const [proposal, setProposal] = useState<Proposal | null>(null);
@@ -384,6 +369,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     return i >= 0 ? steps[i] : null;
   };
   const grains = useRef(new Map<string, Grain | "loading">()); // by "table|step"
+  const making = useRef<Promise<void>>(Promise.resolve());
   const grainOf = (t: string): Grain | null => {
     const step = rankColour ? stepFor(t) : null;
     const g = step ? grains.current.get(`${t}|${step}`) : undefined;
@@ -432,7 +418,12 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       grains.current.set(key, "loading");
       api
         .countsGrain(t.name, step)
-        .then((g) => grains.current.set(key, makeGrain(g)))
+        .then((g) => {
+          // one picture at a time, with room for the browser in between: they tend to arrive together
+          const made = making.current.then(() => new Promise<void>((done) => setTimeout(done))).then(() => void grains.current.set(key, makeGrain(g)));
+          making.current = made.catch(() => {});
+          return made;
+        })
         .catch(() => grains.current.delete(key))
         .finally(() => setTick((x) => x + 1));
     }
@@ -688,6 +679,19 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     return out;
   };
 
+  // Everything the picture depends on, besides the hovered cell: walked and drawn again only when one changes.
+  const drawn = [L, cam, size, plan, days, tables, table, day, pick, look, paint, grainLevel, showFindings, marksByDay, dayByKey, dayRank, blend, tick];
+  const view = useMemo(() => {
+    const need = { hours: new Set<string>(), fine: [] as [string, string, number][] };
+    return { nodes: walk(need), need };
+  }, drawn); // eslint-disable-line react-hooks/exhaustive-deps
+  // the labels' web font may arrive after the first picture
+  useEffect(() => {
+    const on = () => setTick((x) => x + 1);
+    document.fonts.addEventListener("loadingdone", on);
+    return () => document.fonts.removeEventListener("loadingdone", on);
+  }, []);
+
   // ---------------------------------------------------------------- draw (map look)
   /** The short name of a cell, written inside it once it has room. */
   const cellName = (n: Node, long: boolean): string => {
@@ -751,8 +755,8 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
           ctx.imageSmoothingQuality = "low";
           if (n.kind === "hour") {
             const h = n.hour!;
-            ctx.drawImage(pic, 1 + (h % 4) * (gr.c + 1), 1 + Math.floor(h / 4) * (gr.r + 1), gr.c, gr.r, s.x, s.y, s.w, s.h);
-          } else ctx.drawImage(pic, s.x, s.y, s.w, s.h);
+            ctx.drawImage(gr.atlas, pic.x + 1 + (h % 4) * (gr.c + 1), pic.y + 1 + Math.floor(h / 4) * (gr.r + 1), gr.c, gr.r, s.x, s.y, s.w, s.h);
+          } else ctx.drawImage(gr.atlas, pic.x, pic.y, pic.w, pic.h, s.x, s.y, s.w, s.h);
           fill = "";
         } else if (rankColour) {
           const u = rankOf(n);
@@ -844,8 +848,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       ctx.stroke();
       ctx.setLineDash([]);
     }
-    const need = { hours: new Set<string>(), fine: [] as [string, string, number][] };
-    const nodes = walk(need);
+    const { nodes, need } = view;
     // per (table, day): the findings on it, to outline the day or table cell and the hours they cover
     const marksOf = (n: Node) => (marksByDay.get(n.d.key) ?? []).filter((m) => !n.t || m.f.table === n.t);
     const outline = (s: Box, ms: Mark[]) => {
@@ -937,12 +940,6 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       ctx.lineWidth = 2;
       ctx.strokeRect(s.x - 2, s.y - 2, s.w + 4, s.h + 4);
     }
-    if (hover) {
-      const s = toScreen(hover.n.b);
-      ctx.strokeStyle = "rgba(255,255,255,0.6)";
-      ctx.lineWidth = 1;
-      ctx.strokeRect(s.x - 0.5, s.y - 0.5, s.w + 1, s.h + 1);
-    }
     // fetch what the view needs (a few at a time)
     for (const t of need.hours) {
       if (hours.current.has(t)) continue;
@@ -951,7 +948,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
         .counts(t, "hour")
         .then((c) => {
           const idx = new Map<string, number>();
-          c.starts.forEach((s, i) => idx.set(hourKey(s, c.tz), i));
+          hourKeys(c.starts, c.tz).forEach((k, i) => idx.set(k, i));
           hours.current.set(t, { c, idx, strays: new Map(c.strays.map((x) => [hourKey(x.start, c.tz), x.n])) });
         })
         .catch(() => hours.current.delete(t))
@@ -965,13 +962,24 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
         .catch(() => fine.current.delete(fineKey(t, k, s)))
         .finally(() => setTick((x) => x + 1));
     }
-  });
+  }, drawn); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const c = over.current;
+    const ctx = c && size.w ? prepare(c, size.w, size.h) : null;
+    if (!ctx) return;
+    ctx.clearRect(0, 0, size.w, size.h);
+    if (!hover) return;
+    const s = toScreen(hover.n.b);
+    ctx.strokeStyle = "rgba(255,255,255,0.6)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(s.x - 0.5, s.y - 0.5, s.w + 1, s.h + 1);
+  }, [hover, cam, size]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------------------------------------------------------------- interaction
   /** The deepest cell under the pointer. */
   const hitAt = (px: number, py: number): Node | null => {
     let hit: Node | null = null;
-    for (const n of walk()) if (px >= n.s.x && py >= n.s.y && px < n.s.x + n.s.w && py < n.s.y + n.s.h) hit = n;
+    for (const n of view.nodes) if (px >= n.s.x && py >= n.s.y && px < n.s.x + n.s.w && py < n.s.y + n.s.h) hit = n;
     return hit && (hit.kind !== "day" || hit.d.inData) ? hit : null;
   };
 
@@ -1027,7 +1035,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     fly(cam, bound(fit(box, size.w, size.h, 0.85)), setCam, map ? 550 : undefined);
   };
   /** The hour cell a finer cell sits in (or the hour itself). */
-  const toWorldHour = (n: Node): Box => walk().find((m) => m.kind === "hour" && m.d === n.d && m.t === n.t && m.hour === n.hour)?.b ?? n.b;
+  const toWorldHour = (n: Node): Box => view.nodes.find((m) => m.kind === "hour" && m.d === n.d && m.t === n.t && m.hour === n.hour)?.b ?? n.b;
   useEffect(() => {
     const c = cv.current;
     if (!c) return;
@@ -1097,7 +1105,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   let crumb = "";
   let cellsAre = "";
   if (map && cam && L && plan && size.w) {
-    const nodes = walk();
+    const { nodes } = view;
     const fines = nodes.filter((n) => n.kind === "fine");
     const shown = (table ? [table] : tables.map((t) => t.name)).map(grainOf).filter((g): g is Grain => !!g);
     if (shown.length) {
@@ -1133,6 +1141,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     <div className={`page-canvas${map ? " map" : ""}`}>
       <div className="canvas-wrap" ref={setWrap}>
         <canvas ref={cv} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => setHover(null)} onDoubleClick={onDouble} />
+        <canvas ref={over} className="over" />
         {!plan || !Object.keys(days).length ? <div className="canvas-note">Counting rows per day…</div> : null}
         {hover ? <Tip n={hover.n} x={hover.x} y={hover.y} w={size.w} tables={tables.map((t) => t.name)} dayVal={dayVal} value={value} rank={rankFor(hover.n)} /> : null}
         {map && crumb ? (

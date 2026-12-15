@@ -1032,6 +1032,7 @@ class Scan:
     def __init__(self, path: Path):
         self.path = path
         self.lock = threading.Lock()
+        self.save_lock = threading.Lock()
         self.thread: threading.Thread | None = None
         self.state: dict[str, Any] = {"state": "idle", "done": 0, "total": 0, "current": None, "findings": [],
                                       "started": None, "finished": None, "error": None, "generation": None, "tz": None}
@@ -1061,14 +1062,15 @@ class Scan:
             return s
 
     def _save(self) -> None:
-        with self.lock:
-            data = {k: self.state[k] for k in ("findings", "started", "finished", "generation", "tz")}
-            data["dismissed"] = dict(sorted(self.dismissed.items()))
-            data["links"] = dict(sorted(self.links.items()))
-            data["solo"] = sorted(self.solo)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data))
-        tmp.replace(self.path)
+        with self.save_lock:  # one writer at a time: a decision can arrive just as the scan ends
+            with self.lock:
+                data = {k: self.state[k] for k in ("findings", "started", "finished", "generation", "tz")}
+                data["dismissed"] = dict(sorted(self.dismissed.items()))
+                data["links"] = dict(sorted(self.links.items()))
+                data["solo"] = sorted(self.solo)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data))
+            tmp.replace(self.path)
 
     def dismiss(self, fid: str, on: bool = True, *, comment: str = "", by: str = "local") -> dict[str, Any] | None:
         """Record (or withdraw) the decision that a finding is ordinary: who, when and why."""
