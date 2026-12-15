@@ -8,6 +8,10 @@
   atelier    a small workshop's bookings: 12k rows. Rules on values: keys, order, formats, digits
   freight    parcel logistics: 1.8M rows, a year. Relationships between columns and tables
   stream     app events: ~25M rows, five years. Time, volume and cardinality
+  inventory  daily stock snapshots and a price history (valid_from/valid_to): 0.7M rows, 11 months
+  meters     smart meter readings on a 15-minute grid: 2.8M rows, a year
+  registry   suppliers and contracts uploaded from Excel by hand: 22k rows, 11 months
+  tenants    a SaaS platform's events from 400 unequal tenants, with event and ingest time: 2.7M rows, 9 months
 
 The warehouse dataset (this module) writes
   data/warehouse/raw/<table>.parquet     the incoming feed, anomalies included (ETL input)
@@ -573,13 +577,14 @@ def generate(out: Path, seed: int = 7, scale: float = 1.0) -> dict[str, Any]:
             "anomalies": len(truth.anomalies)}
 
 
-DATASETS = ("warehouse", "atelier", "freight", "stream")
+DATASETS = ("warehouse", "atelier", "freight", "stream", "inventory", "meters", "registry", "tenants")
 
 
 def generators() -> dict[str, Any]:
-    from . import atelier, freight, stream
+    from . import atelier, freight, inventory, meters, registry, stream, tenants
 
-    return {"warehouse": generate, "atelier": atelier.generate, "freight": freight.generate, "stream": stream.generate}
+    return {"warehouse": generate, "atelier": atelier.generate, "freight": freight.generate, "stream": stream.generate,
+            "inventory": inventory.generate, "meters": meters.generate, "registry": registry.generate, "tenants": tenants.generate}
 
 
 def migrate_flat(root: Path) -> None:
@@ -603,7 +608,7 @@ def main() -> None:
     ap.add_argument("--out", default="data", type=Path, help="the folder that holds one directory per dataset")
     ap.add_argument("--dataset", default="all", help=f"one of {', '.join(DATASETS)}, a comma-separated list, or all")
     ap.add_argument("--seed", default=None, type=int, help="default: each dataset's own")
-    ap.add_argument("--scale", default=1.0, type=float, help="row volume factor (stream and freight; e.g. 0.1 for a quick run)")
+    ap.add_argument("--scale", default=1.0, type=float, help="row volume factor (stream, freight, inventory, meters, tenants; e.g. 0.1 for a quick run)")
     args = ap.parse_args()
     names = list(DATASETS) if args.dataset == "all" else [n.strip() for n in args.dataset.split(",")]
     gens = generators()
