@@ -1,6 +1,7 @@
 // Value Shapes: every value of a column reduced to its shape (A capitals, a lower case, 9 digits), one river per
-// column, one stacked bar per period (day, week or month, from the data's span). Usual shapes in calm slate,
-// rare ones in hot colours (one hue per shape), nulls as dark gaps on top. Click a bar to read that period,
+// column, one stacked bar per period (day, week or month, from the data's span). The river shows true shares and
+// stays quiet: usual shapes in dark slate, nulls as darker gaps on top. Rare shapes have a lane of their own above
+// it, in hot colours (one hue per shape) and on a log scale, so a single value shows too. Click a bar to read that period,
 // see the scan's format-shape findings on it, and propose an anomaly.
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -14,13 +15,17 @@ import { fmtDay } from "./time";
 
 const LW = 200; // label column, px
 const TH = 24; // table header row
-const RH = 30; // river height
-const RG = 8; // gap above a river (finding ticks live here)
+const LH = 14; // the lane of rare shapes, above the river
+const RH = 18; // river height
+const CH = LH + RH; // a column: lane and river
+const RG = 6; // gap above a column (finding ticks live here)
+const RARE_W = 3; // px a rare bar is wide at least
+const MONO = "10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 const BG = "#0f1114";
 const NULL = "#050607";
 const SLATE = ["#7d8a9c", "#5d6b7e", "#9aa6b6", "#4a5566", "#b4bfcc", "#3d4654"];
 const HOT = ["#ff5252", "#ffab40", "#ffe040", "#ff4fa3", "#d46bff", "#40c4ff", "#69f0ae", "#ff7a45"];
-const QUIET = "#2b3038";
+const QUIET = ["#39414d", "#282e37", "#48515f", "#1f242b", "#556070", "#30363f"]; // SLATE, stepped back
 
 interface Col {
   c: ShapeColumn;
@@ -28,6 +33,8 @@ interface Col {
   counts: Float64Array[]; // per shape, per period
   nonnull: Float64Array;
   color: string[]; // per shape
+  quiet: string[]; // the same, with the usual shapes stepped back
+  rareAt: Float64Array; // values in a rare shape, per period
   rare: boolean; // has a rare shape anywhere
   order: number[]; // drawing order: usual by size, then rare
 }
@@ -45,10 +52,20 @@ function prepCols(p: ShapeProfile): Col[] {
     let u = 0;
     let r = 0;
     const color = c.shapes.map((s) => (s.usual ? SLATE[u++ % SLATE.length] : HOT[r++ % HOT.length]));
+    u = 0;
+    const quiet = c.shapes.map((s, i) => (s.usual ? QUIET[u++ % QUIET.length] : color[i]));
+    const rareAt = new Float64Array(n);
+    c.shapes.forEach((s, j) => s.usual || counts[j].forEach((k, i) => (rareAt[i] += k)));
     const idx = c.shapes.map((_, i) => i);
     const order = [...idx.filter((i) => c.shapes[i].usual), ...idx.filter((i) => !c.shapes[i].usual)];
-    return { c, id: `${c.table}.${c.column}`, counts, nonnull, color, rare: c.shapes.some((s) => !s.usual), order };
+    return { c, id: `${c.table}.${c.column}`, counts, nonnull, color, quiet, rareAt, rare: c.shapes.some((s) => !s.usual), order };
   });
+}
+
+/** A value as written in a lane: short, and with quotes where its spaces would not show. */
+function written(v: string): string {
+  const t = v.length > 24 ? `${v.slice(0, 23)}…` : v;
+  return v === "" || v !== v.trim() || /\s\s/.test(v) ? `“${t}”` : t;
 }
 
 type Row = { kind: "table"; table: string; y: number } | { kind: "col"; col: Col; y: number };
@@ -73,7 +90,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
   const cv = useRef<HTMLCanvasElement>(null);
   const [view, setView] = useState<{ x0: number; x1: number; y: number } | null>(null);
   const [hover, setHover] = useState<{ col: Col; i: number; x: number; y: number } | null>(null);
-  const [surprises, setSurprises] = useState(false);
+  const [bright, setBright] = useState(false);
   const [onlyRare, setOnlyRare] = useState(() => localStorage.getItem("sh.shapes.onlyRare") === "1");
   const [proposal, setProposal] = useState<Proposal | null>(null);
   useEffect(() => localStorage.setItem("sh.shapes.onlyRare", onlyRare ? "1" : "0"), [onlyRare]);
@@ -85,6 +102,9 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
   const tz = prof?.tz ?? "UTC";
   const n = prof?.starts.length ?? 0;
   const cols = useMemo(() => (prof ? prepCols(prof) : []), [prof]);
+  // one scale for every lane, so that bursts compare between columns
+  const most = useMemo(() => cols.reduce((m, c) => c.rareAt.reduce((a, b) => Math.max(a, b), m), 1), [cols]);
+  const colorOf = (col: Col, j: number) => (bright ? col.color : col.quiet)[j];
   const marks = useMemo(() => toMarks((scan?.findings ?? []).filter(fitsShapes), anomalies), [scan, anomalies]);
   const marksOf = (col: Col) => marks.filter((m) => m.f.table === col.c.table && m.f.column === col.c.column);
   const flagged = useMemo(() => new Set(marks.map((m) => `${m.f.table}.${m.f.column}`)), [marks]);
@@ -101,7 +121,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
         last = col.c.table;
       }
       out.push({ kind: "col", col, y: y + RG });
-      y += RG + RH;
+      y += RG + CH;
     }
     return { list: out, h: y + 12 };
   }, [cols, onlyRare, flagged, table, column]);
@@ -130,7 +150,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     shown.current = k;
     const r = rows.list.find((x) => x.kind === "col" && x.col === sel.col);
     let { x0, x1, y } = view;
-    if (r && (r.y < y || r.y + RH > y + size.h)) y = Math.max(0, r.y - size.h / 3);
+    if (r && (r.y < y || r.y + CH > y + size.h)) y = Math.max(0, r.y - size.h / 3);
     if (sel.i >= 0 && (sel.i < x0 || sel.i >= x1)) {
       const w = x1 - x0;
       x0 = Math.max(0, Math.min(n - w, sel.i - w / 2));
@@ -144,6 +164,61 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
   const iOf = (px: number) => (view ? view.x0 + ((px - LW) / plotW) * (view.x1 - view.x0) : 0);
 
   // ---------------------------------------------------------------- draw
+  /**
+   * The rare shapes of a column: a bar per period, as high as the log of their number, split among the shapes.
+   * The biggest one in view has its value written beside it, or on the river where the lane is taken.
+   */
+  const drawLane = (ctx: CanvasRenderingContext2D, col: Col, y: number, i0: number, i1: number, bw: number, gap: number) => {
+    const base = y + LH - 3; // clear of the river
+    ctx.fillStyle = "rgba(255,255,255,0.1)";
+    ctx.fillRect(LW, base, plotW, 1);
+    const w = Math.max(RARE_W, bw - gap);
+    const left = (i: number) => xOf(i) - Math.max(0, (w - bw + gap) / 2);
+    let top = -1;
+    for (let i = i0; i < i1; i++) {
+      const k = col.rareAt[i];
+      if (!k) continue;
+      if (top < 0 || k > col.rareAt[top]) top = i;
+      const h = Math.max(3, (Math.log1p(k) / Math.log1p(most)) * (LH - 3));
+      const here = col.order.filter((s) => !col.c.shapes[s].usual && col.counts[s][i]).sort((a, b) => col.counts[b][i] - col.counts[a][i]);
+      const sum = here.reduce((a, s) => a + Math.log1p(col.counts[s][i]), 0);
+      let yy = base;
+      for (const s of here) {
+        const part = (Math.log1p(col.counts[s][i]) / sum) * h;
+        ctx.fillStyle = col.color[s];
+        ctx.fillRect(left(i), yy - part, w, part);
+        yy -= part;
+      }
+    }
+    if (top < 0) return;
+    const s = col.order.filter((j) => !col.c.shapes[j].usual).reduce((a, j) => (col.counts[j][top] > col.counts[a][top] ? j : a));
+    const shape = col.c.shapes[s];
+    const text = `${written(shape.cells.find((c) => c[0] === top)?.[2] ?? shape.example)} ×${fmtNum(col.counts[s][top])}`;
+    ctx.font = MONO;
+    const tw = ctx.measureText(text).width + 6;
+    const x = left(top);
+    const free = (a: number) => {
+      if (a < LW || a + tw > LW + plotW) return false;
+      for (let i = Math.max(i0, Math.floor(iOf(a))); i < Math.min(i1, iOf(a + tw)); i++) if (i !== top && col.rareAt[i]) return false;
+      return true;
+    };
+    // beside the bar, or beside the burst it is part of (periods at most one apart), unless that is far off
+    let a = top;
+    let b = top;
+    while (a > i0 && (col.rareAt[a - 1] || (a - 2 >= i0 && col.rareAt[a - 2]))) a--;
+    while (b < i1 - 1 && (col.rareAt[b + 1] || (b + 2 < i1 && col.rareAt[b + 2]))) b++;
+    const near = (px: number) => Math.abs(px - x) < 80;
+    const at = [x + w + 2, x - tw - 2, ...[left(b) + w + 2].filter(near), ...[left(a) - 2].filter(near).map((px) => px - tw)].find(free);
+    const tx = at ?? Math.max(LW, Math.min(LW + plotW - tw, x));
+    const ty = at === undefined ? y + LH + RH / 2 : y + LH / 2;
+    if (at === undefined) {
+      ctx.fillStyle = "rgba(15,17,20,0.85)";
+      ctx.fillRect(tx, ty - 7, tw, 14);
+    }
+    ctx.fillStyle = col.color[s];
+    ctx.textAlign = "left";
+    ctx.fillText(text, tx + 3, ty + 0.5);
+  };
   useEffect(() => {
     const c = cv.current;
     if (!c || !prof || !view || !size.w) return;
@@ -156,17 +231,26 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     const bw = plotW / (view.x1 - view.x0);
     const gap = bw > 4 ? 1 : 0;
     ctx.textBaseline = "middle";
+    // zoomed in, the first period in view starts left of the plot: nothing of it may reach the names
+    const inPlot = (draw: () => void) => {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(LW, 0, size.w - LW, size.h);
+      ctx.clip();
+      draw();
+      ctx.restore();
+    };
     // month ticks
     ctx.fillStyle = "#2a2f36";
     for (let i = i0; i < i1; i++) {
       const lab = prof.labels[i];
       if (prof.grain === "day" ? lab.endsWith("-01") : prof.grain === "week" ? Number(lab.slice(8)) <= 7 && lab.slice(5, 7) === "01" : lab.slice(5, 7) === "01") {
-        ctx.fillRect(Math.round(xOf(i)), 0, 1, size.h);
+        if (xOf(i) >= LW) ctx.fillRect(Math.round(xOf(i)), 0, 1, size.h);
       }
     }
     for (const r of rows.list) {
       const y = r.y - view.y;
-      if (y > size.h || y + RH + RG < 0) continue;
+      if (y > size.h || y + CH + RG < 0) continue;
       if (r.kind === "table") {
         ctx.fillStyle = "#e8eaee";
         ctx.font = "600 12px system-ui, sans-serif";
@@ -180,47 +264,49 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
       ctx.fillStyle = isSel ? "#ffffff" : "#b5bcc7";
       ctx.font = `${isSel ? 600 : 400} 12px system-ui, sans-serif`;
       ctx.textAlign = "left";
-      ctx.fillText(col.c.column, 16, y + RH / 2 - 5);
+      ctx.fillText(col.c.column, 16, y + CH / 2 - 5);
       ctx.fillStyle = "#6c7480";
       ctx.font = "10px system-ui, sans-serif";
-      ctx.fillText(`${col.c.shapes.length} shapes · ${col.c.usual.length} usual${col.c.digits === "exact" ? " · fixed digits" : ""}`, 16, y + RH / 2 + 8);
-      for (let i = i0; i < i1; i++) {
-        const tot = col.c.rows[i];
-        if (!tot) continue;
-        const x = xOf(i);
-        const w = Math.max(1, bw - gap);
-        let yy = y + RH;
-        for (const s of col.order) {
-          const k = col.counts[s][i];
-          if (!k) continue;
-          const usual = col.c.shapes[s].usual;
-          const h = Math.max(usual ? 0 : 2, (k / tot) * RH);
-          ctx.fillStyle = surprises && usual ? QUIET : col.color[s];
-          ctx.fillRect(x, yy - h, w, h);
-          yy -= h;
+      ctx.fillText(`${col.c.shapes.length} shapes · ${col.c.usual.length} usual${col.c.digits === "exact" ? " · fixed digits" : ""}`, 16, y + CH / 2 + 8);
+      inPlot(() => {
+        for (let i = i0; i < i1; i++) {
+          const tot = col.c.rows[i];
+          if (!tot) continue;
+          const x = xOf(i);
+          const w = Math.max(1, bw - gap);
+          let yy = y + CH;
+          for (const s of col.order) {
+            const k = col.counts[s][i];
+            if (!k) continue;
+            const h = (k / tot) * RH;
+            ctx.fillStyle = colorOf(col, s);
+            ctx.fillRect(x, yy - h, w, h);
+            yy -= h;
+          }
+          if (yy > y + LH) {
+            ctx.fillStyle = NULL;
+            ctx.fillRect(x, y + LH, w, yy - y - LH);
+          }
         }
-        if (yy > y) {
-          ctx.fillStyle = NULL;
-          ctx.fillRect(x, y, w, yy - y);
+        if (col.rare) drawLane(ctx, col, y, i0, i1, bw, gap);
+        // findings: a bar above the river over the finding's periods, in its status colour
+        for (const m of marksOf(col)) {
+          const a = periodOf(prof, m.f.start);
+          const b = periodOf(prof, m.f.end - 1);
+          ctx.fillStyle = m.color;
+          ctx.fillRect(xOf(a), y - RG + 1, Math.max(3, xOf(b + 1) - xOf(a) - gap), 4);
         }
-      }
-      // findings: a bar above the river over the finding's periods, in its status colour
-      for (const m of marksOf(col)) {
-        const a = periodOf(prof, m.f.start);
-        const b = periodOf(prof, m.f.end - 1);
-        ctx.fillStyle = m.color;
-        ctx.fillRect(xOf(a), y - RG + 2, Math.max(3, xOf(b + 1) - xOf(a) - gap), 4);
-      }
-      if (isSel && sel.i >= 0) {
-        ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(xOf(sel.i) - 1, y - 1, Math.max(2, bw - gap) + 2, RH + 2);
-      }
-      if (hover?.col === col) {
-        ctx.strokeStyle = "rgba(255,255,255,0.5)";
-        ctx.lineWidth = 1;
-        ctx.strokeRect(xOf(hover.i) - 0.5, y - 0.5, Math.max(1, bw - gap) + 1, RH + 1);
-      }
+        if (isSel && sel.i >= 0) {
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(xOf(sel.i) - 1, y - 1, Math.max(2, bw - gap) + 2, CH + 2);
+        }
+        if (hover?.col === col) {
+          ctx.strokeStyle = "rgba(255,255,255,0.5)";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(xOf(hover.i) - 0.5, y - 0.5, Math.max(1, bw - gap) + 1, CH + 1);
+        }
+      });
     }
     // date axis labels at the top edge
     ctx.fillStyle = "rgba(15,17,20,0.85)";
@@ -229,14 +315,16 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     ctx.font = "10px system-ui, sans-serif";
     ctx.textAlign = "left";
     const every = Math.max(1, Math.ceil(70 / bw));
-    for (let i = i0; i < i1; i++) if (i % every === 0) ctx.fillText(prof.labels[i], xOf(i) + 2, 8);
+    inPlot(() => {
+      for (let i = i0; i < i1; i++) if (i % every === 0) ctx.fillText(prof.labels[i], xOf(i) + 2, 8);
+    });
   });
 
   // ---------------------------------------------------------------- interaction
   const hit = (px: number, py: number): { col: Col; i: number } | null => {
     if (!view || !prof || px < LW) return null;
     const y = py + view.y;
-    const r = rows.list.find((x) => x.kind === "col" && y >= x.y - RG && y < x.y + RH);
+    const r = rows.list.find((x) => x.kind === "col" && y >= x.y - RG && y < x.y + CH);
     if (!r || r.kind !== "col") return null;
     const i = Math.floor(iOf(px));
     return i >= 0 && i < n ? { col: r.col, i } : null;
@@ -351,8 +439,8 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
       </div>
       <aside className="side">
         <div className="side-row">
-          <label className="check">
-            <input type="checkbox" checked={surprises} onChange={(e) => setSurprises(e.target.checked)} /> only surprises
+          <label className="check" title="Draw the usual shapes in lighter tones, to tell them apart">
+            <input type="checkbox" checked={bright} onChange={(e) => setBright(e.target.checked)} /> bright rivers
           </label>
           <label className="check" title="Hide columns that never had a rare shape or a finding">
             <input type="checkbox" checked={onlyRare} onChange={(e) => setOnlyRare(e.target.checked)} /> only columns with rare shapes
@@ -362,8 +450,8 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
           Each value is reduced to its shape: <b>A</b> for a run of capitals, <b>a</b> for lower case, <b>9</b> for digits (each run of digits is one 9, unless the column has a fixed layout).
           One bar per {prof?.grain ?? "day"}
           {prof ? ` (decided from the data's span)` : ""}. Usual shapes (≥ {fmtPct(prof?.usual_share ?? 0.05)} of the column's values, or seen on at least half of its days) in{" "}
-          <span className="dot" style={{ background: SLATE[0] }} /> slate, rare ones in hot colours <span className="dot" style={{ background: HOT[0] }} />
-          <span className="dot" style={{ background: HOT[1] }} />, nulls as dark gaps. A bar above a river marks a scan finding on format shapes, in its status colour. Scroll for more columns, Ctrl+scroll or pinch to zoom time,
+          <span className="dot" style={{ background: (bright ? SLATE : QUIET)[0] }} /> slate, rare ones in hot colours <span className="dot" style={{ background: HOT[0] }} />
+          <span className="dot" style={{ background: HOT[1] }} />, nulls as dark gaps. Rare shapes also have the lane above their river, on a log scale shared by all columns: a single value shows, and 10× as many is a fixed step higher. The biggest one in view has an example beside it, with how many there were. A bar above a lane marks a scan finding on format shapes, in its status colour. Scroll for more columns, Ctrl+scroll or pinch to zoom time,
           drag to pan, click a bar to read it.
         </p>
         {sel && prof ? (
