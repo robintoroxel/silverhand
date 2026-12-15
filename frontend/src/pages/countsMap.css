@@ -167,3 +167,68 @@
 .map-seg.three {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
+.map-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 13px;
+}
+.map-keys i,
+.map-events i {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 11px;
+  height: 11px;
+  margin-right: 3px;
+}
+.map-keys i:not(.rim) {
+  border-radius: 1px;
+}
+.map-keys i.rim {
+  border: 1.5px solid #fff;
+  box-shadow: 0 0 6px 1px #ff8a3c;
+}
+.map-events {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.map-events h4 {
+  margin: 0 0 4px;
+}
+.map-events button {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+.map-events button:hover,
+.map-events button[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.1);
+}
+.map-events i {
+  flex: none;
+  border: 2.5px solid;
+}
+.map-events span {
+  min-width: 0;
+}
+.map-events small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.map-events .more {
+  color: var(--muted);
+}
