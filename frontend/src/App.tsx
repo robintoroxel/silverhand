@@ -9,7 +9,7 @@ import { useScan } from "./scan";
 import { findingStatus } from "./shared/findings";
 import { anomalyHash, findingHash, groupHash, navigate, parseRange } from "./links";
 
-const VERSION = "0.3.0";
+const VERSION = "0.3.1";
 
 function useHash() {
   const [hash, setHash] = useState(window.location.hash || "#/counts");

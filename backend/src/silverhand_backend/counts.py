@@ -65,6 +65,16 @@ def _grid(t: TableInfo, grain: str, tz: str, now: pd.Timestamp) -> tuple[pd.Date
     return starts[keep], ends[keep]
 
 
+def holds_until(t: TableInfo, grain: str, tz: str, now: pd.Timestamp | None = None) -> float | None:
+    """Until when (ms) count_cells stays what it is: the end of the running day or hour while the data reaches
+    into it (that cell appears once it has ended), for good (None) when all of the data's cells have ended."""
+    now = (now if now is not None else pd.Timestamp.now(tz="UTC")).tz_convert(tz)
+    hi = pd.Timestamp(t.x_max, unit="ms", tz="UTC").tz_convert(tz)
+    cell = (lambda x: x.normalize()) if grain == "day" else (lambda x: x.floor("h", ambiguous=True, nonexistent="shift_forward"))
+    step = pd.DateOffset(days=1) if grain == "day" else pd.Timedelta(hours=1)
+    return None if cell(hi) + step <= now else (cell(now) + step).value / 1e6
+
+
 def stray_cells(store: Store, t: TableInfo, grain: str, tz: str) -> list[dict[str, Any]]:
     """Rows outside the table's span (placeholder timestamps such as 1970-01-01), per local day or hour.
     Nothing is usual there, so they are not on the zero-filled grid: each cell carries its rows only."""

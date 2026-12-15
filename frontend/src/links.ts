@@ -3,6 +3,7 @@
 // finding is gone (other data, other settings) can still open that stretch on Daily Counts.
 
 import type { Finding } from "./api";
+import { dateFormat } from "./format";
 
 export interface FindingRef {
   id: string;
@@ -32,7 +33,7 @@ export const groupHash = (key: string) => `#/manage?${new URLSearchParams({ grou
 export const anomalyHash = (id: string) => `#/manage?${new URLSearchParams({ anomaly: id })}`;
 
 /** The local calendar day (YYYY-MM-DD) of a time in the reporting time zone. */
-export const dayOf = (ms: number, tz: string) => new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
+export const dayOf = (ms: number, tz: string) => dateFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
 
 /** A day on Daily Counts: `table` fills every day with one table; `pick` picks a table inside the day with every table shown. */
 export function countsHash(o: { table?: string | null; day?: string | null; pick?: string | null; finding?: string | null }): string {
@@ -93,7 +94,7 @@ export function pageHash(f: Finding, page: ViewPage, tz: string): string {
 }
 
 /** The local hour (0–23) of a time in the reporting time zone. */
-export const hourOf = (ms: number, tz: string) => Number(new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", hourCycle: "h23" }).format(new Date(ms)));
+export const hourOf = (ms: number, tz: string) => Number(dateFormat("en-GB", { timeZone: tz, hour: "2-digit", hourCycle: "h23" }).format(new Date(ms)));
 
 /** Go to a hash; `replace` swaps the current history entry (stepping with ↑/↓, switching a view) instead of adding one. */
 export function navigate(hash: string, replace = false): void {
