@@ -31,16 +31,9 @@ const YHEAD = 18;
 const YGAP = 30;
 const HOUR_MIN = 96; // px a day (or a table's cell in a day) needs before it shows hours
 const FINE_MIN = 64; // px an hour cell needs before it shows finer cells
-const NEST_MIN = 8; // px a day needs before "All tables" nests one cell per table in it (tables show from the first view)
-const NUM_MIN = 60; // px a nested day needs for its number above the tables
 const BREAK = 18; // world units between stray months (placeholder timestamps) and the rest, with a line across
-const TABLE_LABEL = 34; // px a table's cell needs for its name
 const FINE_GRID: Record<number, [number, number]> = { 15: [2, 2], 5: [4, 3], 1: [10, 6] };
 
-const BG = "#0f1114";
-const EMPTY = "#1b1f24"; // a cell with no rows where none are expected
-const OUT = "#14161a"; // a day outside the data
-const OPEN = "#121418"; // behind the children of a cell that is opened up
 
 // ------------------------------------------------------------------ the map look
 // The whole canvas is the picture: every cell coloured by its rank among the cells of its level (so the whole
@@ -85,7 +78,7 @@ const GRAIN_HOUR = 40; // px an hour needs before it becomes a cell of its own (
 const GRAIN_FINE = 10; // px a finer cell needs before it becomes a cell of its own (smaller: part of its hour's picture)
 
 /**
- * The finest grain of a table, for the map look: rows per cell of every day of its span, ranked among all of
+ * The finest grain of a table: rows per cell of every day of its span, ranked among all of
  * them. A day is drawn as one small picture, a pixel per cell: its 24 hours as 4 × 6 blocks with a pixel of gap
  * around each, every hour a block of its finer cells (an hour-only table: a 4 × 4 block of one colour).
  */
@@ -197,10 +190,8 @@ function grainPic(gr: Grain, k: string): { x: number; y: number; w: number; h: n
   return { x: (i % gr.across) * w, y: Math.floor(i / gr.across) * h, w, h };
 }
 
-type Look = "classic" | "map";
 type GrainLevel = "finest" | "coarser" | "days";
 const GRAIN_KEY = "silverhand.counts.grain";
-const LOOK_KEY = "silverhand.counts.look";
 const DAY_MULTIPLE_KEY = "silverhand.counts.dayMultiple";
 const HOUR_MULTIPLE_KEY = "silverhand.counts.hourMultiple";
 /** A spike multiple, remembered in the browser. Moving its slider is a transition: the thumb never waits for the canvas. */
@@ -337,12 +328,11 @@ function hourBox(b: Box, h: number): Box {
   return { x: b.x + p + (h % 4) * (w + g), y: b.y + p + Math.floor(h / 4) * (hh + g), w, h: hh };
 }
 
-function fineBox(b: Box, j: number, step: number, gap = 0.012): Box {
+function fineBox(b: Box, j: number, step: number): Box {
   const [c, r] = FINE_GRID[step];
-  const g = b.w * gap;
-  const w = (b.w - (c - 1) * g) / c;
-  const h = (b.h - (r - 1) * g) / r;
-  return { x: b.x + (j % c) * (w + g), y: b.y + Math.floor(j / c) * (h + g), w, h };
+  const w = b.w / c;
+  const h = b.h / r;
+  return { x: b.x + (j % c) * w, y: b.y + Math.floor(j / c) * h, w, h };
 }
 
 // ------------------------------------------------------------------ data per table
@@ -405,20 +395,13 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   const [cam, setCam] = useState<Camera | null>(null);
   const [hover, setHover] = useState<{ n: Node; x: number; y: number } | null>(null);
   const [proposal, setProposal] = useState<Proposal | null>(null);
-  const [look, setLookState] = useState<Look>(() => (localStorage.getItem(LOOK_KEY) === "map" ? "map" : "classic"));
-  const setLook = (l: Look) => {
-    localStorage.setItem(LOOK_KEY, l);
-    setLookState(l);
-    setCam(null); // refit to the new canvas
-  };
-  const map = look === "map";
-  /** map look: colour by rank among the level's cells ("rows") or by rows ÷ usual, as the classic look does */
+  /** colour by rank among the level's cells ("rows") or by rows ÷ usual */
   const [paint, setPaint] = useState<"rows" | "usual">("rows");
   const [showFindings, setShowFindings] = useState(false);
   const [panelMin, setPanelMin] = useState(false);
-  const rankColour = map && paint === "rows";
+  const rankColour = paint === "rows";
   /**
-   * map look, rows colour: the grain drawn inside every day from the first view, per table: its finest cells,
+   * rows colour: the grain drawn inside every day from the first view, per table: its finest cells,
    * one level coarser (the default: orders 15 min instead of 5, an hour-only table its days), or days for all
    */
   const [grainLevel, setGrainLevelState] = useState<GrainLevel>(() => {
@@ -434,7 +417,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     const i = grainLevel === "days" ? -1 : steps.length - 1 - (grainLevel === "coarser" ? 1 : 0);
     return i >= 0 ? steps[i] : null;
   };
-  /** how many times usual makes a spike: of a day, and (map look, rows colour) of an hour */
+  /** how many times usual makes a spike: of a day, and (rows colour) of an hour */
   const [dayMultiple, setDayMultiple] = useMultiple(DAY_MULTIPLE_KEY, DAY_MULTIPLE);
   const [hourMultiple, setHourMultiple] = useMultiple(HOUR_MULTIPLE_KEY, HOUR_MULTIPLE);
   /** per table its count events for that multiple, in order and by day (runs of one kind never overlap) */
@@ -457,7 +440,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     const g = step ? grains.current.get(`${t}|${step}`) : undefined;
     return g && g !== "loading" ? g : null;
   };
-  const nestPx = map ? (rankColour ? GRAIN_NEST : MAP_NEST) : NEST_MIN;
+  const nestPx = rankColour ? GRAIN_NEST : MAP_NEST;
   const tz = plan?.tz ?? "UTC";
   const tables = useMemo(() => [...catalog.tables].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)), [catalog]);
   // "All tables": one row per database inside a day, tables in catalog order
@@ -520,8 +503,8 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   // first view: the whole span; a link to a day or finding flies there. The calendar can't be dragged out of
   // view: zoomed out it stays centred, zoomed in its edges stop at the canvas's edges.
   const PAD = 16;
-  // the map look's floating panel covers the left of the canvas: the calendar fits into the rest
-  const padL = map && !panelMin && size.w > 900 ? 372 : 0;
+  // the floating panel covers the left of the canvas: the calendar fits into the rest
+  const padL = !panelMin && size.w > 900 ? 372 : 0;
   const bound = (c: Camera): Camera => (L && size.w ? clampCam(c, L.bounds, { x: PAD + padL, y: PAD, w: size.w - 2 * PAD - padL, h: size.h - 2 * PAD }, size.w, size.h) : c);
   /** the whole span, in the part of the canvas the panel leaves free */
   const whole = (): Camera => {
@@ -549,7 +532,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     const vis = cam.s * D;
     if (vis > 40 && Math.abs((d.b.x - cam.cx) * cam.s) < size.w / 2 && Math.abs((d.b.y - cam.cy) * cam.s) < size.h / 2) return; // already in view
     const box = { x: d.month.x - D, y: d.month.top - HEAD, w: MW + 2 * D, h: MH + HEAD + D };
-    return fly(cam, bound(fit(box, size.w, size.h, 0.8)), setCam, map ? 550 : undefined);
+    return fly(cam, bound(fit(box, size.w, size.h, 0.8)), setCam, 550);
   }, [L, cam, size, day, target, table, tz, dayByKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------------------------------------------------------------- values
@@ -616,7 +599,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     return { n: fc.n[i], med: fc.median[i], v: fc.value[i] };
   };
 
-  // ---------------------------------------------------------------- ranks (map look)
+  // ---------------------------------------------------------------- ranks
   // Each table's cells are ranked against that table's cells of the same level: days among its days, hours among
   // its hours, finer cells (as rows per hour) among its hours. A day of "All tables" is the mean of its tables'
   // ranks, re-ranked among the days, so the blend spreads over the whole ramp too.
@@ -659,7 +642,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     return hourRank(th)(n.kind === "fine" ? x.n * (60 / n.step!) : x.n);
   };
 
-  // ---------------------------------------------------------------- far from usual (map look)
+  // ---------------------------------------------------------------- far from usual
   /** What is odd about each table's day: its count event, else a scan finding on its rows, else stray rows. */
   const oddDays = useMemo(() => {
     const m = new Map<string, Odd>(); // "table|day"
@@ -743,22 +726,14 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   // ---------------------------------------------------------------- the nesting
   const toScreen = (b: Box): Box => (cam && size.w ? { x: (b.x - cam.cx) * cam.s + size.w / 2, y: (b.y - cam.cy) * cam.s + size.h / 2, w: b.w * cam.s, h: b.h * cam.s } : b);
   const onScreen = (s: Box) => s.x + s.w >= 0 && s.y + s.h >= 0 && s.x <= size.w && s.y <= size.h;
-  /** A table's place inside a day: a row per database, equal cells, a band on top for the day's number. */
+  /** A table's place inside a day: a row per database, equal cells. */
   const tableBox = (b: Box, t: string): Box => {
     const [r, c] = grid.pos.get(t) ?? [0, 0];
     const p = b.w * 0.05;
-    const top = map ? p : b.h * 0.16; // the map look labels the day across it, faintly, instead of in a band
     const g = b.w * 0.025;
     const w = (b.w - 2 * p - (grid.cols - 1) * g) / grid.cols;
-    const h = (b.h - top - p - (grid.rows - 1) * g) / grid.rows;
-    return { x: b.x + p + c * (w + g), y: b.y + top + r * (h + g), w, h };
-  };
-  /** Room for a table cell's name on top once it is wide enough to read. */
-  const labelled = (s: Box) => s.w >= TABLE_LABEL;
-  const body = (b: Box, s: Box): Box => {
-    if (map || !labelled(s)) return b;
-    const band = Math.min(b.h * 0.18, 20 / (cam?.s ?? 1));
-    return { x: b.x, y: b.y + band, w: b.w, h: b.h - band };
+    const h = (b.h - 2 * p - (grid.rows - 1) * g) / grid.rows;
+    return { x: b.x + p + c * (w + g), y: b.y + p + r * (h + g), w, h };
   };
   /**
    * The cells in view, parents before children: day → (every table, when shown) → hour → finer cells. Each
@@ -811,7 +786,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
         if (!fc || fc === "loading") continue;
         hn.open = true;
         for (let j = 0; j < 60 / step; j++) {
-          const fb = fineBox(hb, j, step, map ? 0 : undefined);
+          const fb = fineBox(hb, j, step);
           out.push({ kind: "fine", d, t, b: fb, s: toScreen(fb), hour: h, slot: j, step });
         }
       }
@@ -830,7 +805,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
           if (!onScreen(ts)) continue;
           const tn: Node = { kind: "table", d, t: t.name, b: tb, s: ts };
           out.push(tn);
-          inner(t.name, d, body(tb, ts), tn);
+          inner(t.name, d, tb, tn);
         }
     }
     return out;
@@ -841,7 +816,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   const view = useMemo(() => {
     const need = { hours: new Set<string>(), fine: [] as [string, string, number][] };
     return { nodes: walk(need), need };
-  }, [L, cam, size, plan, days, tables, table, look, paint, grainLevel, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [L, cam, size, plan, days, tables, table, paint, grainLevel, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   // the labels' web font may arrive after the first picture
   useEffect(() => {
     const on = () => setTick((x) => x + 1);
@@ -849,7 +824,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     return () => document.fonts.removeEventListener("loadingdone", on);
   }, []);
 
-  // ---------------------------------------------------------------- draw (map look)
+  // ---------------------------------------------------------------- draw
   /** The short name of a cell, written inside it once it has room. */
   const cellName = (n: Node, long: boolean): string => {
     const [y, m, d] = parseDay(n.d.key);
@@ -1014,26 +989,9 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     if (!c || !L || !cam || !size.w) return;
     const ctx = prepare(c, size.w, size.h);
     if (!ctx) return;
-    ctx.fillStyle = map ? MAP_BG : BG;
+    ctx.fillStyle = MAP_BG;
     ctx.fillRect(0, 0, size.w, size.h);
     ctx.textBaseline = "middle";
-    // years and months (the map look labels them across their blocks instead)
-    if (!map) for (const y of L.years) {
-      const s = toScreen({ x: y.x, y: y.top, w: 4 * MW + 3 * MGAP, h: YHEAD });
-      if (!onScreen(s)) continue;
-      ctx.fillStyle = "#e8eaee";
-      ctx.font = `700 ${Math.min(40, Math.max(10, s.h * 0.8))}px system-ui, sans-serif`;
-      ctx.textAlign = "left";
-      ctx.fillText(String(y.y), s.x, s.y + s.h / 2);
-    }
-    if (!map) for (const m of L.months) {
-      const s = toScreen({ x: m.x, y: m.top - HEAD, w: MW, h: HEAD });
-      if (!onScreen(s) || s.w < 30) continue;
-      ctx.font = `600 ${Math.min(28, Math.max(9, s.h * 0.62))}px system-ui, sans-serif`;
-      ctx.textAlign = "left";
-      ctx.fillStyle = m.stray ? "#ffb74d" : "#aab0ba";
-      ctx.fillText(`${MONTHS[m.m]}${L.years.length && !m.stray ? "" : ` ${m.y}`}`, s.x, s.y + s.h * 0.45);
-    }
     // the line between stray months and the rest
     for (const br of L.breaks) {
       const a = toScreen({ x: br.x0, y: br.y, w: br.x1 - br.x0, h: 0 });
@@ -1062,91 +1020,12 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       ctx.lineWidth = Math.max(1.5, Math.min(4, s.w * 0.06));
       ctx.strokeRect(s.x + ctx.lineWidth / 2, s.y + ctx.lineWidth / 2, s.w - ctx.lineWidth, s.h - ctx.lineWidth);
     };
-    const eventDot = (s: Box, on: CountEvent | CountEvent[] | undefined) => {
-      const evs = on ? [on].flat() : [];
-      if (!evs.length || s.w <= 6) return;
-      ctx.fillStyle = evs.some((e) => e.kind === "gap") ? "#00e5ff" : "#ff9800";
-      const r = Math.max(1.5, Math.min(5, s.w * 0.08));
-      ctx.beginPath();
-      ctx.arc(s.x + s.w - r * 1.6, s.y + r * 1.6, r, 0, Math.PI * 2);
-      ctx.fill();
-    };
-    if (map) drawMap(ctx, nodes, outline, marksOf);
-    else for (const n of nodes) {
-      const s = n.s;
-      if (n.kind === "day" && !n.d.inData) {
-        ctx.fillStyle = OUT;
-        ctx.fillRect(s.x, s.y, s.w, s.h);
-        continue;
-      }
-      const x = value(n);
-      ctx.fillStyle = x === undefined || x === null ? (n.kind === "day" && !n.t ? EMPTY : OUT) : x.v == null ? EMPTY : countCss(x.v);
-      ctx.fillRect(s.x, s.y, s.w, s.h);
-      if (n.open) {
-        // its children carry the colour; keep a thin rim of its own so the parent still reads
-        const r = Math.max(2, Math.min(6, s.w * 0.02));
-        ctx.fillStyle = OPEN;
-        ctx.fillRect(s.x + r, s.y + r, s.w - 2 * r, s.h - 2 * r);
-      }
-      const nested = n.kind === "day" && !n.t && s.w >= NEST_MIN;
-      if (n.kind === "day") {
-        if (nested) {
-          // the tables carry their own outlines and dots; the day keeps a dim frame and its number
-          ctx.fillStyle = "rgba(0,0,0,0.45)";
-          ctx.fillRect(s.x, s.y, s.w, s.h);
-        } else {
-          eventDot(s, (n.t ? [n.t] : tables.map((t) => t.name)).flatMap((t) => events.get(t)?.byDay.get(n.d.key) ?? []));
-          outline(s, marksOf(n));
-        }
-        if (nested ? s.w >= NUM_MIN : s.w > 22 && s.w < HOUR_MIN) {
-          ctx.fillStyle = "rgba(255,255,255,0.6)";
-          ctx.font = `${Math.min(13, s.w * (nested ? 0.07 : 0.28))}px system-ui, sans-serif`;
-          ctx.textAlign = "left";
-          ctx.fillText(nested && s.w > 160 ? fmtDay(n.d.key) : String(Number(n.d.key.slice(8))), s.x + s.w * 0.05, s.y + s.h * (nested ? 0.08 : 0.2));
-        } else if (s.w >= HOUR_MIN) {
-          ctx.fillStyle = "rgba(255,255,255,0.7)";
-          ctx.font = `600 ${Math.min(14, s.w * 0.05)}px system-ui, sans-serif`;
-          ctx.textAlign = "left";
-          ctx.fillText(fmtDay(n.d.key), s.x, s.y - 8);
-        }
-      } else if (n.kind === "table") {
-        eventDot(s, events.get(n.t!)?.byDay.get(n.d.key));
-        outline(s, marksOf(n));
-        if (labelled(s)) {
-          const big = s.w >= 110 && x;
-          ctx.fillStyle = x?.v != null && Math.abs(x.v) > 0.6 ? "rgba(0,0,0,0.75)" : "rgba(255,255,255,0.75)";
-          ctx.font = `${Math.min(13, Math.max(8, s.w * 0.11))}px system-ui, sans-serif`;
-          ctx.textAlign = "left";
-          const room = Math.floor((s.w - 8) / (Math.min(13, Math.max(8, s.w * 0.11)) * 0.55));
-          const name = n.t!.length > room ? n.t!.slice(0, Math.max(3, room - 1)) + "…" : n.t!;
-          ctx.fillText(big ? `${name} · ${fmtNum(x!.n)} · ${fmtMult(x!.n / Math.max(x!.med, 1))}`.slice(0, room + 3) : name, s.x + 4, s.y + Math.min(s.h * 0.09, 10) + 2);
-        }
-        if (pick === n.t && day === n.d.key) {
-          ctx.strokeStyle = "#ffffff";
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(s.x - 1.5, s.y - 1.5, s.w + 3, s.h + 3);
-        }
-      } else if (n.kind === "hour") {
-        const th = hourData(n.t!)!;
-        const i = th.idx.get(`${n.d.key} ${pad2(n.hour!)}`);
-        if (i !== undefined) {
-          const a = th.c.starts[i];
-          const e = th.c.ends[i];
-          outline(s, marksOf(n).filter((m) => m.f.start < e && m.f.end > a));
-        }
-        if (s.w > 26 && !(s.w >= FINE_MIN && fineStep(n.t!, s.w))) label(ctx, pad2(n.hour!), s, x?.v);
-      } else if (s.w > 34) label(ctx, `:${pad2(n.slot! * n.step!)}`, s, x?.v);
-    }
+    drawMap(ctx, nodes, outline, marksOf);
     // the selected day
     const sel = day ? dayByKey.get(day) : undefined;
     if (sel) {
       const s = toScreen(sel.b);
-      if (map) corners(ctx, s);
-      else {
-        ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = 2;
-        ctx.strokeRect(s.x - 2, s.y - 2, s.w + 4, s.h + 4);
-      }
+      corners(ctx, s);
     }
     // fetch what the view needs (a few at a time)
     for (const t of need.hours) {
@@ -1240,7 +1119,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
             : n.kind === "hour" || n.kind === "fine"
               ? toWorldHour(n)
               : n.b;
-    fly(cam, bound(fit(box, size.w, size.h, 0.85)), setCam, map ? 550 : undefined);
+    fly(cam, bound(fit(box, size.w, size.h, 0.85)), setCam, 550);
   };
   /** The hour cell a finer cell sits in (or the hour itself). */
   const toWorldHour = (n: Node): Box => view.nodes.find((m) => m.kind === "hour" && m.d === n.d && m.t === n.t && m.hour === n.hour)?.b ?? n.b;
@@ -1257,7 +1136,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     return () => c.removeEventListener("wheel", onWheel);
   }, [L, size, padL]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // map look: zoom buttons and keys (+ − 0 and the arrows)
+  // zoom buttons and keys (+ − 0 and the arrows)
   const camRef = useRef(cam);
   camRef.current = cam;
   const flyTo = (to: Camera) => camRef.current && fly(camRef.current, bound(to), setCam, 550);
@@ -1267,7 +1146,6 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   };
   const home = () => L && flyTo(whole());
   useEffect(() => {
-    if (!map) return;
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (el.tagName === "SELECT" || el.tagName === "INPUT" || el.tagName === "TEXTAREA" || proposal) return;
@@ -1344,10 +1222,10 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   const unit = (x: number) => (x === 60 ? "hours" : `${x} min`);
   const levels = !plan ? "" : [plan.top === "year" ? "years" : "months", "days", ...(table ? stepsOf(table).map(unit) : ["tables"])].join(" › ");
 
-  // map look: where the centre of the view is, and what the coloured cells are
+  // where the centre of the view is, and what the coloured cells are
   let crumb = "";
   let cellsAre = "";
-  if (map && cam && L && plan && size.w) {
+  if (cam && L && plan && size.w) {
     const { nodes } = view;
     const fines = nodes.filter((n) => n.kind === "fine");
     const shown = (table ? [table] : tables.map((t) => t.name)).map(grainOf).filter((g): g is Grain => !!g);
@@ -1381,34 +1259,24 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   };
 
   return (
-    <div className={`page-canvas${map ? " map" : ""}`}>
+    <div className="page-canvas map">
       <div className="canvas-wrap" ref={setWrap}>
         <canvas ref={cv} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => setHover(null)} onDoubleClick={onDouble} />
         <canvas ref={over} className="over" />
         {!plan || !Object.keys(days).length ? <div className="canvas-note">Counting rows per day…</div> : null}
         {hover ? <Tip n={hover.n} x={hover.x} y={hover.y} w={size.w} tables={tables.map((t) => t.name)} dayVal={dayVal} value={value} rank={rankFor(hover.n)} usual={usualOf(hover.n)} /> : null}
-        {map && crumb ? (
+        {crumb ? (
           <div className="map-crumb">
             {crumb}
             <small>cells are {cellsAre}</small>
           </div>
         ) : null}
       </div>
-      <aside className={map ? `side map-panel${panelMin ? " min" : ""}` : "side"}>
-        {map ? (
-          <div className="map-head">
-            <h1>Daily Counts</h1>
-            <button type="button" onClick={() => setPanelMin(!panelMin)}>
-              {panelMin ? "Show" : "Hide"}
-            </button>
-          </div>
-        ) : null}
-        <div className="look-switch">
-          <button type="button" aria-pressed={!map} onClick={() => setLook("classic")}>
-            Classic
-          </button>
-          <button type="button" aria-pressed={map} onClick={() => setLook("map")}>
-            Map
+      <aside className={`side map-panel${panelMin ? " min" : ""}`}>
+        <div className="map-head">
+          <h1>Daily Counts</h1>
+          <button type="button" onClick={() => setPanelMin(!panelMin)}>
+            {panelMin ? "Show" : "Hide"}
           </button>
         </div>
         <section className="usual">
@@ -1416,81 +1284,77 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
           <MultipleSlider label="Days" value={dayMultiple} initial={DAY_MULTIPLE} onChange={setDayMultiple} />
           {rankColour ? <MultipleSlider label="Hours" value={hourMultiple} initial={HOUR_MULTIPLE} onChange={setHourMultiple} /> : null}
         </section>
-        {map && Object.keys(days).length ? <EventList items={eventList} multiple={dayMultiple} spike={rankColour ? SPIKE : countCss(1.2)} day={day} pick={table ?? pick} onPick={goTo} /> : null}
-        {map ? (
+        {Object.keys(days).length ? <EventList items={eventList} multiple={dayMultiple} spike={rankColour ? SPIKE : countCss(1.2)} day={day} pick={table ?? pick} onPick={goTo} /> : null}
+        <div className="map-lab">Colour</div>
+        <div className="map-seg">
+          <button type="button" aria-pressed={paint === "rows"} onClick={() => setPaint("rows")}>
+            Rows
+          </button>
+          <button type="button" aria-pressed={paint === "usual"} onClick={() => setPaint("usual")}>
+            × usual
+          </button>
+        </div>
+        {paint === "rows" ? (
           <>
-            <div className="map-lab">Colour</div>
-            <div className="map-seg">
-              <button type="button" aria-pressed={paint === "rows"} onClick={() => setPaint("rows")}>
-                Rows
-              </button>
-              <button type="button" aria-pressed={paint === "usual"} onClick={() => setPaint("usual")}>
-                × usual
-              </button>
+            <div className="legend-bar" style={{ background: `linear-gradient(90deg, ${EMBER.join(", ")})` }} />
+            <div className="map-ends">
+              <span>fewest rows</span>
+              <span>most</span>
             </div>
-            {paint === "rows" ? (
-              <>
-                <div className="legend-bar" style={{ background: `linear-gradient(90deg, ${EMBER.join(", ")})` }} />
-                <div className="map-ends">
-                  <span>fewest rows</span>
-                  <span>most</span>
-                </div>
-                <div className="map-keys">
-                  <span>
-                    <i style={{ background: SPIKE }} /> spike
-                  </span>
-                  <span>
-                    <i style={{ background: GAP }} /> gap
-                  </span>
-                  <span>
-                    <i className="rim" /> one inside
-                  </span>
-                </div>
-                <p className="muted small">Each cell is ranked among the cells of its level: a table's days among its days, its hours among its hours. A day of all tables blends their ranks.</p>
-              </>
-            ) : null}
-            {paint === "rows" ? (
-              <>
-                <div className="map-lab">Grain inside each day</div>
-                <div className="map-seg three">
-                  {(
-                    [
-                      ["finest", "Finest"],
-                      ["coarser", "One coarser"],
-                      ["days", "Days"],
-                    ] as [GrainLevel, string][]
-                  ).map(([g, name]) => (
-                    <button key={g} type="button" aria-pressed={grainLevel === g} onClick={() => setGrainLevel(g)}>
-                      {name}
-                    </button>
-                  ))}
-                </div>
-                <p className="muted small">
-                  {tables
-                    .map((t) => {
-                      const st = stepFor(t.name);
-                      return `${t.name} ${st === null ? "days" : st === 60 ? "hours" : `${st} min`}`;
-                    })
-                    .join(" · ")}
-                </p>
-              </>
-            ) : null}
-            <label className="map-check">
-              <input type="checkbox" checked={showFindings} onChange={(e) => setShowFindings(e.target.checked)} /> Scan findings, in their status colour
-            </label>
-            <div className="map-bar">
-              <button type="button" onClick={() => zoomBy(2.5)}>
-                Zoom in
-              </button>
-              <button type="button" onClick={() => zoomBy(1 / 2.5)}>
-                Zoom out
-              </button>
-              <button type="button" onClick={home}>
-                Whole span
-              </button>
+            <div className="map-keys">
+              <span>
+                <i style={{ background: SPIKE }} /> spike
+              </span>
+              <span>
+                <i style={{ background: GAP }} /> gap
+              </span>
+              <span>
+                <i className="rim" /> one inside
+              </span>
             </div>
+            <p className="muted small">Each cell is ranked among the cells of its level: a table's days among its days, its hours among its hours. A day of all tables blends their ranks.</p>
           </>
         ) : null}
+        {paint === "rows" ? (
+          <>
+            <div className="map-lab">Grain inside each day</div>
+            <div className="map-seg three">
+              {(
+                [
+                  ["finest", "Finest"],
+                  ["coarser", "One coarser"],
+                  ["days", "Days"],
+                ] as [GrainLevel, string][]
+              ).map(([g, name]) => (
+                <button key={g} type="button" aria-pressed={grainLevel === g} onClick={() => setGrainLevel(g)}>
+                  {name}
+                </button>
+              ))}
+            </div>
+            <p className="muted small">
+              {tables
+                .map((t) => {
+                  const st = stepFor(t.name);
+                  return `${t.name} ${st === null ? "days" : st === 60 ? "hours" : `${st} min`}`;
+                })
+                .join(" · ")}
+            </p>
+          </>
+        ) : null}
+        <label className="map-check">
+          <input type="checkbox" checked={showFindings} onChange={(e) => setShowFindings(e.target.checked)} /> Scan findings, in their status colour
+        </label>
+        <div className="map-bar">
+          <button type="button" onClick={() => zoomBy(2.5)}>
+            Zoom in
+          </button>
+          <button type="button" onClick={() => zoomBy(1 / 2.5)}>
+            Zoom out
+          </button>
+          <button type="button" onClick={home}>
+            Whole span
+          </button>
+        </div>
         <label className="side-row">
           <span className="muted small">Table</span>
           <select value={table ?? ""} onChange={(e) => navigate(countsHash({ table: e.target.value || null, day }), true)}>
@@ -1502,59 +1366,40 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
             ))}
           </select>
         </label>
-        {(() => {
-          const about = (
-            <>
-        <p className="muted small">
-          Levels: <b>{levels}</b>
-          {table && plan ? (
-            <> · decided from the data: {fmtNum(plan.tables[table]?.rows_per_active_hour)} rows per active hour on average, finer cells only while they still average 5 rows.</>
-          ) : plan ? (
-            <>
-              {" "}
-              · each day holds one cell per table (a row per database); zoom into a table for as deep as its data goes:{" "}
-              {tables.map((t, i) => (
-                <span key={t.name}>
-                  {i ? ", " : ""}
-                  {t.name} {stepsOf(t.name).length ? unit(stepsOf(t.name)[stepsOf(t.name).length - 1]) : "days"}
-                </span>
-              ))}
-              .
-            </>
-          ) : null}
-        </p>
-        <div className="legend-bar" style={{ background: legendGradient() }} />
-        <div className="legend-ticks small muted">
-          {[0.05, 0.3, 1, 3, 10, 100].map((m) => (
-            <span key={m} style={{ left: `${legendPos(m)}%` }}>
-              {m < 1 ? m : `${m}×`}
-            </span>
-          ))}
-        </div>
-        <p className="muted small">
-          Rows per cell ÷ the median of the same weekday (and hour) in the weeks around it. Cyan: nothing arrived.{" "}
-          {map ? (
-            <>
-              A glowing rim marks a box with a spike or gap inside (by rows: white-hot for a spike, ash blue for a gap): a brighter, wider glow means further from usual, days with nothing to see step back while zoomed out, and rims nest, from the day to the table to the hour, down to the cell itself. Days get one by the count rule (over {dayMultiple}×, or empty), a row-count finding of the scan, or stray rows; spikes of single hours (over {hourMultiple}×) show in their own cell and, zoomed in, around their hour and table. The sliders set both multiples; empty cells, findings and stray rows are marked at any setting. A finding on one group of rows, such as one carrier, only has the rim: the table's total hides it.{" "}
-            </>
-          ) : (
-            <>
-              <span className="dot" style={{ background: "#ff9800" }} /> spike or <span className="dot" style={{ background: "#00e5ff" }} /> gap by the count rule (over {dayMultiple}×, set by the slider, or empty); outline: a scan finding on row counts, in its status colour.{" "}
-            </>
-          )}
-          Months behind a dashed line hold rows far outside their table's span (placeholder timestamps such as 1970-01-01), pulled in close. Scroll to zoom, drag to pan, double-click to dive, click a day to read it.
-        </p>
-            </>
-          );
-          return map ? (
-            <details className="map-about">
-              <summary>How to read it</summary>
-              {about}
-            </details>
-          ) : (
-            about
-          );
-        })()}
+        <details className="map-about">
+          <summary>How to read it</summary>
+          <p className="muted small">
+            Levels: <b>{levels}</b>
+            {table && plan ? (
+              <> · decided from the data: {fmtNum(plan.tables[table]?.rows_per_active_hour)} rows per active hour on average, finer cells only while they still average 5 rows.</>
+            ) : plan ? (
+              <>
+                {" "}
+                · each day holds one cell per table (a row per database); zoom into a table for as deep as its data goes:{" "}
+                {tables.map((t, i) => (
+                  <span key={t.name}>
+                    {i ? ", " : ""}
+                    {t.name} {stepsOf(t.name).length ? unit(stepsOf(t.name)[stepsOf(t.name).length - 1]) : "days"}
+                  </span>
+                ))}
+                .
+              </>
+            ) : null}
+          </p>
+          <div className="legend-bar" style={{ background: legendGradient() }} />
+          <div className="legend-ticks small muted">
+            {[0.05, 0.3, 1, 3, 10, 100].map((m) => (
+              <span key={m} style={{ left: `${legendPos(m)}%` }}>
+                {m < 1 ? m : `${m}×`}
+              </span>
+            ))}
+          </div>
+          <p className="muted small">
+            Rows per cell ÷ the median of the same weekday (and hour) in the weeks around it. Cyan: nothing arrived.{" "}
+            A glowing rim marks a box with a spike or gap inside (by rows: white-hot for a spike, ash blue for a gap): a brighter, wider glow means further from usual, days with nothing to see step back while zoomed out, and rims nest, from the day to the table to the hour, down to the cell itself. Days get one by the count rule (over {dayMultiple}×, or empty), a row-count finding of the scan, or stray rows; spikes of single hours (over {hourMultiple}×) show in their own cell and, zoomed in, around their hour and table. The sliders set both multiples; empty cells, findings and stray rows are marked at any setting. A finding on one group of rows, such as one carrier, only has the rim: the table's total hides it.{" "}
+            Months behind a dashed line hold rows far outside their table's span (placeholder timestamps such as 1970-01-01), pulled in close. Scroll to zoom, drag to pan, double-click to dive, click a day to read it.
+          </p>
+        </details>
         {selDay ? (
           <section className="side-sel">
             <h3>{fmtDay(selDay.key)}</h3>
@@ -1639,7 +1484,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   );
 }
 
-/** The selection in the map look: corner marks just outside the box, as a full outline means a spike or gap. */
+/** The selection: corner marks just outside the box, as a full outline means a spike or gap. */
 function corners(ctx: CanvasRenderingContext2D, s: Box) {
   const o = Math.max(3, Math.min(7, s.w * 0.04));
   const a = Math.max(4, Math.min(22, s.w * 0.16));
@@ -1657,13 +1502,6 @@ function corners(ctx: CanvasRenderingContext2D, s: Box) {
     ctx.lineTo(x, y + dy * a);
   }
   ctx.stroke();
-}
-
-function label(ctx: CanvasRenderingContext2D, text: string, b: Box, v: number | null | undefined) {
-  ctx.fillStyle = v != null && Math.abs(v) > 0.6 ? "rgba(0,0,0,0.7)" : "rgba(255,255,255,0.55)";
-  ctx.font = `${Math.min(13, b.h * 0.3)}px system-ui, sans-serif`;
-  ctx.textAlign = "left";
-  ctx.fillText(text, b.x + b.w * 0.08, b.y + b.h * 0.25);
 }
 
 function DayTable({ t, k, dayVal, days, event, onPropose }: { t: string; k: string; dayVal: (t: string, k: string) => { n: number; med: number; v: number | null } | null; days?: TableDays; event?: CountEvent; onPropose: () => void }) {
@@ -1703,7 +1541,7 @@ function DayTable({ t, k, dayVal, days, event, onPropose }: { t: string; k: stri
       )}
       {event ? (
         <p className="small">
-          Count rule: <b style={{ color: event.kind === "gap" ? "#00e5ff" : "#ff9800" }}>{event.kind}</b> ({fmtMult(event.multiple)}, {event.cells} day{event.cells > 1 ? "s" : ""})
+          Count rule: <b style={{ color: event.kind === "gap" ? GAP : SPIKE_GLOW }}>{event.kind}</b> ({fmtMult(event.multiple)}, {event.cells} day{event.cells > 1 ? "s" : ""})
         </p>
       ) : null}
       {cols.length ? (

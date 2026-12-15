@@ -1,14 +1,5 @@
-/* Daily Counts, map look: the canvas fills the page, the panel floats over it as glass. */
+/* Daily Counts: the canvas fills the page, the panel floats over it as glass. */
 
-.look-switch {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 3px;
-  background: rgba(255, 255, 255, 0.05);
-  border-radius: 8px;
-  padding: 3px;
-}
-.look-switch button,
 .map-seg button {
   font: inherit;
   font-weight: 600;
@@ -19,11 +10,9 @@
   padding: 5px 4px;
   cursor: pointer;
 }
-.look-switch button:hover,
 .map-seg button:hover {
   background: rgba(255, 255, 255, 0.1);
 }
-.look-switch button[aria-pressed="true"],
 .map-seg button[aria-pressed="true"] {
   background: var(--text);
   color: #0a0b10;
@@ -233,7 +222,7 @@
   color: var(--muted);
 }
 
-/* how many times usual makes a spike (both looks) */
+/* how many times usual makes a spike */
 .usual {
   display: flex;
   flex-direction: column;
