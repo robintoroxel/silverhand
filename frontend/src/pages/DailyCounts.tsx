@@ -12,6 +12,7 @@ import { clampCam, fit, fly, prepare, useSize, zoomAt, type Box, type Camera } f
 import { countsHash, dayOf, findingHash, fitsCounts, navigate } from "../links";
 import { fmtNum, isoNoZ } from "../format";
 import { ranker } from "../shared/rank";
+import { oddCells, oddOf, strengthOf, stronger, usualAt, type Odd, type OddCells } from "./countEvents";
 import { daysIn, dayKey, fmtDay, fmtMult, hourKey, hourKeys, localToUtc, MONTHS, pad2, parseDay, weekday, WEEKDAYS } from "./time";
 import "@fontsource/red-hat-display/700.css";
 import "@fontsource/red-hat-display/800.css";
@@ -44,7 +45,8 @@ const OPEN = "#121418"; // behind the children of a cell that is opened up
 // ------------------------------------------------------------------ the map look
 // The whole canvas is the picture: every cell coloured by its rank among the cells of its level (so the whole
 // ramp is used and rhythm shows everywhere), one level coloured at a time, large faint labels for the level
-// above, findings only on request.
+// above. Cells far from usual leave the ramp: SPIKE or GAP, at the deepest level drawn, and the boxes around
+// them (day, table, hour) each have a rim in that colour. Scan findings in their status colour only on request.
 const MAP_BG = "#07080c";
 const MAP_NONE = "#191b25"; // a cell with no data
 const MAP_OUT = "#0e1016"; // a day outside the data
@@ -64,6 +66,15 @@ const EMBER_LUT = (() => {
 })();
 const ember = (u: number) => EMBER_LUT[Math.max(0, Math.min(255, Math.floor(u * 256)))];
 const EMBER_RGB = EMBER_LUT.map((c) => c.slice(4, -1).split(",").map(Number));
+// Far from usual, in the ramp's own terms: a spike is hotter than its top (white-hot, with an ember glow), a gap
+// is gone cold (ash blue, the one cool colour on the map).
+const SPIKE = "#ffffff";
+const SPIKE_GLOW = "#ff8a3c";
+const GAP = "#9cc9e6";
+const GAP_GLOW = "#4f9fd6";
+const DIM = 0.4; // how far days with nothing odd step back while the calendar is zoomed out
+const RIM_HOUR = 5; // px an hour needs before it has a rim of its own inside its table's
+const RIM_HOURS = 60; // px a table's day needs before odd hours alone give it a rim (smaller: only its own colour)
 const GRAIN_NEST = 16; // px a day needs before "All tables" splits it into its tables, when the finest grain shows
 const GRAIN_HOUR = 40; // px an hour needs before it becomes a cell of its own (smaller: part of its day's picture)
 const GRAIN_FINE = 10; // px a finer cell needs before it becomes a cell of its own (smaller: part of its hour's picture)
@@ -84,14 +95,24 @@ interface Grain {
   /** every day's picture, in one image (a canvas per day and table is thousands of them) */
   atlas: HTMLCanvasElement;
   across: number; // pictures in a row of it
+  complete: (d: number) => boolean;
+  odd: OddCells;
 }
 const dayNum = (k: string) => {
   const [y, m, d] = parseDay(k);
   return Date.UTC(y, m, d) / 864e5;
 };
-function makeGrain(g: GrainCells): Grain {
+function makeGrain(g: GrainCells, td: TableDays): Grain {
   const [c, r] = g.step === 60 ? [4, 4] : FINE_GRID[g.step];
   const rank = ranker(g.n);
+  const first = dayNum(g.first);
+  const keys = Array.from({ length: g.days }, (_, i) => new Date((first + i) * 864e5).toISOString().slice(0, 10));
+  const complete = (d: number) => td.idx.has(keys[d]);
+  const exists = (d: number, h: number) => {
+    const [y, m, dd] = parseDay(keys[d]);
+    return hourKey(localToUtc(y, m, dd, h, 0, td.c.tz), td.c.tz) === `${keys[d]} ${pad2(h)}`;
+  };
+  const odd = oddCells(g.n, g.step, g.days, complete, (d) => !!td.events.get(keys[d])?.some((e) => e.kind === "gap"), exists);
   const { w, h } = picSize({ c, r });
   const across = Math.max(1, Math.ceil(Math.sqrt((g.days * h) / w))); // about square: far below any canvas limit
   const atlas = document.createElement("canvas");
@@ -110,13 +131,17 @@ function makeGrain(g: GrainCells): Grain {
     }
     return p;
   };
+  const solid = [0, SPIKE, GAP].map((c) => {
+    if (c) word.set([...[1, 3, 5].map((i) => parseInt((c as string).slice(i, i + 2), 16)), 255]);
+    return new Uint32Array(word.buffer)[0];
+  });
   const per = 60 / g.step; // cells an hour
   for (let d = 0, k = 0; d < g.days; d++) {
     const at = Math.floor(d / across) * h * atlas.width + (d % across) * w;
     for (let hr = 0; hr < 24; hr++) {
       const o = at + (1 + Math.floor(hr / 4) * (r + 1)) * atlas.width + 1 + (hr % 4) * (c + 1);
       for (let j = 0; j < per; j++, k++) {
-        const p = colour(g.n[k]);
+        const p = odd.cells[k] ? solid[odd.cells[k]] : colour(g.n[k]);
         if (per === 1) {
           for (let y = 0; y < r; y++) px.fill(p, o + y * atlas.width, o + y * atlas.width + c);
         } else px[o + Math.floor(j / c) * atlas.width + (j % c)] = p;
@@ -124,7 +149,7 @@ function makeGrain(g: GrainCells): Grain {
     }
   }
   ctx.putImageData(img, 0, 0);
-  return { g, step: g.step, c, r, slots: (24 * 60) / g.step, first: dayNum(g.first), rank, atlas, across };
+  return { g, step: g.step, c, r, slots: (24 * 60) / g.step, first, rank, atlas, across, complete, odd };
 }
 /** index of the day in the grain, or -1 */
 const grainDay = (gr: Grain, k: string) => {
@@ -410,7 +435,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   }, [catalog]);
 
   useEffect(() => {
-    if (!rankColour || !plan) return;
+    if (!rankColour || !plan || !Object.keys(days).length) return;
     for (const t of catalog.tables) {
       const step = stepFor(t.name);
       const key = `${t.name}|${step}`;
@@ -420,14 +445,14 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
         .countsGrain(t.name, step)
         .then((g) => {
           // one picture at a time, with room for the browser in between: they tend to arrive together
-          const made = making.current.then(() => new Promise<void>((done) => setTimeout(done))).then(() => void grains.current.set(key, makeGrain(g)));
+          const made = making.current.then(() => new Promise<void>((done) => setTimeout(done))).then(() => void grains.current.set(key, makeGrain(g, days[t.name])));
           making.current = made.catch(() => {});
           return made;
         })
         .catch(() => grains.current.delete(key))
         .finally(() => setTick((x) => x + 1));
     }
-  }, [rankColour, plan, catalog, grainLevel]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [rankColour, plan, catalog, grainLevel, days]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const L = useMemo(() => (plan ? layout(plan, size.w && size.h ? size.w / size.h : 2) : null), [plan, size.w > 0 && size.h > 0 ? Math.round((size.w / size.h) * 4) : 0]); // eslint-disable-line react-hooks/exhaustive-deps
   const dayByKey = useMemo(() => new Map((L?.days ?? []).map((d) => [d.key, d])), [L]);
@@ -583,6 +608,89 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     return hourRank(th)(n.kind === "fine" ? x.n * (60 / n.step!) : x.n);
   };
 
+  // ---------------------------------------------------------------- far from usual (map look)
+  /** What is odd about each table's day: its count event, else a scan finding on its rows, else stray rows. */
+  const oddDays = useMemo(() => {
+    const m = new Map<string, Odd>(); // "table|day"
+    const put = (k: string, o: Odd) => m.set(k, stronger(m.get(k), o)!);
+    for (const [t, td] of Object.entries(days)) {
+      const r = td.c.tracks[ROWS_TRACK];
+      for (const [k, evs] of td.events) for (const e of evs) put(`${t}|${k}`, { kind: e.kind, strength: strengthOf(r.n[td.idx.get(k)!], r.median[td.idx.get(k)!]) });
+      for (const [k, n] of td.strays) if (!td.idx.has(k)) put(`${t}|${k}`, { kind: "spike", strength: strengthOf(n, 0) });
+    }
+    for (const [k, ms] of marksByDay) {
+      const d = dayByKey.get(k);
+      for (const { f, status } of ms) {
+        if (!d || status === "dismissed" || status === "rejected") continue;
+        // not a day the finding only just reaches into
+        if (Math.min(f.end, d.end) - Math.max(f.start, d.start) < Math.min(f.end - f.start, d.end - d.start) / 4) continue;
+        if (!m.has(`${f.table}|${k}`)) m.set(`${f.table}|${k}`, { kind: f.direction === "down" ? "gap" : "spike", strength: 0.3 });
+      }
+    }
+    return m;
+  }, [days, marksByDay, dayByKey]);
+  /** the day rule's word on a table's whole day: what colours a cell, where a finding on part of its rows only gives a rim */
+  const dayIsOdd = (t: string, k: string): Odd | null => (days[t]?.events.has(k) || (days[t]?.strays.has(k) && !days[t].idx.has(k)) ? (oddDays.get(`${t}|${k}`) ?? null) : null);
+  /** what is odd about the cell itself */
+  const oddAt = (n: Node): Odd | null => {
+    if (!n.t) return null;
+    if (n.kind === "day" || n.kind === "table") return dayIsOdd(n.t, n.d.key);
+    const gr = grainOf(n.t);
+    if (gr) {
+      const di = grainDay(gr, n.d.key);
+      if (di < 0) return null;
+      const at = di * gr.slots + (n.hour! * 60) / gr.step;
+      if (n.kind === "hour" && gr.step < 60) return gr.odd.hours.get(di * 24 + n.hour!) ?? null;
+      const c = gr.odd.cells[at + (n.slot ?? 0)];
+      return c ? { kind: c === 2 ? "gap" : "spike", strength: 0 } : null;
+    }
+    const x = value(n);
+    if (!x || !Number.isFinite(x.med)) return null;
+    if (n.kind === "hour") return oddOf(x.n, x.med);
+    const per = 60 / n.step!;
+    return oddOf(x.n, x.med, { multiple: 2.5, min_rows: 50 / per, gap_baseline: 10 });
+  };
+  /** the strongest odd hour of a table's day */
+  const oddHours = (t: string, k: string): Odd | null => {
+    const gr = grainOf(t);
+    const di = gr ? grainDay(gr, k) : -1;
+    let best: Odd | null = null;
+    if (gr && di >= 0) for (let h = 0; h < 24; h++) best = stronger(best, gr.odd.hours.get(di * 24 + h));
+    return best;
+  };
+  /** The rim of a box: something odd is inside it. Rims nest: the day, the table in it, the hour in that. */
+  const rimOf = (n: Node): Odd | null => {
+    if (!n.d.inData || (n.kind !== "day" && n.kind !== "table")) return null;
+    const k = n.d.key;
+    if (!n.t) return tables.reduce<Odd | null>((a, t) => stronger(a, oddDays.get(`${t.name}|${k}`)), null);
+    return stronger(oddDays.get(`${n.t}|${k}`), n.s.w >= RIM_HOURS ? oddHours(n.t, k) : null);
+  };
+  /** The rims of a table's odd hours, inside its own; an hour whose cells are all odd is a block of their colour already. */
+  const hourRims = (n: Node): [Box, Odd][] => {
+    const gr = n.t ? grainOf(n.t) : null;
+    const di = gr ? grainDay(gr, n.d.key) : -1;
+    if (!gr || di < 0 || gr.step === 60 || (n.s.w * gr.c) / picSize(gr).w < RIM_HOUR) return [];
+    const per = 60 / gr.step;
+    const out: [Box, Odd][] = [];
+    for (let h = 0; h < 24; h++) {
+      const o = gr.odd.hours.get(di * 24 + h);
+      const at = (di * 24 + h) * per;
+      if (o && gr.odd.cells.subarray(at, at + per).includes(0)) out.push([grainHourBox(gr, n.s, h), o]);
+    }
+    return out;
+  };
+  /** rows usual in a cell of the grain, for the tooltip */
+  const usualOf = (n: Node): number | null => {
+    const gr = n.t && (n.kind === "hour" || n.kind === "fine") ? grainOf(n.t) : null;
+    const di = gr ? grainDay(gr, n.d.key) : -1;
+    if (!gr || di < 0 || !gr.complete(di)) return null;
+    const per = 60 / gr.step;
+    if (n.kind === "fine") return usualAt(gr.g.n, gr.slots, gr.g.days, gr.complete, di, n.hour! * per + n.slot!);
+    const hourly = new Float64Array(gr.g.days * 24);
+    for (let i = 0; i < gr.g.n.length; i++) hourly[Math.floor(i / per)] += gr.g.n[i];
+    return usualAt(hourly, 24, gr.g.days, gr.complete, di, n.hour!);
+  };
+
   // ---------------------------------------------------------------- the nesting
   const toScreen = (b: Box): Box => (cam && size.w ? { x: (b.x - cam.cx) * cam.s + size.w / 2, y: (b.y - cam.cy) * cam.s + size.h / 2, w: b.w * cam.s, h: b.h * cam.s } : b);
   const onScreen = (s: Box) => s.x + s.w >= 0 && s.y + s.h >= 0 && s.x <= size.w && s.y <= size.h;
@@ -680,7 +788,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   };
 
   // Everything the picture depends on, besides the hovered cell: walked and drawn again only when one changes.
-  const drawn = [L, cam, size, plan, days, tables, table, day, pick, look, paint, grainLevel, showFindings, marksByDay, dayByKey, dayRank, blend, tick];
+  const drawn = [L, cam, size, plan, days, tables, table, day, pick, look, paint, grainLevel, showFindings, marksByDay, dayByKey, dayRank, blend, oddDays, tick];
   const view = useMemo(() => {
     const need = { hours: new Set<string>(), fine: [] as [string, string, number][] };
     return { nodes: walk(need), need };
@@ -701,10 +809,15 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     if (n.kind === "hour") return `${pad2(n.hour!)}:00`;
     return `${long ? pad2(n.hour!) : ""}:${pad2(n.slot! * n.step!)}`;
   };
-  const drawMap = (ctx: CanvasRenderingContext2D, nodes: Node[], outline: (s: Box, ms: Mark[]) => void, eventDot: (s: Box, evs: CountEvent[] | undefined) => void, marksOf: (n: Node) => Mark[]) => {
+  const drawMap = (ctx: CanvasRenderingContext2D, nodes: Node[], outline: (s: Box, ms: Mark[]) => void, marksOf: (n: Node) => Mark[]) => {
     if (!L || !cam) return;
     // [text, x, y, px, alpha, colour]
     const labels: [string, number, number, number, number, string][] = [];
+    const dimmed: Box[] = [];
+    let picked: Box | null = null;
+    // strongest with the whole calendar in view, gone once a day is big enough to read
+    const dim = rankColour ? DIM * Math.max(0, Math.min(1, (160 - cam.s * D) / 100)) : 0;
+    const rims: [Box, Odd, boolean?][] = []; // drawn last: they reach into the gaps between the boxes
     const fitText = (text: string, w: number, px: number) => Math.min(px, (w * 0.86) / (0.56 * Math.max(1, text.length)));
     /** a label for the level above the coloured cells: large, faint, across the whole block */
     const faint = (text: string, s: Box, colour = "255,255,255") => {
@@ -760,7 +873,8 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
           fill = "";
         } else if (rankColour) {
           const u = rankOf(n);
-          fill = u === undefined ? MAP_NONE : ember(u);
+          const o = oddAt(n);
+          fill = o ? (o.kind === "gap" ? GAP : SPIKE) : u === undefined ? MAP_NONE : ember(u);
         } else {
           const x = value(n);
           fill = x === undefined || x === null || x.v == null ? MAP_NONE : countCss(x.v);
@@ -775,12 +889,16 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
           if (px >= 9) labels.push([text, s.x + s.w / 2, s.y + s.h / 2, px, 0.92, "255,255,255"]);
         }
       }
+      const rim = rimOf(n);
+      if (rim) {
+        rims.push([s, rim, n.kind === "table"]);
+        rims.push(...hourRims(n));
+      }
+      if (dim > 0 && n.kind === "day" && !(n.t ? [n.t] : tables.map((t) => t.name)).some((t) => oddDays.has(`${t}|${n.d.key}`))) dimmed.push(s);
       if (showFindings) {
         if (n.kind === "day" && !nested) {
-          eventDot(s, n.t ? days[n.t]?.events.get(n.d.key) : tables.flatMap((t) => days[t.name]?.events.get(n.d.key) ?? []));
           outline(s, marksOf(n));
         } else if (n.kind === "table") {
-          eventDot(s, days[n.t!]?.events.get(n.d.key));
           outline(s, marksOf(n));
         } else if (n.kind === "hour") {
           const th = hourData(n.t!);
@@ -788,12 +906,44 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
           if (th && i !== undefined) outline(s, marksOf(n).filter((m) => m.f.start < th.c.ends[i] && m.f.end > th.c.starts[i]));
         }
       }
-      if (n.kind === "table" && pick === n.t && day === n.d.key) {
-        ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(s.x - 1.5, s.y - 1.5, s.w + 3, s.h + 3);
-      }
+      if (n.kind === "table" && pick === n.t && day === n.d.key) picked = s;
     }
+    ctx.fillStyle = `rgba(7,8,12,${dim})`; // MAP_BG
+    for (const s of dimmed) ctx.fillRect(s.x, s.y, s.w, s.h);
+    const dpr = window.devicePixelRatio || 1; // shadows are in device px
+    for (const [s, o, inset] of rims) {
+      // a halo, wider the further from usual, around a fine line that stays findable on a day of a few px
+      const far = 0.5 + 0.5 * Math.min(2, o.strength);
+      const lw = Math.max(1, Math.min(2.5, s.w * 0.04));
+      const gap = o.kind === "gap";
+      if (inset) {
+        // a dark line between the rim and its cell: a busy cell is cream or white itself and would merge with it
+        const k = Math.max(1, Math.min(3, s.w * 0.06));
+        ctx.globalAlpha = 1;
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = MAP_BG;
+        ctx.lineWidth = k;
+        ctx.strokeRect(s.x + k / 2, s.y + k / 2, s.w - k, s.h - k);
+      }
+      ctx.globalAlpha = Math.min(1, 0.5 + 0.5 * o.strength); // a finding on part of the rows: fainter than a count event
+      ctx.strokeStyle = gap ? GAP : rankColour ? SPIKE : countCss(1.2);
+      ctx.shadowColor = gap ? GAP_GLOW : SPIKE_GLOW;
+      ctx.shadowBlur = Math.max(3, Math.min(26, s.w * 0.25)) * far * dpr; // small boxes inside others: a small glow
+      ctx.lineWidth = lw;
+      // twice: one pass of the shadow alone is too faint on black
+      // outwards only: inside, the glow would tint the very cells it points at
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, size.w, size.h);
+      ctx.rect(s.x, s.y, s.w, s.h);
+      ctx.clip("evenodd");
+      for (let i = 0; i < 2; i++) ctx.strokeRect(s.x - lw / 2, s.y - lw / 2, s.w + lw, s.h + lw);
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+    ctx.shadowBlur = 0;
+    ctx.shadowColor = "transparent";
+    if (picked) corners(ctx, picked);
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.lineJoin = "round";
@@ -866,7 +1016,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       ctx.arc(s.x + s.w - r * 1.6, s.y + r * 1.6, r, 0, Math.PI * 2);
       ctx.fill();
     };
-    if (map) drawMap(ctx, nodes, outline, eventDot, marksOf);
+    if (map) drawMap(ctx, nodes, outline, marksOf);
     else for (const n of nodes) {
       const s = n.s;
       if (n.kind === "day" && !n.d.inData) {
@@ -936,9 +1086,12 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     const sel = day ? dayByKey.get(day) : undefined;
     if (sel) {
       const s = toScreen(sel.b);
-      ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = 2;
-      ctx.strokeRect(s.x - 2, s.y - 2, s.w + 4, s.h + 4);
+      if (map) corners(ctx, s);
+      else {
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(s.x - 2, s.y - 2, s.w + 4, s.h + 4);
+      }
     }
     // fetch what the view needs (a few at a time)
     for (const t of need.hours) {
@@ -1097,6 +1250,38 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     });
   };
 
+  // the events the rims show: count events, then findings, then stray rows, each strongest first; a run of days is one entry
+  const eventList = useMemo(() => {
+    const out: EventItem[] = [];
+    const strays: EventItem[] = [];
+    for (const [t, td] of Object.entries(days)) {
+      if (table && t !== table) continue;
+      for (const e of td.c.events)
+        if (e.track === ROWS_TRACK)
+          out.push({ key: `${t}|${e.start}`, t, day: dayOf(e.start, td.c.tz), days: e.cells, kind: e.kind, what: e.kind === "gap" ? `no rows, usually ~${fmtNum(e.median)}` : `${fmtMult(e.multiple)} usual`, strength: strengthOf(e.n / e.cells, e.median / e.cells) });
+      for (const [k, n] of td.strays) if (!td.idx.has(k)) strays.push({ key: `${t}|${k}`, t, day: k, days: 1, kind: "spike", what: `${fmtNum(n)} rows far from the rest`, strength: strengthOf(n, 0) });
+    }
+    const found: EventItem[] = [];
+    for (const { f, status } of marks) {
+      if ((table && f.table !== table) || status === "dismissed" || status === "rejected") continue;
+      if (days[f.table]?.c.events.some((e) => e.track === ROWS_TRACK && e.start < f.end && e.end > f.start)) continue; // the same event
+      // the day most of it is on, which is the one with the rim
+      const on = (L?.days ?? []).filter((d) => d.start < f.end && d.end > f.start).sort((a, b) => Math.min(f.end, b.end) - Math.max(f.start, b.start) - (Math.min(f.end, a.end) - Math.max(f.start, a.start)))[0];
+      if (on) found.push({ key: f.id, t: f.table, day: on.key, days: 1, kind: f.direction === "down" ? "gap" : "spike", what: f.text, strength: f.severity, finding: f.id });
+    }
+    const by = (a: EventItem, b: EventItem) => b.strength - a.strength;
+    return [...out.sort(by), ...found.sort(by), ...strays.sort(by)];
+  }, [days, marks, table, L]);
+  /** Select an event's day and fly through the nesting to its table's cell. */
+  const goTo = (e: EventItem) => {
+    const d = dayByKey.get(e.day);
+    if (!d || !size.w) return;
+    flown.current = e.finding ? `f:${e.finding}` : `d:${e.day}`; // instead of the flight to the month
+    navigate(countsHash({ table, day: e.day, pick: table ? null : e.t, finding: e.finding }), true);
+    const c = fit(table ? d.b : tableBox(d.b, e.t), size.w - padL, size.h, 0.7);
+    flyTo({ ...c, cx: c.cx - padL / 2 / c.s });
+  };
+
   if (err) return <div className="empty">Couldn't load the calendar: {err}</div>;
   const unit = (x: number) => (x === 60 ? "hours" : `${x} min`);
   const levels = !plan ? "" : [plan.top === "year" ? "years" : "months", "days", ...(table ? stepsOf(table).map(unit) : ["tables"])].join(" › ");
@@ -1143,7 +1328,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
         <canvas ref={cv} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => setHover(null)} onDoubleClick={onDouble} />
         <canvas ref={over} className="over" />
         {!plan || !Object.keys(days).length ? <div className="canvas-note">Counting rows per day…</div> : null}
-        {hover ? <Tip n={hover.n} x={hover.x} y={hover.y} w={size.w} tables={tables.map((t) => t.name)} dayVal={dayVal} value={value} rank={rankFor(hover.n)} /> : null}
+        {hover ? <Tip n={hover.n} x={hover.x} y={hover.y} w={size.w} tables={tables.map((t) => t.name)} dayVal={dayVal} value={value} rank={rankFor(hover.n)} usual={usualOf(hover.n)} /> : null}
         {map && crumb ? (
           <div className="map-crumb">
             {crumb}
@@ -1168,6 +1353,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
             Map
           </button>
         </div>
+        {map && Object.keys(days).length ? <EventList items={eventList} spike={rankColour ? SPIKE : countCss(1.2)} day={day} pick={table ?? pick} onPick={goTo} /> : null}
         {map ? (
           <>
             <div className="map-lab">Colour</div>
@@ -1185,6 +1371,17 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
                 <div className="map-ends">
                   <span>fewest rows</span>
                   <span>most</span>
+                </div>
+                <div className="map-keys">
+                  <span>
+                    <i style={{ background: SPIKE }} /> spike
+                  </span>
+                  <span>
+                    <i style={{ background: GAP }} /> gap
+                  </span>
+                  <span>
+                    <i className="rim" /> one inside
+                  </span>
                 </div>
                 <p className="muted small">Each cell is ranked among the cells of its level: a table's days among its days, its hours among its hours. A day of all tables blends their ranks.</p>
               </>
@@ -1216,7 +1413,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
               </>
             ) : null}
             <label className="map-check">
-              <input type="checkbox" checked={showFindings} onChange={(e) => setShowFindings(e.target.checked)} /> Findings and count events on the map
+              <input type="checkbox" checked={showFindings} onChange={(e) => setShowFindings(e.target.checked)} /> Scan findings, in their status colour
             </label>
             <div className="map-bar">
               <button type="button" onClick={() => zoomBy(2.5)}>
@@ -1272,8 +1469,17 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
           ))}
         </div>
         <p className="muted small">
-          Rows per cell ÷ the median of the same weekday (and hour) in the weeks around it. Cyan: nothing arrived. <span className="dot" style={{ background: "#ff9800" }} /> spike or{" "}
-          <span className="dot" style={{ background: "#00e5ff" }} /> gap by the count rule; outline: a scan finding on row counts, in its status colour. Months behind a dashed line hold rows far outside their table's span (placeholder timestamps such as 1970-01-01), pulled in close. Scroll to zoom, drag to pan, double-click to dive, click a day to read it.
+          Rows per cell ÷ the median of the same weekday (and hour) in the weeks around it. Cyan: nothing arrived.{" "}
+          {map ? (
+            <>
+              A glowing rim marks a box with a spike or gap inside (by rows: white-hot for a spike, ash blue for a gap): a brighter, wider glow means further from usual, days with nothing to see step back while zoomed out, and rims nest, from the day to the table to the hour, down to the cell itself. Days get one by the count rule (over 10×, or empty), a row-count finding of the scan, or stray rows; spikes of single hours (over 2.5×) show in their own cell and, zoomed in, around their hour and table. A finding on one group of rows, such as one carrier, only has the rim: the table's total hides it.{" "}
+            </>
+          ) : (
+            <>
+              <span className="dot" style={{ background: "#ff9800" }} /> spike or <span className="dot" style={{ background: "#00e5ff" }} /> gap by the count rule; outline: a scan finding on row counts, in its status colour.{" "}
+            </>
+          )}
+          Months behind a dashed line hold rows far outside their table's span (placeholder timestamps such as 1970-01-01), pulled in close. Scroll to zoom, drag to pan, double-click to dive, click a day to read it.
         </p>
             </>
           );
@@ -1370,6 +1576,26 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   );
 }
 
+/** The selection in the map look: corner marks just outside the box, as a full outline means a spike or gap. */
+function corners(ctx: CanvasRenderingContext2D, s: Box) {
+  const o = Math.max(3, Math.min(7, s.w * 0.04));
+  const a = Math.max(4, Math.min(22, s.w * 0.16));
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (const [x, y, dx, dy] of [
+    [s.x - o, s.y - o, 1, 1],
+    [s.x + s.w + o, s.y - o, -1, 1],
+    [s.x - o, s.y + s.h + o, 1, -1],
+    [s.x + s.w + o, s.y + s.h + o, -1, -1],
+  ]) {
+    ctx.moveTo(x + dx * a, y);
+    ctx.lineTo(x, y);
+    ctx.lineTo(x, y + dy * a);
+  }
+  ctx.stroke();
+}
+
 function label(ctx: CanvasRenderingContext2D, text: string, b: Box, v: number | null | undefined) {
   ctx.fillStyle = v != null && Math.abs(v) > 0.6 ? "rgba(0,0,0,0.7)" : "rgba(255,255,255,0.55)";
   ctx.font = `${Math.min(13, b.h * 0.3)}px system-ui, sans-serif`;
@@ -1440,6 +1666,43 @@ function DayTable({ t, k, dayVal, days, onPropose }: { t: string; k: string; day
   );
 }
 
+interface EventItem {
+  key: string;
+  t: string;
+  day: string; // the first one
+  days: number;
+  kind: "spike" | "gap";
+  what: string;
+  strength: number;
+  finding?: string;
+}
+
+function EventList({ items, spike, day, pick, onPick }: { items: EventItem[]; spike: string; day: string | null; pick: string | null; onPick: (e: EventItem) => void }) {
+  const [all, setAll] = useState(false);
+  const FEW = 4;
+  return (
+    <section className="map-events">
+      <h4>Spikes and gaps</h4>
+      {items.length ? null : <p className="muted small">None: no day is over 10× or empty, and the scan has no row-count findings here.</p>}
+      {(all ? items : items.slice(0, FEW)).map((e) => (
+        <button key={e.key} type="button" aria-pressed={e.day === day && e.t === pick} onClick={() => onPick(e)} title={e.what}>
+          <i style={{ borderColor: e.kind === "gap" ? GAP : spike }} />
+          <span>
+            <b>{e.t}</b> · {fmtDay(e.day)}
+            {e.days > 1 ? `, ${e.days} days` : ""}
+            <small>{e.what}</small>
+          </span>
+        </button>
+      ))}
+      {items.length > FEW ? (
+        <button type="button" className="more" onClick={() => setAll(!all)}>
+          {all ? "Fewer" : `All ${items.length}`}
+        </button>
+      ) : null}
+    </section>
+  );
+}
+
 function FindingList({ title, marks, tz, hl, onPick, empty }: { title: string; marks: Mark[]; tz: string; hl: string | null; onPick?: (m: Mark) => void; empty?: string }) {
   return (
     <section className="side-findings">
@@ -1465,14 +1728,14 @@ function FindingList({ title, marks, tz, hl, onPick, empty }: { title: string; m
   );
 }
 
-function Tip({ n, x, y, w, tables, dayVal, value, rank }: { n: Node; x: number; y: number; w: number; tables: string[]; dayVal: (t: string, k: string) => { n: number; med: number; v: number | null } | null; value: (n: Node) => { n: number; med: number; v: number | null } | null | undefined; rank?: { u: number; of: string } }) {
+function Tip({ n, x, y, w, tables, dayVal, value, rank, usual }: { n: Node; x: number; y: number; w: number; tables: string[]; dayVal: (t: string, k: string) => { n: number; med: number; v: number | null } | null; value: (n: Node) => { n: number; med: number; v: number | null } | null | undefined; rank?: { u: number; of: string }; usual: number | null }) {
   let head = fmtDay(n.d.key);
   if (n.kind === "hour") head += ` ${pad2(n.hour!)}:00`;
   if (n.kind === "fine") head += ` ${pad2(n.hour!)}:${pad2(n.slot! * n.step!)} (+${n.step} min)`;
   let rows: [string, number, number, number | null][];
   if (n.t) {
     const v = value(n);
-    rows = v ? [[n.t, v.n, v.med, v.v]] : [];
+    rows = v ? [[n.t, v.n, usual ?? v.med, v.v]] : [];
   } else
     rows = tables.flatMap((t) => {
       const v = dayVal(t, n.d.key);
