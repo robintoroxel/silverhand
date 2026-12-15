@@ -377,7 +377,7 @@ export interface CalendarPlan {
   tz: string;
   /** per table: cell sizes below a day, in minutes, coarse to fine ([] = days only) */
   tables: Record<string, { rows_per_active_hour: number; steps: number[] }>;
-  /** days with rows far outside their table's span (1970-01-01, 1900-01-01 …): drawn as their own months */
+  /** days with rows far outside their table's span (1970-01-01, 1900-01-01 …): drawn as tiles outside the calendar */
   strays: (StrayCell & { table: string })[];
 }
 
