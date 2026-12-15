@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react";
 import { api, type Anomaly, type ScanState, type Status } from "../api";
 import { KIND_HELP, KINDS } from "../shared/kinds";
-import { fmtNum, fmtPct } from "../format";
+import { brief, fmtNum, fmtPct, shapeName } from "../format";
 import { fmtSeverity, shownStatus, STATUS_COLORS, STATUS_LABEL, type Mark } from "../shared/findings";
 import { fmtLocal } from "../format";
 import { countsHash, dayOf, hourOf, loomHash, navigate, shapesHash } from "../links";
@@ -186,8 +186,8 @@ export function AnomalyDetail({ a, findings, tz, reload, onPick, onDetach, onClo
                     ?.filter((x) => !x.usual)
                     .slice(0, 4)
                     .map((x) => (
-                      <span key={x.shape} className="mono" title={`example: ${x.example}`}>
-                        {x.shape}: {x.values.toLocaleString()}
+                      <span key={x.shape} className="mono" title={`${x.shape}\nexample: ${x.example}`}>
+                        {shapeName(x.shape)}: {x.values.toLocaleString()}
                       </span>
                     ))}
                 </div>
@@ -226,7 +226,7 @@ export function AnomalyDetail({ a, findings, tz, reload, onPick, onDetach, onClo
                   <tr key={m.f.id} onClick={() => onPick(m.f)} title={`${m.f.text}\nclick to open the finding`}>
                     <td className="num sev">{fmtSeverity(m.f.severity)}</td>
                     <td className="nowrap">{m.f.test_label}</td>
-                    <td className="what">{m.f.text}</td>
+                    <td className="what">{brief(m.f.text)}</td>
                     <td className="nowrap muted">{fmtLocal(m.f.start, tz, m.f.grain)}</td>
                     <td className="nowrap">
                       {m.f.anomaly_id === a.anomaly_id ? (

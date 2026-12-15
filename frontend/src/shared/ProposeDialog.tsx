@@ -2,6 +2,7 @@
 // an optional countermeasure. Opened from a day on Daily Counts or Value Shapes, or from a finding or a group
 // on the Anomalies page. Findings ticked below are attached to the new anomaly.
 
+import { brief } from "../format";
 import { useState } from "react";
 import { api, type Anomaly, type Finding, type Predicate, type TableInfo } from "../api";
 import { fmtSeverity } from "./findings";
@@ -133,7 +134,7 @@ export function ProposeDialog({ p, table, onDone, onCancel }: { p: Proposal; tab
                     }}
                   />
                   <span>
-                    {f.test_label} {fmtSeverity(f.severity)} · {f.text}
+                    {f.test_label} {fmtSeverity(f.severity)} · {brief(f.text)}
                   </span>
                 </label>
               ))}

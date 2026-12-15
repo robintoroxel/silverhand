@@ -20,6 +20,26 @@ export function fmtNum(v: number | null | undefined, digits = 3): string {
   return Number(v.toPrecision(digits)).toString();
 }
 
+// Numbers with a long tail of decimals (36.596000000000004: what arithmetic leaves behind) are hard to read. On
+// screen they are rounded, with a ≈ as they are stored otherwise; the full value belongs in the element's title.
+const LONG = /-?\d+\.\d{7,}/g;
+const LONG_SHAPE = /^-?9+\.(9{7,})$/;
+
+/** A value or sentence with its long decimals rounded: "≈36.596". A shape in brackets says how many there are. */
+export const brief = (text: string): string =>
+  text
+    .replace(/\(-?9+\.(9{7,})\)/g, (_, d: string) => `(${d.length} decimals)`)
+    .replace(LONG, (x) => `≈${Number(Math.abs(Number(x)) < 0.001 ? Number(x).toPrecision(3) : Number(x).toFixed(3))}`);
+
+/** How many decimals a number has, when they are too many to read; else 0. */
+export const longDecimals = (v: string): number => (/^-?\d+\.\d{7,}$/.test(v) ? v.length - v.indexOf(".") - 1 : 0);
+
+/** A value's shape (99.999999999999999), in words where it is a number with many decimals. */
+export const shapeName = (shape: string): string => {
+  const d = LONG_SHAPE.exec(shape)?.[1].length;
+  return d ? `${shape.slice(0, shape.indexOf(".") + 2)}…, ${d} decimals` : shape;
+};
+
 export const fmtPct = (v: number | null | undefined, digits = 0) =>
   v === null || v === undefined || !Number.isFinite(v) ? "–" : `${(v * 100).toFixed(digits)}%`;
 

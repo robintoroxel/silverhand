@@ -11,7 +11,7 @@ import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
 import { clampCam, fit, fly, prepare, useSize, zoomAt, type Camera } from "../shared/canvas";
 import { countColor, countCss } from "../shared/countScale";
 import { countsHash, dayOf, findingHash, fitsLoom, hourOf, loomHash, navigate } from "../links";
-import { fmtNum, isoNoZ } from "../format";
+import { brief, fmtNum, isoNoZ } from "../format";
 import { fmtDay, fmtMult, localToUtc, MONTHS, pad2, parseDay, tzOffset, WEEKDAYS } from "./time";
 
 const BG = "#0f1114";
@@ -629,11 +629,11 @@ function FindingList({ title, marks, hl, onPick, tz, empty }: { title: string; m
           {marks.map((m) => (
             <li key={m.f.id} className={hl === m.f.id ? "hl" : ""}>
               <span className="dot" style={{ background: m.color }} title={m.status} />
-              <span className="flist-text" onClick={() => onPick(m)} style={{ cursor: "pointer" }}>
+              <span className="flist-text" title={m.f.text} onClick={() => onPick(m)} style={{ cursor: "pointer" }}>
                 <span className="muted">
                   {m.f.table} · {dayOf(m.f.start, tz)} {pad2(hourOf(m.f.start, tz))}:00
                 </span>{" "}
-                {m.f.test_label} {fmtSeverity(m.f.severity)} · {m.f.text}
+                {m.f.test_label} {fmtSeverity(m.f.severity)} · {brief(m.f.text)}
               </span>
               <a href={findingHash(m.f)} title="Open the finding on the Anomalies page">
                 ↗

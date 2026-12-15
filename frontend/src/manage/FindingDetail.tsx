@@ -5,7 +5,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, type Anomaly, type FindingContext, type Relation } from "../api";
 import { isStrong, RelatedFindings } from "./RelatedFindings";
-import { fmtDuration, fmtNum, unslog } from "../format";
+import { brief, shapeName, fmtDuration, fmtNum, unslog } from "../format";
 import { fmtSeverity, STATUS_LABEL, type Mark } from "../shared/findings";
 import { fmtLocal } from "../format";
 import type { Group } from "./groups";
@@ -229,7 +229,7 @@ export function FindingDetail({ mark, tz, open, onDismiss, onClose, linked, onOp
         </div>
       </div>
       <div className="fd-summary">
-        <span>{f.text}</span>
+        <span title={f.text}>{brief(f.text)}</span>
         {loaded ? <Counts ctx={loaded} f={f} /> : null}
         <span className="muted small">{TEST_HELP[f.test]}</span>
         {f.also.length ? (
@@ -1151,6 +1151,7 @@ export function Paired({ b, f }: { b: Extract<NonNullable<FindingContext["breakd
       />
       <svg width={W} height={b.items.length * rowH + 2} className="fd-svg">
         {b.items.map((it, r) => {
+          const name = brief(shapeName(it.label));
           const y0 = r * rowH;
           const w1 = (it.during / max) * bw;
           const w0 = (it.before / max) * bw;
@@ -1159,7 +1160,7 @@ export function Paired({ b, f }: { b: Extract<NonNullable<FindingContext["breakd
               <title>{`${it.label}\nduring: ${fu(it.during)}\nearlier weeks: ${fu(it.before)}`}</title>
               <rect x={0} y={y0} width={W} height={rowH} fill={it.flagged ? "rgba(224,179,65,0.08)" : "transparent"} />
               <text x={LW - 8} y={y0 + 15} textAnchor="end" className={`fd-axis${it.flagged ? " fd-strong" : ""}`}>
-                {it.label.length > 22 ? it.label.slice(0, 21) + "…" : it.label}
+                {name.length > 22 ? name.slice(0, 21) + "…" : name}
               </text>
               <rect x={LW} y={y0 + 5} width={Math.max(w1, it.during > 0 ? 1.5 : 0)} height={6} rx={2} fill={C_FIND} />
               <rect x={LW} y={y0 + 13} width={Math.max(w0, it.before > 0 ? 1.5 : 0)} height={6} rx={2} fill={C_USUAL} opacity={0.8} />

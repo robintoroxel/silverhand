@@ -10,7 +10,7 @@ import { fmtSeverity, toMarks, type Mark } from "../shared/findings";
 import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
 import { prepare, useSize } from "../shared/canvas";
 import { dayOf, findingHash, fitsShapes, navigate, shapesHash } from "../links";
-import { fmtNum, fmtPct, isoNoZ } from "../format";
+import { brief, fmtNum, fmtPct, isoNoZ, longDecimals, shapeName } from "../format";
 import { fmtDay } from "./time";
 
 const LW = 200; // label column, px
@@ -64,6 +64,8 @@ function prepCols(p: ShapeProfile): Col[] {
 
 /** A value as written in a lane: short, and with quotes where its spaces would not show. */
 function written(v: string): string {
+  const d = longDecimals(v);
+  if (d) return `${brief(v)} (${d} decimals)`;
   const t = v.length > 24 ? `${v.slice(0, 23)}…` : v;
   return v === "" || v !== v.trim() || /\s\s/.test(v) ? `“${t}”` : t;
 }
@@ -413,7 +415,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     setProposal({
       table: t.name,
       predicate: { table: t.name, time: { column: t.x, start: isoNoZ(prof.starts[selI]), end: isoNoZ(prof.ends[selI]) } },
-      title: rare.length ? `${t.name}.${sel.col.c.column}: ${fmtNum(nRare)} values in an unusual shape (${rare.map((x) => x.s.shape).slice(0, 3).join(", ")}) on ${when}` : `${t.name}.${sel.col.c.column} on ${when}`,
+      title: rare.length ? `${t.name}.${sel.col.c.column}: ${fmtNum(nRare)} values in an unusual shape (${rare.map((x) => shapeName(x.s.shape)).slice(0, 3).join("; ")}) on ${when}` : `${t.name}.${sel.col.c.column} on ${when}`,
       columns: [sel.col.c.column],
       snapshot: {
         source: "value-shapes",
@@ -480,11 +482,13 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
                         <td>
                           <span className="dot" style={{ background: sel.col.color[x.j] }} title={x.s.usual ? "usual" : "rare"} />
                         </td>
-                        <td className="mono">{x.s.shape}</td>
+                        <td className="mono" title={x.s.shape}>
+                          {shapeName(x.s.shape)}
+                        </td>
                         <td className="num">{fmtNum(x.k)}</td>
                         <td className="num">{fmtPct(x.k / Math.max(1, sel.col.nonnull[selI]), 1)}</td>
                         <td className="mono ellipsis" title={x.ex}>
-                          {x.ex}
+                          {brief(x.ex)}
                         </td>
                       </tr>
                     ))}
@@ -515,14 +519,16 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
                       <td>
                         <span className="dot" style={{ background: sel.col.color[j] }} />
                       </td>
-                      <td className="mono">{s.shape}</td>
+                      <td className="mono" title={s.shape}>
+                        {shapeName(s.shape)}
+                      </td>
                       <td className="num">{fmtPct(s.share, 2)}</td>
                       <td className="small">
                         <a href={shapesHash({ table: sel.col.c.table, column: sel.col.c.column, day: prof.labels[s.first] })}>{prof.labels[s.first]}</a>
                         {s.last !== s.first ? ` → ${prof.labels[s.last]}` : ""}
                       </td>
                       <td className="mono ellipsis" title={s.example}>
-                        {s.example}
+                        {brief(s.example)}
                       </td>
                     </tr>
                   ))}
@@ -590,11 +596,11 @@ function FindingList({ title, marks, hl, on, onPick, tz, empty }: { title: strin
             return (
               <li key={m.f.id} className={`${hl === m.f.id ? "hl" : ""}${on && !here ? " dim" : ""}`}>
                 <span className="dot" style={{ background: m.color }} title={m.status} />
-                <span className="flist-text" onClick={() => onPick(m)} style={{ cursor: "pointer" }}>
+                <span className="flist-text" title={m.f.text} onClick={() => onPick(m)} style={{ cursor: "pointer" }}>
                   <span className="muted">
                     {m.f.table} · {dayOf(m.f.start, tz)}
                   </span>{" "}
-                  {m.f.test_label} {fmtSeverity(m.f.severity)} · {m.f.text}
+                  {m.f.test_label} {fmtSeverity(m.f.severity)} · {brief(m.f.text)}
                 </span>
                 <a href={findingHash(m.f)} title="Open the finding on the Anomalies page">
                   ↗
@@ -624,10 +630,10 @@ function ShapeTip({ col, i, x, y, w, prof, shapesAt }: { col: Col; i: number; x:
       {at.slice(0, 8).map((s) => (
         <div key={s.j} className="tip-row">
           <span>
-            <span className="dot" style={{ background: col.color[s.j] }} /> <span className="mono">{s.s.shape}</span>
+            <span className="dot" style={{ background: col.color[s.j] }} /> <span className="mono">{shapeName(s.s.shape)}</span>
           </span>
           <span>
-            {fmtNum(s.k)} · <span className="mono">{s.ex.length > 24 ? s.ex.slice(0, 23) + "…" : s.ex}</span>
+            {fmtNum(s.k)} · <span className="mono">{longDecimals(s.ex) ? brief(s.ex) : s.ex.length > 24 ? s.ex.slice(0, 23) + "…" : s.ex}</span>
           </span>
         </div>
       ))}
