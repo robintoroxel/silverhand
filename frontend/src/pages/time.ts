@@ -62,6 +62,16 @@ export const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 export const weekday = (y: number, m: number, d: number) => (new Date(Date.UTC(y, m, d)).getUTCDay() + 6) % 7;
 export const daysIn = (y: number, m: number) => new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
 
+/** Dates systems write when the real one is missing; any other far-off date may be real. */
+const DEFAULT_DATES: [string, string][] = [
+  ["1970-01-01", "Unix epoch"],
+  ["1900-01-01", "common default date"],
+  ["9999-12-31", "common default date"],
+];
+/** What a local day is known as, if it is such a date, there or in UTC (the epoch is 1969-12-31 west of Greenwich). */
+export const defaultDate = (d: { key: string; start: number; end: number }): string | null =>
+  DEFAULT_DATES.find(([k]) => k === d.key || (Date.parse(k) >= d.start && Date.parse(k) < d.end))?.[1] ?? null;
+
 export function fmtDay(k: string): string {
   const [y, m, d] = parseDay(k);
   return `${WEEKDAYS[weekday(y, m, d)]} ${d} ${MONTHS[m]} ${y}`;

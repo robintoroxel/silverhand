@@ -170,12 +170,17 @@
   height: 11px;
   margin-right: 3px;
 }
-.map-keys i:not(.rim) {
+.map-keys i:not(.rim, .stray) {
   border-radius: 1px;
 }
 .map-keys i.rim {
   border: 1.5px solid #fff;
   box-shadow: 0 0 6px 1px #ff8a3c;
+}
+.map-keys i.stray,
+.map-events i.stray {
+  border: 1px dashed rgb(176, 184, 204);
+  background: repeating-linear-gradient(135deg, rgba(176, 184, 204, 0.5) 0 1px, transparent 1px 3px);
 }
 .map-events {
   display: flex;
