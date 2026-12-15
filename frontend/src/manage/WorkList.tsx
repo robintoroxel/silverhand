@@ -9,7 +9,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Anomaly, Finding, ScanState, Status } from "../api";
-import { fmtDuration } from "../format";
+import { brief, fmtDuration } from "../format";
 import { fmtSeverity, linkedAnomaly, shownStatus, STATUS_COLORS, type FindingStatus, type Mark } from "../shared/findings";
 import { TESTS_HELP } from "../shared/ScanControl";
 import { fmtLocal } from "../format";
@@ -380,7 +380,9 @@ export function WorkList({ scan, marks, anomalies, sel, onSelect, onDismiss, onP
                     {f.test_label}
                     {f.also.length ? <span className="muted"> +{f.also.length}</span> : null}
                   </td>
-                  <td className="what">{f.text}</td>
+                  <td className="what" title={f.text}>
+                    {brief(f.text)}
+                  </td>
                   <td className="nowrap">
                     {fmtLocal(f.start, tz, f.grain)}
                     {f.bins > 1 ? <span className="muted"> → {fmtLocal(f.end - 1, tz, f.grain)}</span> : null}

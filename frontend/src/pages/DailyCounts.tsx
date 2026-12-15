@@ -10,7 +10,7 @@ import { fmtSeverity, STATUS_COLORS, toMarks, type Mark } from "../shared/findin
 import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
 import { clampCam, fit, fly, prepare, useSize, zoomAt, type Box, type Camera } from "../shared/canvas";
 import { countsHash, dayOf, findingHash, fitsCounts, navigate } from "../links";
-import { fmtNum, isoNoZ } from "../format";
+import { brief, fmtNum, isoNoZ } from "../format";
 import { ranker } from "../shared/rank";
 import { DAY_MULTIPLE, HOUR_MULTIPLE, HOUR_RULE, MULTIPLES, oddCells, oddOf, rowEvents, strengthOf, stronger, usualAt, type Odd, type OddCells } from "./countEvents";
 import { daysIn, dayKey, fmtDay, fmtMult, hourKey, hourKeys, localToUtc, MONTHS, pad2, parseDay, weekday, WEEKDAYS } from "./time";
@@ -1190,7 +1190,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       if ((table && f.table !== table) || status === "dismissed" || status === "rejected") continue;
       // the day most of it is on, which is the one with the rim
       const on = (L?.days ?? []).filter((d) => d.start < f.end && d.end > f.start).sort((a, b) => Math.min(f.end, b.end) - Math.max(f.start, b.start) - (Math.min(f.end, a.end) - Math.max(f.start, a.start)))[0];
-      if (on) found.push({ item: { key: f.id, t: f.table, day: on.key, days: 1, kind: f.direction === "down" ? "gap" : "spike", what: f.text, strength: f.severity, finding: f.id }, start: f.start, end: f.end });
+      if (on) found.push({ item: { key: f.id, t: f.table, day: on.key, days: 1, kind: f.direction === "down" ? "gap" : "spike", what: brief(f.text), strength: f.severity, finding: f.id }, start: f.start, end: f.end });
     }
     return found;
   }, [marks, table, L]);
@@ -1627,8 +1627,8 @@ function FindingList({ title, marks, tz, hl, onPick, empty }: { title: string; m
           {marks.map((m) => (
             <li key={m.f.id} className={hl === m.f.id ? "hl" : ""}>
               <span className="dot" style={{ background: m.color }} title={m.status} />
-              <span className="flist-text" onClick={() => onPick?.(m)} style={{ cursor: onPick ? "pointer" : undefined }}>
-                <span className="muted">{m.f.table} · {dayOf(m.f.start, tz)}</span> {m.f.test_label} {fmtSeverity(m.f.severity)} · {m.f.text}
+              <span className="flist-text" title={m.f.text} onClick={() => onPick?.(m)} style={{ cursor: onPick ? "pointer" : undefined }}>
+                <span className="muted">{m.f.table} · {dayOf(m.f.start, tz)}</span> {m.f.test_label} {fmtSeverity(m.f.severity)} · {brief(m.f.text)}
               </span>
               <a href={findingHash(m.f)} title="Open the finding on the Anomalies page">
                 ↗

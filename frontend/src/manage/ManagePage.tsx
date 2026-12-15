@@ -14,7 +14,7 @@ import { WorkList, type Sel } from "./WorkList";
 import type { ScanApi } from "../scan";
 import { countsHash, dayOf, hourOf, loomHash, navigate, pageHash, pagesOf, PAGE_LABEL, type FindingRef, type LinkRange } from "../links";
 import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
-import { isoNoZ } from "../format";
+import { brief, isoNoZ } from "../format";
 
 interface Props {
   anomalies: Anomaly[];
@@ -54,7 +54,7 @@ export function ManagePage({ anomalies, anomaliesLoaded, reload, catalog, scan, 
     setProposal({
       table: f.table,
       predicate: f.predicate,
-      title: f.text,
+      title: brief(f.text),
       description: `Scan finding: ${f.test_label}, ${f.text}`,
       columns: f.column ? [f.column] : [],
       snapshot: { source: "finding", finding: f.id, test: f.test, severity: f.severity, text: f.text },
@@ -65,7 +65,7 @@ export function ManagePage({ anomalies, anomaliesLoaded, reload, catalog, scan, 
     setProposal({
       table: g.table,
       predicate: { table: g.table, time: { column: t?.x ?? "", start: isoNoZ(g.start), end: isoNoZ(g.end) } },
-      title: g.members[0].f.text,
+      title: brief(g.members[0].f.text),
       description: g.members.map((m) => `${m.f.test_label}: ${m.f.text}`).join("\n"),
       columns: [...new Set(g.members.map((m) => m.f.column).filter((c): c is string => !!c))],
       snapshot: { source: "group", findings: g.members.map((m) => m.f.id) },
