@@ -25,6 +25,7 @@ const D = 10; // day cell
 const G = 1.2; // gap between days
 const MW = 7 * D + 6 * G;
 const MH = 6 * D + 5 * G;
+const TABLE_GAP = 0.025; // gap between the tables inside a day, as a share of the day
 const HEAD = 9; // month label band
 const MGAP = 14;
 const YHEAD = 18;
@@ -38,8 +39,8 @@ const FINE_GRID: Record<number, [number, number]> = { 15: [2, 2], 5: [4, 3], 1: 
 
 // ------------------------------------------------------------------ the map look
 // The whole canvas is the picture: every cell coloured by its rank among the cells of its level (so the whole
-// ramp is used and rhythm shows everywhere), one level coloured at a time, large faint labels for the level
-// above. Cells far from usual leave the ramp: SPIKE or GAP, at the deepest level drawn, and the boxes around
+// ramp is used and rhythm shows everywhere), one level coloured at a time, with a small caption above each
+// block of the levels over it, never across the cells. Cells far from usual leave the ramp: SPIKE or GAP, at the deepest level drawn, and the boxes around
 // them (day, table, hour) each have a rim in that colour. Scan findings in their status colour only on request.
 const MAP_BG = "#07080c";
 const MAP_NONE = "#191b25"; // a cell with no data
@@ -757,7 +758,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   const tableBox = (b: Box, t: string): Box => {
     const [r, c] = grid.pos.get(t) ?? [0, 0];
     const p = b.w * 0.05;
-    const g = b.w * 0.025;
+    const g = b.w * TABLE_GAP;
     const w = (b.w - 2 * p - (grid.cols - 1) * g) / grid.cols;
     const h = (b.h - 2 * p - (grid.rows - 1) * g) / grid.rows;
     return { x: b.x + p + c * (w + g), y: b.y + p + r * (h + g), w, h };
@@ -871,37 +872,49 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   };
   const drawMap = (ctx: CanvasRenderingContext2D, nodes: Node[], outline: (s: Box, ms: Mark[]) => void, marksOf: (n: Node) => Mark[]) => {
     if (!L || !cam) return;
-    // [text, x, y, px, alpha, colour]
-    const labels: [string, number, number, number, number, string][] = [];
+    // [text, x, y, px]
+    const labels: [string, number, number, number][] = [];
     const dimmed: Box[] = [];
     let picked: Box | null = null;
     // strongest with the whole calendar in view, gone once a day is big enough to read
     const dim = rankColour ? DIM * Math.max(0, Math.min(1, (160 - cam.s * D) / 100)) : 0;
     const rims: [Box, Odd, boolean?][] = []; // drawn last: they reach into the gaps between the boxes
     const fitText = (text: string, w: number, px: number) => Math.min(px, (w * 0.86) / (0.56 * Math.max(1, text.length)));
-    /** a label for the level above the coloured cells: large, faint, across the whole block */
-    const faint = (text: string, s: Box) => {
-      const px = fitText(text, s.w, Math.min(s.h * 0.32, 150));
-      if (px >= 22) labels.push([text, s.x + s.w / 2, s.y + s.h / 2, px, 0.26, "255,255,255"]);
+    const captions: Caption[] = [];
+    /** names an opened block in the free band of `room` px above it, or not at all */
+    const caption = (text: string, s: Box, room: number, lift = 2) => {
+      const px = Math.min(13, room - lift - 1);
+      if (px >= 9) captions.push({ text, s, bottom: s.y - lift, px });
+      return px >= 9;
     };
-    // only the deepest opened level gets a faint label (the level right above the coloured cells)
-    const depth = (n: Node) => (n.kind === "day" ? 0 : n.kind === "table" ? 1 : n.kind === "hour" ? 2 : 3);
+    /** names a day or table in the gap above it */
+    const captionCell = (n: Node) =>
+      n.kind === "day" ? caption(cellName(n, true), n.s, G * cam.s, cornerGap(n.s.w) + 2) : n.kind === "table" && caption(n.t!, n.s, n.d.b.w * TABLE_GAP * cam.s);
     const isOpen = (n: Node) => !!n.open || (n.kind === "day" && !n.t && n.s.w >= nestPx);
-    const deepest = Math.max(-1, ...nodes.filter(isOpen).map(depth));
+    /** names a month or year above its first cell; once that is above the view, at the top of the view */
+    const heading = (text: string, rest: string, pinnedRest: string, s: Box, room: number, lift: number, most: number) => {
+      const px = Math.min(most, (room - lift) * 0.8);
+      if (px < 9) return false;
+      const pinned = s.y - lift - px < PAD;
+      captions.push({ text, rest: pinned ? pinnedRest : rest, s, bottom: pinned ? Math.min(PAD + px, s.y + s.h - 6) : s.y - lift, px, pinned, left: PAD + padL });
+      return true;
+    };
     const dayPx = cam.s * D;
-    const daysAreCells = dayPx < (table && !rankColour ? HOUR_MIN : MAP_NEST);
-    // months (and years) while the days are the cells
-    if (daysAreCells)
-      for (const m of L.months) {
-        const s = toScreen({ x: m.x, y: m.top, w: MW, h: MH });
-        if (!onScreen(s)) continue;
-        if (s.w >= 60) faint(`${MONTHS[m.m]}${s.w > 240 ? ` ${m.y}` : ""}`, s);
-      }
-    if (L.years.length && dayPx * 7 < 60)
-      for (const y of L.years) {
-        const s = toScreen({ x: y.x, y: y.top, w: 4 * MW + 3 * MGAP, h: YHEAD + 3 * (MH + HEAD) + 2 * MGAP });
-        if (onScreen(s)) faint(String(y.y), s);
-      }
+    const lift = Math.max(4, cornerGap(dayPx) + 3) + (dayPx * (G / D) >= 14 ? G * cam.s : 0); // clear of the selection's corners and of the days' captions
+    let monthsNamed = false;
+    L.months.forEach((m, i) => {
+      const s = toScreen({ x: m.x, y: m.top, w: MW, h: MH });
+      if (!onScreen({ ...s, y: s.y - HEAD * cam.s, h: s.h + HEAD * cam.s })) return;
+      const year = !L.years.length && (i === 0 || m.m === 0) ? String(m.y) : "";
+      // the text may reach a little into the gap above its band
+      monthsNamed = heading(MONTHS[m.m], year, String(m.y), s, (HEAD + MGAP / 3) * cam.s, lift, 15) || monthsNamed;
+    });
+    for (const y of L.years) {
+      const s = toScreen({ x: y.x, y: y.top + YHEAD, w: 4 * MW + 3 * MGAP, h: 3 * (MH + HEAD) + 2 * MGAP });
+      const room = (YHEAD + YGAP / 3) * cam.s;
+      // one name at the top of the view is enough: the months carry the year there
+      if (onScreen({ ...s, y: s.y - room, h: s.h + room }) && !(monthsNamed && s.y - 24 < PAD)) heading(String(y.y), "", "", s, room, 4, 20);
+    }
     for (const n of nodes) {
       const s = n.s;
       if (!n.d.month) {
@@ -919,7 +932,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
         // its children carry the colour; only a dark ground marks the block
         ctx.fillStyle = "#0d0f15";
         ctx.fillRect(s.x, s.y, s.w, s.h);
-        if (depth(n) === deepest) faint(cellName(n, true), s);
+        captionCell(n);
       } else {
         const gr = n.t ? grainOf(n.t) : null;
         const pic = gr && (n.kind === "day" || n.kind === "table" || (n.kind === "hour" && gr.step < 60)) ? grainPic(gr, n.d.key) : null;
@@ -950,10 +963,11 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
           ctx.fillStyle = fill;
           ctx.fillRect(s.x, s.y, s.w, s.h);
         }
-        if (s.w >= 46 && s.h >= 22) {
+        // a name goes across a plain cell, but not across a picture that has room above it
+        if (s.w >= 46 && s.h >= 22 && !(pic && captionCell(n))) {
           const text = cellName(n, false);
           const px = fitText(text, s.w, Math.max(11, Math.min(26, s.w * 0.16, s.h * 0.4)));
-          if (px >= 9) labels.push([text, s.x + s.w / 2, s.y + s.h / 2, px, 0.92, "255,255,255"]);
+          if (px >= 9) labels.push([text, s.x + s.w / 2, s.y + s.h / 2, px]);
         }
       }
       const rim = rimOf(n);
@@ -1014,16 +1028,19 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.lineJoin = "round";
-    for (const [text, x, y, px, a, colour] of labels) {
-      ctx.font = `${a < 0.5 ? 800 : 700} ${px}px ${DISPLAY}`;
-      if (a > 0.5) {
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = "rgba(0,0,0,0.55)";
-        ctx.strokeText(text, x, y);
-      }
-      ctx.fillStyle = `rgba(${colour},${a})`;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(0,0,0,0.55)";
+    ctx.fillStyle = "rgba(255,255,255,0.92)";
+    for (const [text, x, y, px] of labels) {
+      ctx.font = `700 ${px}px ${DISPLAY}`;
+      ctx.strokeText(text, x, y);
       ctx.fillText(text, x, y);
     }
+    // what is pinned lies over the cells; a caption it would half cover is left out
+    const pins = captions.filter((c) => c.pinned);
+    const covered = (c: Caption) => pins.some((p) => c.bottom > p.bottom - p.px - 6 && c.bottom - c.px < p.bottom + 6 && c.s.x < p.s.x + p.s.w && c.s.x + c.s.w > p.s.x && c.s.x < Math.max(p.s.x, p.left ?? 0) + p.px * 6);
+    for (const c of captions) if (!c.pinned && !covered(c)) drawCaption(ctx, c);
+    for (const c of pins) drawCaption(ctx, c);
   };
 
   // ---------------------------------------------------------------- draw
@@ -1620,9 +1637,59 @@ function drawTile(ctx: CanvasRenderingContext2D, s: Box, { head, name, rows, off
   ctx.restore();
 }
 
+interface Caption {
+  text: string;
+  /** after it, dimmer: a month's year */
+  rest?: string;
+  /** the block it names */
+  s: Box;
+  bottom: number;
+  px: number;
+  /** held at the top of the view, over the cells */
+  pinned?: boolean;
+  /** where the free part of the view starts: the text stays right of it while its block reaches there */
+  left?: number;
+}
+
+/** A block's name, flush with its left edge. */
+function drawCaption(ctx: CanvasRenderingContext2D, { text, rest, s, bottom, px, pinned, left }: Caption) {
+  ctx.save();
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  const bold = `700 ${px}px ${DISPLAY}`;
+  const plain = `400 ${px}px "Red Hat Text", system-ui, sans-serif`;
+  ctx.font = bold;
+  const w1 = ctx.measureText(text).width;
+  ctx.font = plain;
+  const gap = px * 0.35;
+  const w = w1 + (rest ? gap + ctx.measureText(rest).width : 0);
+  const x = Math.max(s.x, Math.min(left ?? s.x, s.x + s.w - w));
+  const y = bottom - px * 0.1;
+  if (w <= s.w) {
+    if (pinned) {
+      ctx.fillStyle = "rgba(7,8,12,0.88)"; // MAP_BG
+      ctx.beginPath();
+      ctx.roundRect(x - 6, bottom - px - 4, w + 12, px + 9, 4);
+      ctx.fill();
+    }
+    ctx.font = bold;
+    ctx.fillStyle = "#e6e8ee";
+    ctx.fillText(text, x, y);
+    if (rest) {
+      ctx.font = plain;
+      ctx.fillStyle = "#8d93a3";
+      ctx.fillText(rest, x + w1 + gap, y);
+    }
+  }
+  ctx.restore();
+}
+
+/** px between a box of width `w` and the corner marks around it */
+const cornerGap = (w: number) => Math.max(3, Math.min(7, w * 0.04));
+
 /** The selection: corner marks just outside the box, as a full outline means a spike or gap. */
 function corners(ctx: CanvasRenderingContext2D, s: Box) {
-  const o = Math.max(3, Math.min(7, s.w * 0.04));
+  const o = cornerGap(s.w);
   const a = Math.max(4, Math.min(22, s.w * 0.16));
   ctx.strokeStyle = "#ffffff";
   ctx.lineWidth = 2;
