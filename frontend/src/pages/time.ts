@@ -105,6 +105,11 @@ export function clockChange(key: string, tz: string): ClockChange | null {
   return { hour: new Date(b + before + Math.min(0, by)).getUTCHours(), by };
 }
 
+/** "+1 h" or "−1 h", for a mark. */
+export const clockShort = ({ by }: ClockChange): string => {
+  const min = Math.round(Math.abs(by) / 6e4);
+  return `${by > 0 ? "+" : "−"}${min % 60 ? `${min} min` : `${min / 60} h`}`;
+};
 /** "Clock change: 02:00 does not exist …", for a tooltip or the panel. */
 export const clockText = ({ hour, by }: ClockChange): string => {
   const min = Math.abs(by) / 60_000;
