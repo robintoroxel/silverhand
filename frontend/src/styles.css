@@ -1741,6 +1741,23 @@ body.dragging-split {
 .canvas-wrap canvas:active {
   cursor: grabbing;
 }
+.canvas-wrap .scrollbar {
+  position: absolute;
+  right: 0;
+  width: 10px;
+  touch-action: none;
+}
+.canvas-wrap .scrollbar > div {
+  position: absolute;
+  right: 2px;
+  width: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.28);
+}
+.canvas-wrap .scrollbar:hover > div,
+.canvas-wrap .scrollbar:active > div {
+  background: rgba(255, 255, 255, 0.5);
+}
 .canvas-note {
   position: absolute;
   inset: 0;
