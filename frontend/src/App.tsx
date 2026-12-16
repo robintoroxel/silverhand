@@ -4,7 +4,7 @@ import { DatasetPicker } from "./shared/DatasetPicker";
 import { ManagePage } from "./manage/ManagePage";
 import { DailyCounts } from "./pages/DailyCounts";
 import { ValueShapes } from "./pages/ValueShapes";
-import { WeekLoom } from "./pages/WeekLoom";
+import { WeekdayPatterns } from "./pages/WeekdayPatterns";
 import { useScan } from "./scan";
 import { findingStatus } from "./shared/findings";
 import { anomalyHash, findingHash, groupHash, navigate, parseRange } from "./links";
@@ -71,7 +71,7 @@ export function App() {
   }, [reload]);
 
   const scan = useScan(catalog?.generation);
-  const route = hash.startsWith("#/manage") ? "manage" : hash.startsWith("#/shapes") ? "shapes" : hash.startsWith("#/loom") ? "loom" : "counts";
+  const route = hash.startsWith("#/manage") ? "manage" : hash.startsWith("#/shapes") ? "shapes" : /^#\/(weekdays|loom)/.test(hash) ? "loom" : "counts";
   const params = new URLSearchParams(hash.split("?")[1] ?? "");
   const findingId = params.get("finding");
   const linkRange = parseRange(params);
@@ -90,8 +90,8 @@ export function App() {
           <a href="#/counts" className={route === "counts" ? "active" : ""}>
             Daily Counts
           </a>
-          <a href="#/loom" className={route === "loom" ? "active" : ""}>
-            Week Loom
+          <a href="#/weekdays" className={route === "loom" ? "active" : ""}>
+            Weekday Patterns
           </a>
           <a href="#/shapes" className={route === "shapes" ? "active" : ""}>
             Value Shapes
@@ -122,7 +122,7 @@ export function App() {
         route === "counts" ? (
           <DailyCounts catalog={catalog} scan={scan.scan} anomalies={anomalies} table={params.get("table")} day={params.get("day")} pick={params.get("pick")} findingId={findingId} onCreated={reload} onLink={(ids, aid) => scan.link(ids, aid)} />
         ) : route === "loom" ? (
-          <WeekLoom
+          <WeekdayPatterns
             catalog={catalog}
             scan={scan.scan}
             anomalies={anomalies}

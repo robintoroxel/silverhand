@@ -55,27 +55,27 @@ export function shapesHash(o: { table?: string | null; column?: string | null; d
   return `#/shapes${p.size ? `?${p}` : ""}`;
 }
 
-/** An hour (or a whole day, without `hour`) of a table on Week Loom. */
+/** An hour (or a whole day, without `hour`) of a table on Weekday Patterns. */
 export function loomHash(o: { table?: string | null; day?: string | null; hour?: number | null; finding?: string | null }): string {
   const p = new URLSearchParams();
   if (o.table) p.set("table", o.table);
   if (o.day) p.set("day", o.day);
   if (o.hour != null) p.set("hour", String(o.hour));
   if (o.finding) p.set("finding", o.finding);
-  return `#/loom${p.size ? `?${p}` : ""}`;
+  return `#/weekdays${p.size ? `?${p}` : ""}`;
 }
 
 type Tests = Pick<Finding, "test" | "also">;
 const has = (f: Tests, test: string) => f.test === test || f.also.some((a) => a.test === test);
 export const fitsCounts = (f: Tests) => has(f, "rows");
 export const fitsShapes = (f: Tests) => has(f, "shape");
-/** Week Loom draws row counts per hour, so it shows row-count findings and duplicate rows (loads written twice). */
+/** Weekday Patterns draws row counts per hour, so it shows row-count findings and duplicate rows (loads written twice). */
 export const fitsLoom = (f: Tests) => has(f, "rows") || has(f, "duplicates");
 
 export type ViewPage = "counts" | "loom" | "shapes";
-export const PAGE_LABEL: Record<ViewPage, string> = { counts: "Daily Counts", loom: "Week Loom", shapes: "Value Shapes" };
+export const PAGE_LABEL: Record<ViewPage, string> = { counts: "Daily Counts", loom: "Weekday Patterns", shapes: "Value Shapes" };
 
-/** Every page that shows a finding, best first: row counts on Daily Counts and Week Loom, duplicates on Week Loom,
+/** Every page that shows a finding, best first: row counts on Daily Counts and Weekday Patterns, duplicates on Weekday Patterns,
  * format shapes on Value Shapes. A finding that folded another test in (`also`) is shown where that one fits too. */
 export function pagesOf(f: Tests): ViewPage[] {
   const out: ViewPage[] = [];

@@ -1901,7 +1901,7 @@ fieldset.attach .check {
   transform: translateX(-100%);
 }
 
-/* Week Loom: the small bar charts in the side panel */
+/* Weekday Patterns: the small bar charts in the side panel */
 svg.loom-bars {
   width: 100%;
   height: 56px;

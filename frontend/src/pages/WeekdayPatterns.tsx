@@ -1,4 +1,4 @@
-// Week Loom: every table as weeks across and weekdays down, each day split into its hours (or one cell per day
+// Weekday Patterns: every table as weeks across and weekdays down, each day split into its hours (or one cell per day
 // when the data spans years). The same hour of the same weekday lines up in a row, which is how the scan judges a
 // slot: against the median of that slot in earlier weeks. Colour is that ratio (the Daily Counts scale) or the
 // table's rhythm (rows per hour). Row-count and duplicate-row findings are outlined on their hours. Click an hour
@@ -17,13 +17,24 @@ import { fmtDay, fmtMult, localToUtc, MONTHS, pad2, parseDay, tzOffset, WEEKDAYS
 const BG = "#0f1114";
 const OUT = "#14171b"; // outside the data
 const LABEL_W = 46; // sticky weekday labels, px
+const RIGHT_W = 42; // the same labels again at the right edge, px
+const TOP = 12; // px kept free above the tables, and for the week axis below them
+const BOTTOM = 24;
 const DAY_MS = 86_400_000;
 
-/** World layout per grain: slot width 1, a gap between weeks, weekday rows, a header per table. */
-const GEOM = {
-  hour: { G: 2.5, RH: 5, RG: 0.8, TH: 10 },
-  day: { G: 0.25, RH: 1, RG: 0.15, TH: 2.6 },
-};
+/** World layout: a slot is 1 wide, with a gap between weeks that depends on the grain. Heights are multiples of a
+ * weekday row's, which is set so that a row is ROW_MIN to ROW_MAX px high when every week is in view: labels stay
+ * readable however long the data is, and tables that don't fit are a scroll away. */
+const WEEK_GAP = { hour: 2.5, day: 0.25 };
+const ROW_GAP = 0.12;
+const WEEKEND_GAP = 0.45; // extra, between Friday and Saturday: the rows read as 5 + 2
+const HEAD = 1.8; // a table's header
+const BLOCK = HEAD + 7 * (1 + ROW_GAP) + WEEKEND_GAP + 0.4; // a whole table
+const ROW_MIN = 13;
+const ROW_MAX = 24;
+const IMG_ROW = 5; // px per weekday in the cell image; its middle one is drawn, so smoothing never mixes two weekdays
+/** Top of a weekday's row below the first one's, in row heights. */
+const rowTop = (wd: number) => wd * (1 + ROW_GAP) + (wd >= 5 ? WEEKEND_GAP : 0);
 
 /** Calm unless the slot is off by more than a quarter and by more than Poisson noise (3 sd): halving 300 rows
  * shows, 5 rows where 10 are usual does not. Returns log10(n / baseline) for the Daily Counts colour scale. */
@@ -54,6 +65,17 @@ const flow = (t: number) => {
 };
 const rgb = (c: [number, number, number]) => `rgb(${c.map((x) => Math.round(x * 255)).join(",")})`;
 
+/** A weekday's name at both edges of its row. */
+function drawLabel(ctx: CanvasRenderingContext2D, wd: number, y: number, h: number, w: number, color: string, bold: boolean) {
+  ctx.fillStyle = color;
+  ctx.font = `${bold ? "600 " : ""}${Math.max(11, Math.min(13, h * 0.7))}px system-ui, sans-serif`;
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "right";
+  ctx.fillText(WEEKDAYS[wd], LABEL_W - 7, y + h / 2 + 0.5);
+  ctx.textAlign = "left";
+  ctx.fillText(WEEKDAYS[wd], w - RIGHT_W + 7, y + h / 2 + 0.5);
+}
+
 interface Props {
   catalog: Catalog;
   scan: ScanState | null;
@@ -75,7 +97,7 @@ interface T {
   y: number; // world y of the header
 }
 
-export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId, onCreated, onLink }: Props) {
+export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, findingId, onCreated, onLink }: Props) {
   const [loom, setLoom] = useState<Loom | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [wrap, setWrap] = useState<HTMLDivElement | null>(null);
@@ -98,10 +120,14 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
 
   const tz = loom?.tz ?? "UTC";
   const SL = loom?.slots ?? 24;
-  const geo = GEOM[loom?.grain ?? "hour"];
-  const CW = SL + geo.G; // a week column
-  const TB = geo.TH + 7 * (geo.RH + geo.RG) + geo.RH; // a table block
+  const CW = SL + WEEK_GAP[loom?.grain ?? "hour"]; // a week column
   const NW = loom?.weeks ?? 0;
+  const viewW = Math.max(10, size.w - LABEL_W - RIGHT_W);
+  const viewH = Math.max(10, size.h - TOP - BOTTOM);
+  const homeS = (viewW / (NW * CW + 2)) * 0.98; // every week in view
+  const RH = Math.min(ROW_MAX, Math.max(ROW_MIN, viewH / (BLOCK * Math.max(1, loom?.tables.length ?? 1)))) / homeS; // a weekday row
+  const TH = HEAD * RH;
+  const TB = BLOCK * RH;
   const mondayMs = loom?.monday ? Date.UTC(...(parseDay(loom.monday) as [number, number, number])) : 0;
   const slotMs = SL === 24 ? 3_600_000 : DAY_MS;
 
@@ -114,7 +140,7 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
     [loom, TB],
   );
   const H = tables.length * TB;
-  /** every cell's colour, and the same as an image (a pixel per hour, a row per weekday) for when cells are tiny */
+  /** every cell's colour, and the same as an image (a pixel per hour, IMG_ROW equal rows per weekday) for when cells are tiny */
   const paint = useMemo(
     () =>
       new Map(
@@ -128,12 +154,12 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
           if (SL !== 24) return [t.name, { css, img: null }];
           const img = document.createElement("canvas");
           img.width = Math.max(1, NW * SL);
-          img.height = 7;
+          img.height = 7 * IMG_ROW;
           const ctx = img.getContext("2d")!;
           css.forEach((c, k) => {
             const g = Math.floor(k / SL);
             ctx.fillStyle = c;
-            ctx.fillRect(Math.floor(g / 7) * SL + (k % SL), g % 7, 1, 1);
+            ctx.fillRect(Math.floor(g / 7) * SL + (k % SL), (g % 7) * IMG_ROW, 1, IMG_ROW);
           });
           return [t.name, { css, img }];
         }),
@@ -153,7 +179,7 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
     const g = Math.floor(k / SL);
     return Math.floor(g / 7) * CW + (k % SL);
   };
-  const yOfRow = (t: T, wd: number) => t.y + geo.TH + wd * (geo.RH + geo.RG);
+  const yOfRow = (t: T, wd: number) => t.y + TH + rowTop(wd) * RH;
 
   const marks = useMemo(() => toMarks((scan?.findings ?? []).filter((f) => allFindings || fitsLoom(f)), anomalies), [scan, anomalies, allFindings]);
   const loomMarks = useMemo(() => toMarks((scan?.findings ?? []).filter(fitsLoom), anomalies), [scan, anomalies]);
@@ -168,12 +194,19 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
 
   // ---------------------------------------------------------------- camera: everything first; links fly to their cell
   const content = () => ({ x: -1, y: -2, w: NW * CW + 2, h: H + 4 });
-  const home = () => fit(content(), Math.max(10, size.w - LABEL_W), size.h - 24, 0.97);
-  /** The loom can't be dragged out of view: zoomed out it stays centred right of the labels, zoomed in its edges stop at the view's. */
-  const bound = (c: Camera): Camera => (size.w ? clampCam(c, content(), { x: LABEL_W, y: 12, w: Math.max(10, size.w - LABEL_W), h: size.h - 24 }, size.w, size.h) : c);
-  useEffect(() => setCam((c) => (c && loom ? bound(c) : c)), [size.w, size.h]); // eslint-disable-line react-hooks/exhaustive-deps
+  const view = { x: LABEL_W, y: TOP, w: viewW, h: viewH };
+  /** The tables can't be dragged out of view: zoomed out they stay centred between the labels, zoomed in their edges stop at the view's. */
+  const bound = (c: Camera): Camera => (size.w ? clampCam(c, content(), view, size.w, size.h) : c);
+  const home = () => bound({ s: homeS, cx: 0, cy: -1e9 }); // every week, from the first table down
+  // a resize changes the row height: keep the same rows in view, and all weeks if they were
+  const laidOut = useRef({ RH, homeS });
   useEffect(() => {
-    if (loom && size.w && !cam) setCam({ ...home(), cx: home().cx - LABEL_W / 2 / home().s });
+    const was = laidOut.current;
+    laidOut.current = { RH, homeS };
+    if (loom && size.w) setCam((c) => (c ? bound({ ...c, s: c.s <= was.homeS * 1.01 ? homeS : Math.max(homeS, c.s), cy: (c.cy * RH) / was.RH }) : c));
+  }, [size.w, size.h]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (loom && size.w && !cam) setCam(home());
   }, [loom, size.w, cam]); // eslint-disable-line react-hooks/exhaustive-deps
   const target = findingId ? (loomMarks.find((m) => m.f.id === findingId)?.f ?? null) : null;
   const shown = useRef<string | null>(null);
@@ -193,7 +226,7 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
     const box = { x: Math.max(0, w - 3) * CW - 1, y: sel.t.y - 1, w: Math.min(NW, 7) * CW, h: TB + 2 };
     flight.current?.();
     // not the effect's cleanup: the camera changes every frame of the flight, which re-runs this effect
-    flight.current = fly(cam, bound(fit(box, size.w - LABEL_W, size.h - 24, 0.9)), setCam, 450);
+    flight.current = fly(cam, bound(fit(box, viewW, viewH, 0.9)), setCam, 450);
   }, [loom, cam, size.w, size.h, sel, target, table, day, hour, tz]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toS = (x: number, y: number, c: Camera) => [(x - c.cx) * c.s + size.w / 2, (y - c.cy) * c.s + size.h / 2] as const;
@@ -219,17 +252,17 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
       const { css, img } = paint.get(t.name)!;
       if (t.y > wy1 || t.y + TB < wy0) continue;
       const [, hy] = toS(0, t.y, cam);
-      if (geo.TH * s > 10) {
+      if (TH * s > 10) {
         const info = catalog.tables.find((x) => x.name === t.name);
         ctx.fillStyle = "#e8eaee";
-        ctx.font = `600 ${Math.min(14, geo.TH * s * 0.45)}px system-ui, sans-serif`;
+        ctx.font = `600 ${Math.min(14, TH * s * 0.45)}px system-ui, sans-serif`;
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
-        ctx.fillText(`${info?.database ?? ""}.${info?.schema ?? ""}.${t.name}`, Math.max(LABEL_W + 4, toS(0, 0, cam)[0]), hy + geo.TH * s * 0.45);
+        ctx.fillText(`${info?.database ?? ""}.${info?.schema ?? ""}.${t.name}`, Math.max(LABEL_W + 4, toS(0, 0, cam)[0]), hy + TH * s * 0.45);
       }
       for (let wd = 0; wd < 7; wd++) {
         const [, ry] = toS(0, yOfRow(t, wd), cam);
-        const rh = geo.RH * s;
+        const rh = RH * s;
         if (ry > size.h || ry + rh < 0) continue;
         for (let w = w0; w < w1; w++) {
           const g = w * 7 + wd;
@@ -239,7 +272,7 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
             ctx.fillRect(cx, ry, SL * s, rh);
           }
           if (img && s <= 3) {
-            ctx.drawImage(img, w * SL, wd, SL, 1, cx, ry, SL * s, rh);
+            ctx.drawImage(img, w * SL, wd * IMG_ROW + 2, SL, 1, cx, ry, SL * s, rh);
             continue;
           }
           for (let h = 0; h < SL; h++) {
@@ -277,7 +310,7 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
           const [x, y] = toS(w * CW + a, yOfRow(t, g % 7), cam);
           ctx.strokeStyle = m.color;
           ctx.lineWidth = m.f.id === findingId ? 2.5 : s > 4 ? 1.8 : 1.2;
-          ctx.strokeRect(x - 0.5, y - 0.5, Math.max(2, (b - a + 1) * s) + 1, geo.RH * s + 1);
+          ctx.strokeRect(x - 0.5, y - 0.5, Math.max(2, (b - a + 1) * s) + 1, RH * s + 1);
         }
       }
       if (sel && sel.t === t) {
@@ -285,25 +318,21 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
         const [x, y] = toS(w * CW + (sel.h ?? 0), yOfRow(t, sel.g % 7), cam);
         ctx.strokeStyle = "#ffffff";
         ctx.lineWidth = 2;
-        ctx.strokeRect(x - 1, y - 1, (sel.h != null ? Math.max(3, s) : SL * s) + 2, geo.RH * s + 2);
+        ctx.strokeRect(x - 1, y - 1, (sel.h != null ? Math.max(3, s) : SL * s) + 2, RH * s + 2);
         if (sel.h != null) {
           // the same slot in every other week
           ctx.fillStyle = "rgba(255,255,255,0.55)";
           for (let k = w0; k < w1; k++) if (k !== w) ctx.fillRect(toS(k * CW + sel.h, 0, cam)[0], y - 3, Math.max(1.5, s), 2);
         }
       }
-      // sticky weekday labels
-      if (geo.RH * s >= 7) {
-        ctx.fillStyle = "rgba(15,17,20,0.9)";
-        ctx.fillRect(0, toS(0, yOfRow(t, 0), cam)[1] - 2, LABEL_W, 7 * (geo.RH + geo.RG) * s + 2);
-        ctx.font = `${Math.min(12, geo.RH * s * 0.7)}px system-ui, sans-serif`;
-        ctx.textAlign = "right";
-        ctx.textBaseline = "middle";
-        for (let wd = 0; wd < 7; wd++) {
-          ctx.fillStyle = wd >= 5 ? "#6c7480" : "#b5bcc7";
-          ctx.fillText(WEEKDAYS[wd], LABEL_W - 6, toS(0, yOfRow(t, wd), cam)[1] + (geo.RH * s) / 2);
-        }
-      }
+      // weekday labels, sticky at both edges
+      const selWd = sel?.t === t ? sel.g % 7 : -1;
+      ctx.fillStyle = "rgba(15,17,20,0.92)";
+      const ly = toS(0, yOfRow(t, 0), cam)[1] - 2;
+      const lh = (rowTop(6) + 1) * RH * s + 4;
+      ctx.fillRect(0, ly, LABEL_W, lh);
+      ctx.fillRect(size.w - RIGHT_W, ly, RIGHT_W, lh);
+      for (let wd = 0; wd < 7; wd++) drawLabel(ctx, wd, toS(0, yOfRow(t, wd), cam)[1], RH * s, size.w, wd === selWd ? "#ffffff" : wd >= 5 ? "#8f98a5" : "#c3c9d2", wd === selWd);
     }
     // week axis along the bottom: the Monday of each week, hours when a week is wide
     ctx.fillStyle = "rgba(15,17,20,0.9)";
@@ -318,7 +347,7 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
       if (w % every) continue;
       const d = new Date(mondayMs + w * 7 * DAY_MS);
       const x = toS(w * CW, 0, cam)[0];
-      if (x > LABEL_W) ctx.fillText(`${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}${d.getUTCMonth() === 0 || w === w0 ? " " + d.getUTCFullYear() : ""}`, x + 1, size.h - 10);
+      if (x > LABEL_W && x < size.w - 40) ctx.fillText(`${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}${d.getUTCMonth() === 0 || w === w0 ? " " + d.getUTCFullYear() : ""}`, x + 1, size.h - 10);
     }
     if (SL === 24 && colPx > 260)
       for (let w = w0; w < w1; w++)
@@ -336,21 +365,29 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
     if (!ctx || !cam) return;
     ctx.clearRect(0, 0, size.w, size.h);
     if (!hover) return;
-    const [x, y] = toS(xOfCell(hover.k), yOfRow(hover.t, Math.floor(hover.k / SL) % 7), cam);
+    const wd = Math.floor(hover.k / SL) % 7;
+    const [x, y] = toS(xOfCell(hover.k), yOfRow(hover.t, wd), cam);
+    // the whole weekday: its row lit from label to label
+    ctx.fillStyle = "rgba(255,255,255,0.09)";
+    ctx.fillRect(LABEL_W, y, size.w - LABEL_W - RIGHT_W, RH * cam.s);
+    ctx.fillStyle = "#e8eaee";
+    ctx.fillRect(6, y, LABEL_W - 8, RH * cam.s);
+    ctx.fillRect(size.w - RIGHT_W + 2, y, RIGHT_W - 8, RH * cam.s);
+    drawLabel(ctx, wd, y, RH * cam.s, size.w, "#0f1114", true);
     ctx.strokeStyle = "rgba(255,255,255,0.6)";
     ctx.lineWidth = 1;
-    ctx.strokeRect(x - 0.5, y - 0.5, Math.max(2, cam.s) + 1, geo.RH * cam.s + 1);
+    ctx.strokeRect(x - 0.5, y - 0.5, Math.max(2, cam.s) + 1, RH * cam.s + 1);
   }, [hover, cam, size]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------------------------------------------------------------- interaction
   const hit = (px: number, py: number): { t: T; k: number } | null => {
-    if (!cam || !loom || px < LABEL_W) return null;
+    if (!cam || !loom || px < LABEL_W || px > size.w - RIGHT_W || py > size.h - 20) return null;
     const [x, y] = toW(px, py, cam);
     const t = tables.find((q) => y >= q.y && y < q.y + TB);
     if (!t) return null;
-    const ry = y - t.y - geo.TH;
-    const wd = Math.floor(ry / (geo.RH + geo.RG));
-    if (ry < 0 || wd > 6 || ry - wd * (geo.RH + geo.RG) > geo.RH) return null;
+    const ry = (y - t.y - TH) / RH;
+    const wd = WEEKDAYS.findIndex((_, i) => ry >= rowTop(i) && ry <= rowTop(i) + 1);
+    if (wd < 0) return null;
     const w = Math.floor(x / CW);
     const h = Math.floor(x - w * CW);
     if (w < 0 || w >= NW || h >= SL) return null;
@@ -395,7 +432,14 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
       e.preventDefault();
       const r = c.getBoundingClientRect();
       const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1;
-      setCam((cm) => (cm ? bound(zoomAt(cm, e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * k * 0.0016), size.w, size.h, home().s, 200)) : cm));
+      flight.current?.();
+      setHover(null);
+      setCam((cm) => {
+        if (!cm) return cm;
+        if (e.ctrlKey || e.metaKey) return bound(zoomAt(cm, e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * k * 0.003), size.w, size.h, homeS, 200));
+        const dx = e.shiftKey ? e.deltaY || e.deltaX : e.deltaX;
+        return bound({ ...cm, cx: cm.cx + (dx * k) / cm.s, cy: cm.cy + (e.shiftKey ? 0 : (e.deltaY * k) / cm.s) });
+      });
     };
     c.addEventListener("wheel", onWheel, { passive: false });
     return () => c.removeEventListener("wheel", onWheel);
@@ -428,7 +472,7 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
     });
   };
 
-  if (err) return <div className="empty">Couldn't load the week loom: {err}</div>;
+  if (err) return <div className="empty">Couldn't load the weekday patterns: {err}</div>;
 
   const selK = sel ? sel.g * SL + (sel.h ?? 0) : -1;
   const selDayRows = sel ? sel.t.n.slice(sel.g * SL, sel.g * SL + SL) : [];
@@ -443,7 +487,7 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
       <div className="canvas-wrap" ref={setWrap}>
         <canvas ref={cv} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => setHover(null)} />
         <canvas ref={over} className="over" />
-        {!loom ? <div className="canvas-note">Threading the loom…</div> : null}
+        {!loom ? <div className="canvas-note">Lining up the weeks…</div> : null}
         {hover && loom ? <LoomTip t={hover.t} k={hover.k} x={hover.x} y={hover.y} w={size.w} SL={SL} day={dayKeyOf(Math.floor(hover.k / SL))} marks={cellMarks(hover.t.name, cellStart(hover.k), cellStart(hover.k + 1))} /> : null}
       </div>
       <aside className="side">
@@ -465,7 +509,7 @@ export function WeekLoom({ catalog, scan, anomalies, table, day, hour, findingId
           judges a slot against the median of that slot in the previous {loom?.baseline_weeks ?? 6} weeks (the next ones while history is short). Colours follow Daily Counts:{" "}
           <span className="dot" style={{ background: countCss(-1.3) }} /> empty, <span className="dot" style={{ background: countCss(-0.6) }} /> fewer, <span className="dot" style={{ background: countCss(0.6) }} /> more,{" "}
           <span className="dot" style={{ background: countCss(1.5) }} /> far more. A slot within a quarter of usual, or within counting noise, stays calm. Row-count and duplicate-row findings are outlined in
-          their status colour. Scroll to zoom, drag to pan; zoomed in, hours turn into bars with the baseline as a yellow tick.
+          their status colour. Point at a row to light up its weekday. Scroll for more tables, Ctrl+scroll or pinch to zoom, drag to pan; zoomed in, hours turn into bars with the baseline as a yellow tick.
         </p>
         {sel && loom ? (
           <section className="side-sel">
