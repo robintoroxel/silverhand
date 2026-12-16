@@ -28,6 +28,8 @@ export interface TableInfo {
   x_max: number;
   /** rows outside [x_min, x_max]: far from the bulk of the data (placeholder timestamps) */
   strays?: number;
+  /** rows whose time is empty: on no day at all */
+  undated?: number;
   columns: ColumnInfo[];
 }
 
@@ -359,6 +361,8 @@ export interface Counts {
   events: CountEvent[];
   /** rows outside the table's span (placeholder timestamps such as 1970-01-01), per cell; nothing is usual there */
   strays: StrayCell[];
+  /** rows whose time is empty: in no cell */
+  undated: number;
 }
 
 export interface StrayCell {
@@ -379,6 +383,8 @@ export interface CalendarPlan {
   tables: Record<string, { rows_per_active_hour: number; steps: number[] }>;
   /** days with rows far outside their table's span (1970-01-01, 1900-01-01 …): drawn as tiles outside the calendar */
   strays: (StrayCell & { table: string })[];
+  /** tables with rows whose time is empty: one tile for all of them */
+  undated: { table: string; n: number }[];
 }
 
 /** Rows per `step`-minute cell of one local day against the same weekday in the weeks around it. */
@@ -414,6 +420,13 @@ export interface ShapeInfo {
   cells: [number, number, string][];
 }
 
+export interface Placeholder {
+  value: string;
+  what: string;
+  count: number;
+  cells: [number, number][];
+}
+
 export interface ShapeColumn {
   table: string;
   column: string;
@@ -424,6 +437,8 @@ export interface ShapeColumn {
   /** the table's rows per period (nulls are rows minus the shapes' values) */
   rows: number[];
   shapes: ShapeInfo[];
+  /** values that probably stand for a missing one, most first; cells: [period, values] */
+  placeholders: Placeholder[];
 }
 
 /** Rows per hour (or day) of every table on a weeks × weekdays grid (GET /api/loom). Cell k is slot k % slots of

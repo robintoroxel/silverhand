@@ -15,7 +15,7 @@ import pytest
 
 import silverhand as sh
 from silverhand.apply import FLAGS_COL
-from silverhand_backend import scan
+from silverhand_backend import counts, scan
 from silverhand_backend.datasets import Registry
 from silverhand_backend.evaluate import ALIAS, evaluate
 from silverhand_backend.store import Store
@@ -31,7 +31,7 @@ KNOWN_GAPS = {
     "M06": "local wall-clock time stored as UTC: a regular grid moves by an hour or two and keeps its counts",
     "R01": "day and month swapped: the null-share test skips timestamp columns, and a swapped date is a valid date",
     "R05": "dates known only to the month: in a text column every 1st looks like any other value",
-    "R06": "rows without a time: no page that works by time sees them",
+    "R06": "rows without a time: Daily Counts has a tile for them, but no test of the scan reports them",
     "T08": "one tenant's events collapse onto one user: distinct values is judged for the whole table, not per tenant",
 }
 DETECTORS = set(scan.TEST_LABEL) | set(scan.TEST_LABEL.values()) | {"strays"}
@@ -101,6 +101,10 @@ def test_rows_outside_time(root: Path) -> None:
     raw = pd.read_parquet(root / "registry" / "raw" / "contracts.parquet")
     assert raw["uploaded_at"].isna().sum() > 0
     assert c.table("contracts").rows == len(raw)
+    n = int(raw["uploaded_at"].isna().sum())
+    assert c.table("contracts").undated == n and c.table("contracts").strays == 0
+    assert counts.plan(c, "Europe/Berlin")["undated"] == [{"table": "contracts", "n": n}]
+    assert counts.count_cells(c, c.table("contracts"), "day", "Europe/Berlin")["undated"] == n
 
 
 def test_pages_load(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:

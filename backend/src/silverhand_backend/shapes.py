@@ -127,6 +127,56 @@ def learn(store: Store, t: TableInfo, c: ColumnInfo, tz: str = "UTC") -> Rule:
     return rule
 
 
+# ------------------------------------------------------------------ placeholders
+# Values that systems and people write when the real one is missing. Only a hint ("placeholder?"), so each kind has
+# a guard against ordinary values: numbers must lie outside the column's usual range, words and dates must be rare.
+_NINES = [int("9" * k) for k in range(3, 10)]
+INT_LIMITS = {2**31 - 1: "largest 32-bit integer", -(2**31): "smallest 32-bit integer"}
+NUMBERS = [-99, *_NINES, *(-n for n in _NINES), *INT_LIMITS]
+WORDS = ["", "-", "--", "---", "?", "??", "???", "n/a", "#n/a", "n.a.", "na", "nan", "nil", "null", "(null)", "none", "undefined",
+         "unknown", "missing", "not available", "tbd", "xxx"]
+_DATES = (r"(1900-01-01|1970-01-01|9999-12-31|0000-00-00|0?1[./]0?1[./](1900|1970)|31[./]12[./]9999|12/31/9999)"
+          r"([ t]00:00(:00([.]0+)?)?z?)?")
+REPEATS = 3  # 1970-01-01 is also somebody's birthday and 999 a price: placeholders only when they repeat
+
+
+def placeholders(store: Store, t: TableInfo, c: ColumnInfo, rule: Rule, total: int, bin_sql: str, loc: pd.DatetimeIndex) -> list[dict[str, Any]]:
+    """The column's likely placeholders, most values first: {value, what, count, cells: [[period, values]]}."""
+    cq = q(c.name)
+    if c.kind == "numeric":
+        if c.lo is None or c.hi is None:
+            return []
+        num = f"CAST({cq} AS DOUBLE)"
+        where = f"{num} IN ({', '.join(map(str, NUMBERS))}) AND ({num} < {c.lo!r} OR {num} > {c.hi!r})"
+    else:
+        low = f"lower(trim(CAST({cq} AS VARCHAR)))"
+        words = ", ".join("'" + w + "'" for w in WORDS)
+        where = f"({low} IN ({words}) OR regexp_full_match({low}, '{_DATES}') OR regexp_full_match({low}, '-9{{3,}}'))"
+    df = store.df(f"SELECT CAST({cq} AS VARCHAR) v, {bin_sql} b, count(*) n FROM {q(t.name)} WHERE {cq} IS NOT NULL AND {where} GROUP BY 1, 2")
+    if df.empty:
+        return []
+    df["i"] = loc.get_indexer(pd.DatetimeIndex(df["b"]))
+    out = []
+    for v, d in df[df["i"] >= 0].groupby("v", sort=False):
+        n, low = int(d["n"].sum()), str(v).strip().lower()
+        if c.kind == "numeric":
+            num = int(float(low))
+            if num > 0 and num not in INT_LIMITS and n < REPEATS:
+                continue
+            what = INT_LIMITS.get(num, "all nines")
+        else:
+            if n >= USUAL_SHARE * total:
+                continue  # a value of its own, such as "none" among discounts
+            if low == "na" and str(v).strip().replace("NA", "A").replace("na", "a") in rule.usual:
+                continue  # Namibia among two-letter countries
+            if "1970" in low and n < REPEATS:
+                continue
+            what = "a word for a missing value" if low in WORDS and low else "empty text" if not low else "all nines" if low.startswith("-9") else "a default date"
+        d = d.sort_values("i")
+        out.append({"value": str(v), "what": what, "count": n, "cells": [[int(i), int(k)] for i, k in zip(d["i"], d["n"])]})
+    return sorted(out, key=lambda p: -p["count"])
+
+
 # ------------------------------------------------------------------ the page
 def page_grain(store: Store) -> str:
     """Bar width for the whole warehouse, from the data's span: days up to two years, then weeks, then months."""
@@ -201,6 +251,7 @@ def profile(store: Store, tz: str) -> dict[str, Any]:
                 "table": name, "column": c.name, "kind": c.kind,
                 "digits": "exact" if rule.exact else "runs",
                 "usual": rule.usual, "rows": rows, "shapes": shapes,
+                "placeholders": placeholders(store, t, c, rule, sum(s["count"] for s in shapes), bin_sql, loc),
             })
     return {
         "grain": grain, "tz": tz, "usual_share": USUAL_SHARE,

@@ -55,6 +55,40 @@ def test_scan_finds_format_shapes(store: Store) -> None:
     assert fs[0]["test"] == "shape" and "unusual shape" in fs[0]["text"]
 
 
+def test_placeholders_in_the_synthetic_data(store: Store) -> None:
+    p = shapes.profile(store, TZ)
+    got = {(c["table"], c["column"], float(x["value"])) for c in p["columns"] for x in c["placeholders"] if c["kind"] == "numeric"}
+    assert ("orders", "amount", -999999.0) in got and ("orders", "quantity", 9999.0) in got
+    assert ("orders", "amount", 999.0) not in got, "a single 999 is a price"
+    assert all(sum(n for _, n in x["cells"]) == x["count"] for c in p["columns"] for x in c["placeholders"])
+
+
+def test_placeholders_are_rare_or_out_of_range(tmp_path: Path) -> None:
+    import pandas as pd
+
+    n = 1000
+    d = pd.DataFrame({
+        "ts": pd.date_range("2026-01-01", periods=n, freq="h"),
+        "country": ["DE", "FR"] * (n // 2),
+        "city": ["Porto", "Faro"] * (n // 2),
+        "discount": ["none", "Summer"] * (n // 2),
+        "born": ["1980-05-0%d" % (i % 9 + 1) for i in range(n)],
+        "score": [float(i % 100) for i in range(n)],
+    })
+    d.loc[10:12, "country"] = "NA"  # Namibia
+    d.loc[10:12, "city"] = "N/A"
+    d.loc[20, "city"] = " "
+    d.loc[10:11, "born"] = "1970-01-01"  # two birthdays
+    d.loc[30, "born"] = "1900-01-01"
+    d.loc[40, "score"] = -99
+    (tmp_path / "silver").mkdir()
+    d.to_parquet(tmp_path / "silver" / "t.parquet")
+    (tmp_path / "meta.json").write_text('{"tables": {"t": {"x": "ts"}}}')
+    p = shapes.profile(Store(tmp_path), TZ)
+    got = {c["column"]: {x["value"]: x["count"] for x in c["placeholders"]} for c in p["columns"]}
+    assert got == {"country": {}, "city": {"N/A": 3, " ": 1}, "discount": {}, "born": {"1900-01-01": 1}, "score": {"-99.0": 1}}
+
+
 def test_calendar_plan_is_decided_by_the_data(store: Store) -> None:
     p = counts.plan(store)
     assert p["top"] == "month"

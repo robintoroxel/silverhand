@@ -2000,3 +2000,14 @@ svg.loom-bars {
   border-top: 1px solid var(--line);
   margin-top: 4px;
 }
+
+/* Value Shapes: the badge of a likely placeholder, as drawn on the canvas */
+.hold-chip {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #f4f1ff;
+  color: #0f1114;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
