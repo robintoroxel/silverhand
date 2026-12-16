@@ -127,8 +127,8 @@ export function AnomalyDetail({ a, findings, tz, reload, onPick, onDetach, onClo
             </button>
           ) : null}
           {Number.isFinite(st) ? (
-            <button onClick={() => navigate(loomHash({ table: a.table_name, day: dayOf(st, tz), hour: hourOf(st, tz) }))} title="Show its first hour on Week Loom, against the same hour in earlier weeks">
-              Week Loom ↗
+            <button onClick={() => navigate(loomHash({ table: a.table_name, day: dayOf(st, tz), hour: hourOf(st, tz) }))} title="Show its first hour on Weekday Patterns, against the same hour in earlier weeks">
+              Weekday Patterns ↗
             </button>
           ) : null}
           {Number.isFinite(st) && a.columns.length ? (
@@ -174,7 +174,7 @@ export function AnomalyDetail({ a, findings, tz, reload, onPick, onDetach, onClo
               ) : snap.source === "week-loom" ? (
                 <div className="metrics">
                   <span>
-                    proposed on Week Loom, {String(snap.day)}
+                    proposed on Weekday Patterns, {String(snap.day)}
                     {snap.hour != null ? ` ${String(snap.hour).padStart(2, "0")}:00` : ""}
                   </span>
                   {snap.rows != null ? <span>{Number(snap.rows).toLocaleString()} rows, earlier weeks ~{fmtNum(snap.usual)}</span> : null}

@@ -46,7 +46,7 @@ interface Props {
   /** one anomaly for the whole window, with every member attached */
   onPropose: () => void;
   onOpen: () => void;
-  /** the window's first hour on Week Loom */
+  /** the window's first hour on Weekday Patterns */
   onOpenLoom: () => void;
   onSolo: (f: F) => void;
   onClose: () => void;
@@ -236,8 +236,8 @@ export function GroupDetail({ g, marks, tz, onPick, onDismissAll, onReopenAll, o
           <button onClick={onOpen} title="Show the window's day on Daily Counts">
             Daily Counts ↗
           </button>
-          <button onClick={onOpenLoom} title="Show the window's hours against the same hours in earlier weeks on Week Loom">
-            Week Loom ↗
+          <button onClick={onOpenLoom} title="Show the window's hours against the same hours in earlier weeks on Weekday Patterns">
+            Weekday Patterns ↗
           </button>
           <button onClick={onClose} title="Close (Esc)">
             ×
