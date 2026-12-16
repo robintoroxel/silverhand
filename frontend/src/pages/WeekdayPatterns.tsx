@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Anomaly, type Catalog, type Loom, type ScanState } from "../api";
 import { fmtSeverity, STATUS_LABEL, toMarks, type Mark } from "../shared/findings";
 import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
-import { clampCam, cutText, fit, fly, prepare, useSize, zoomAt, type Camera } from "../shared/canvas";
+import { clampCam, cutText, fit, fly, prepare, useSize, useWheel, zoomAt, type Camera } from "../shared/canvas";
 import { Scrollbar } from "../shared/Scrollbar";
 import { countColor, countCss } from "../shared/countScale";
 import { countsHash, dayOf, findingHash, fitsLoom, hourOf, loomHash, navigate } from "../links";
@@ -709,26 +709,17 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
     if (!h) return navigate(loomHash({}), true);
     navigate(loomHash({ table: h.t.name, day: dayKeyOf(Math.floor(h.k / SL)), hour: SL === 24 ? h.k % SL : null }), true);
   };
-  useEffect(() => {
-    const c = cv.current;
-    if (!c) return;
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      const r = c.getBoundingClientRect();
-      const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1;
-      stopFlight();
-      setHover(null);
-      setOverClock(null);
-      setCam((cm) => {
-        if (!cm) return cm;
-        if (e.ctrlKey || e.metaKey) return bound(zoomAt(cm, e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * k * 0.003), size.w, size.h, homeS, 200));
-        const dx = e.shiftKey ? e.deltaY || e.deltaX : e.deltaX;
-        return bound({ ...cm, cx: cm.cx + (dx * k) / cm.s, cy: cm.cy + (e.shiftKey ? 0 : (e.deltaY * k) / cm.s) });
-      });
-    };
-    c.addEventListener("wheel", onWheel, { passive: false });
-    return () => c.removeEventListener("wheel", onWheel);
-  }); // eslint-disable-line react-hooks/exhaustive-deps
+  const onWheel = (to: (c: Camera) => Camera) => {
+    stopFlight();
+    setHover(null);
+    setOverClock(null);
+    setCam((c) => (c ? bound(to(c)) : c));
+  };
+  useWheel(
+    cv,
+    (f, px, py) => onWheel((c) => zoomAt(c, px, py, f, size.w, size.h, homeS, 200)),
+    (dx, dy) => onWheel((c) => ({ ...c, cx: c.cx + dx / c.s, cy: c.cy + dy / c.s })),
+  );
 
   // ---------------------------------------------------------------- panel
   const cellMarks = (t: string, a: number, b: number) => loomMarks.filter((m) => m.f.table === t && m.f.start < b && m.f.end > a);

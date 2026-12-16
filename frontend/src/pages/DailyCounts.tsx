@@ -8,7 +8,7 @@ import { api, ROWS_TRACK, type Anomaly, type CalendarPlan, type Catalog, type Co
 import { countCss, legendGradient, legendPos } from "../shared/countScale";
 import { fmtSeverity, STATUS_COLORS, toMarks, type Mark } from "../shared/findings";
 import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
-import { clampCam, cutText, fit, fly, prepare, useSize, zoomAt, type Box, type Camera } from "../shared/canvas";
+import { clampCam, cutText, fit, fly, prepare, useSize, useWheel, zoomAt, type Box, type Camera } from "../shared/canvas";
 import { countsHash, dayOf, findingHash, fitsCounts, navigate } from "../links";
 import { brief, fmtNum, isoNoZ } from "../format";
 import { calmRanker, ranker } from "../shared/rank";
@@ -1341,18 +1341,15 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   };
   /** The hour cell a finer cell sits in (or the hour itself). */
   const toWorldHour = (n: Node): Box => view.nodes.find((m) => m.kind === "hour" && m.d === n.d && m.t === n.t && m.hour === n.hour)?.b ?? n.b;
-  useEffect(() => {
-    const c = cv.current;
-    if (!c) return;
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      const r = c.getBoundingClientRect();
-      const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1;
-      setCam((cm) => (cm && L ? bound(zoomAt(cm, e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * k * 0.0016), size.w, size.h, whole().s, 20000)) : cm));
-    };
-    c.addEventListener("wheel", onWheel, { passive: false });
-    return () => c.removeEventListener("wheel", onWheel);
-  }, [L, size, padL]); // eslint-disable-line react-hooks/exhaustive-deps
+  const onWheel = (to: (c: Camera) => Camera) => {
+    setHover(null); // another cell is under the pointer now
+    setCam((c) => (c && L ? bound(to(c)) : c));
+  };
+  useWheel(
+    cv,
+    (f, px, py) => onWheel((c) => zoomAt(c, px, py, f, size.w, size.h, whole().s, 20000)),
+    (dx, dy) => onWheel((c) => ({ ...c, cx: c.cx + dx / c.s, cy: c.cy + dy / c.s })),
+  );
 
   // zoom buttons and keys (+ − 0 and the arrows)
   const camRef = useRef(cam);
@@ -1609,6 +1606,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
             Whole span
           </button>
         </div>
+        <p className="muted small">Ctrl+scroll or pinch zooms, scroll or drag pans.</p>
         <label className="side-row">
           <span className="muted small">Table</span>
           <select value={table ?? ""} onChange={(e) => navigate(countsHash({ table: e.target.value || null, day }), true)}>
@@ -1651,7 +1649,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
           <p className="muted small">
             Rows per cell ÷ the median of the same weekday (and hour) in the weeks around it. Cyan: nothing arrived.{" "}
             A glowing rim marks a box with a spike or gap inside (by rows: white-hot for a spike, ash blue for a gap): a brighter, wider glow means further from usual, days with nothing to see step back while zoomed out, and rims nest, from the day to the table to the hour, down to the cell itself. Days get one by the count rule (over {dayMultiple}×, or empty) or a row-count finding of the scan; spikes of single hours (over {hourMultiple}×) show in their own cell and, zoomed in, around their hour and table. The sliders set both multiples; empty cells and findings are marked at any setting. A finding on one group of rows, such as one carrier, only has the rim: the table's total hides it.{" "}
-            Hatched tiles behind a dashed line are suspicious dates: rows far outside their table's span, mostly placeholder timestamps such as 1970-01-01. They are not part of the calendar and have no usual, so only their rows are counted. <b>No date</b> is the tile of the rows whose time is empty. Scroll to zoom, drag to pan, double-click to dive, click a day to read it.
+            Hatched tiles behind a dashed line are suspicious dates: rows far outside their table's span, mostly placeholder timestamps such as 1970-01-01. They are not part of the calendar and have no usual, so only their rows are counted. <b>No date</b> is the tile of the rows whose time is empty. Ctrl+scroll or pinch to zoom, scroll or drag to pan, double-click to dive, click a day to read it.
           </p>
         </details>
         {selDay ? (

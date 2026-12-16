@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Anomaly, type Catalog, type ScanState, type ShapeColumn, type ShapeProfile } from "../api";
 import { fmtSeverity, toMarks, type Mark } from "../shared/findings";
 import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
-import { cutText, prepare, useSize } from "../shared/canvas";
+import { cutText, prepare, useSize, useWheel } from "../shared/canvas";
 import { Scrollbar } from "../shared/Scrollbar";
 import { dayOf, findingHash, fitsShapes, navigate, shapesHash } from "../links";
 import { brief, fmtNum, fmtPct, isoNoZ, longDecimals, shapeName } from "../format";
@@ -485,33 +485,26 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     return { x0: a, x1: a + ww };
   };
   const clampY = (y: number) => Math.max(0, Math.min(Math.max(0, rows.h - size.h), y));
-  useEffect(() => {
-    const c = cv.current;
-    if (!c) return;
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      const r = c.getBoundingClientRect();
-      const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1;
-      setView((v) => {
-        if (!v) return v;
-        if (e.ctrlKey || e.metaKey) {
-          const f = Math.exp(e.deltaY * k * 0.003);
-          const px = e.clientX - r.left;
-          const at = v.x0 + ((px - LW) / plotW) * (v.x1 - v.x0);
-          const w = Math.min(n, Math.max(6, (v.x1 - v.x0) * f));
-          return { ...v, ...clampX(at - ((px - LW) / plotW) * w, w) };
-        }
-        if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
-          const w = v.x1 - v.x0;
-          const d = ((e.shiftKey ? e.deltaY : e.deltaX) * k * w) / plotW;
-          return { ...v, ...clampX(v.x0 + d, w) };
-        }
-        return { ...v, y: clampY(v.y + e.deltaY * k) };
-      });
-    };
-    c.addEventListener("wheel", onWheel, { passive: false });
-    return () => c.removeEventListener("wheel", onWheel);
-  }); // eslint-disable-line react-hooks/exhaustive-deps
+  const onWheel = (to: (v: NonNullable<typeof view>) => NonNullable<typeof view>) => {
+    setHover(null); // another cell is under the pointer now
+    setOverFold(null);
+    setView((v) => (v ? to(v) : v));
+  };
+  useWheel(
+    cv,
+    (f, px) =>
+      onWheel((v) => {
+        const share = (px - LW) / plotW;
+        const w = Math.min(n, Math.max(6, (v.x1 - v.x0) / f));
+        return { ...v, ...clampX(v.x0 + share * (v.x1 - v.x0) - share * w, w) };
+      }),
+    // one way at a time, so that scrolling through the columns doesn't drift in time
+    (dx, dy) =>
+      onWheel((v) => {
+        const w = v.x1 - v.x0;
+        return Math.abs(dx) > Math.abs(dy) ? { ...v, ...clampX(v.x0 + (dx * w) / plotW, w) } : { ...v, y: clampY(v.y + dy) };
+      }),
+  );
 
   // ---------------------------------------------------------------- panel
   const selI = sel && sel.i >= 0 ? sel.i : null;
