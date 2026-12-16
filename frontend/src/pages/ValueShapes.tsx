@@ -15,12 +15,18 @@ import { fmtDay } from "./time";
 
 const LW = 200; // label column, px
 const TH = 24; // table header row
-const LH = 14; // the lane of rare shapes, above the river
-const RH = 18; // river height
-const CH = LH + RH; // a column: lane and river
+/** Heights of a column: the lane of rare shapes, the river under it, and both. */
+interface Size {
+  lane: number;
+  river: number;
+  h: number;
+}
+const SMALL: Size = { lane: 14, river: 18, h: 32 }; // usual shapes only
+const BIG: Size = { lane: 28, river: 24, h: 52 }; // has a rare shape or a finding
 const RG = 6; // gap above a column (finding ticks live here)
+const FH = 22; // the line that stands for a table's quiet columns
 const RARE_W = 3; // px a rare bar is wide at least
-const MONO = "10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+const MONO = "13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 const BG = "#0f1114";
 const NULL = "#050607";
 const SLATE = ["#7d8a9c", "#5d6b7e", "#9aa6b6", "#4a5566", "#b4bfcc", "#3d4654"];
@@ -70,7 +76,24 @@ function written(v: string): string {
   return v === "" || v !== v.trim() || /\s\s/.test(v) ? `“${t}”` : t;
 }
 
-type Row = { kind: "table"; table: string; y: number } | { kind: "col"; col: Col; y: number };
+/** The line of a table's quiet columns (no rare shape, no finding): `cols` are the ones it stands for. */
+type Fold = { kind: "fold"; table: string; cols: Col[]; open: boolean; y: number };
+type Row = { kind: "table"; table: string; y: number } | Fold | { kind: "col"; col: Col; size: Size; y: number };
+
+/** What a fold line says. Nulls are named: they are gaps in a river, and folding must not hide them. */
+function foldText(r: Fold): string {
+  const nulls = r.cols.filter((c) => c.c.rows.some((n, i) => n > c.nonnull[i])).map((c) => c.c.column);
+  const what = `${r.open ? "▾" : "▸"} ${r.cols.length} ${r.cols.length === 1 ? "column" : "columns"} with usual shapes only`;
+  return `${what}${nulls.length ? ` (some nulls in ${nulls.join(", ")})` : ""}${r.open ? "" : `: ${r.cols.map((c) => c.c.column).join(", ")}`}`;
+}
+
+/** The text, cut to a width. */
+function fit(ctx: CanvasRenderingContext2D, text: string, w: number): string {
+  if (ctx.measureText(text).width <= w) return text;
+  let t = text;
+  while (t && ctx.measureText(`${t}…`).width > w) t = t.slice(0, -1);
+  return `${t}…`;
+}
 
 interface Props {
   catalog: Catalog;
@@ -94,6 +117,8 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
   const [hover, setHover] = useState<{ col: Col; i: number; x: number; y: number } | null>(null);
   const [bright, setBright] = useState(false);
   const [onlyRare, setOnlyRare] = useState(() => localStorage.getItem("sh.shapes.onlyRare") === "1");
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set()); // tables whose quiet columns are shown
+  const [overFold, setOverFold] = useState<string | null>(null);
   const [proposal, setProposal] = useState<Proposal | null>(null);
   useEffect(() => localStorage.setItem("sh.shapes.onlyRare", onlyRare ? "1" : "0"), [onlyRare]);
 
@@ -114,19 +139,28 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
   const rows = useMemo(() => {
     const out: Row[] = [];
     let y = 0;
-    let last = "";
-    for (const col of cols) {
-      if (onlyRare && !col.rare && !flagged.has(col.id) && col.id !== `${table}.${column}`) continue;
-      if (col.c.table !== last) {
-        out.push({ kind: "table", table: col.c.table, y });
-        y += TH;
-        last = col.c.table;
-      }
-      out.push({ kind: "col", col, y: y + RG });
-      y += RG + CH;
+    const add = (col: Col) => {
+      const size = col.rare || flagged.has(col.id) ? BIG : SMALL;
+      out.push({ kind: "col", col, size, y: y + RG });
+      y += RG + size.h;
+    };
+    for (const name of new Set(cols.map((c) => c.c.table))) {
+      const open = !onlyRare && opened.has(name);
+      const all = cols.filter((c) => c.c.table === name);
+      // the selected column is never folded away; in an open group it keeps its place
+      const loud = all.filter((c) => c.rare || flagged.has(c.id) || (!open && c.id === `${table}.${column}`));
+      const quiet = all.filter((c) => !loud.includes(c));
+      if (onlyRare && !loud.length) continue;
+      out.push({ kind: "table", table: name, y });
+      y += TH;
+      loud.forEach(add);
+      if (onlyRare || !quiet.length) continue;
+      out.push({ kind: "fold", table: name, cols: quiet, open, y: y + RG });
+      y += RG + FH;
+      if (open) quiet.forEach(add);
     }
     return { list: out, h: y + 12 };
-  }, [cols, onlyRare, flagged, table, column]);
+  }, [cols, onlyRare, opened, flagged, table, column]);
 
   const sel = useMemo(() => {
     const col = cols.find((c) => c.c.table === table && c.c.column === column);
@@ -152,7 +186,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     shown.current = k;
     const r = rows.list.find((x) => x.kind === "col" && x.col === sel.col);
     let { x0, x1, y } = view;
-    if (r && (r.y < y || r.y + CH > y + size.h)) y = Math.max(0, r.y - size.h / 3);
+    if (r && (r.y < y || r.y + (r.kind === "col" ? r.size.h : 0) > y + size.h)) y = Math.max(0, r.y - size.h / 3);
     if (sel.i >= 0 && (sel.i < x0 || sel.i >= x1)) {
       const w = x1 - x0;
       x0 = Math.max(0, Math.min(n - w, sel.i - w / 2));
@@ -160,6 +194,11 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     }
     setView({ x0, x1, y });
   }, [prof, view, size.h, sel, rows, table, column, day, target, tz, n]);
+
+  // fewer rows (a group folded, the filter on): don't stay scrolled past the end
+  useEffect(() => {
+    setView((v) => (v && size.h && v.y > Math.max(0, rows.h - size.h) ? { ...v, y: Math.max(0, rows.h - size.h) } : v));
+  }, [rows.h, size.h]);
 
   const plotW = Math.max(10, size.w - LW - 12);
   const xOf = (i: number) => (view ? LW + ((i - view.x0) / (view.x1 - view.x0)) * plotW : 0);
@@ -170,7 +209,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
    * The rare shapes of a column: a bar per period, as high as the log of their number, split among the shapes.
    * The biggest one in view has its value written beside it, or on the river where the lane is taken.
    */
-  const drawLane = (ctx: CanvasRenderingContext2D, col: Col, y: number, i0: number, i1: number, bw: number, gap: number) => {
+  const drawLane = (ctx: CanvasRenderingContext2D, col: Col, { lane: LH, river: RH }: Size, y: number, i0: number, i1: number, bw: number, gap: number) => {
     const base = y + LH - 3; // clear of the river
     ctx.fillStyle = "rgba(255,255,255,0.1)";
     ctx.fillRect(LW, base, plotW, 1);
@@ -215,7 +254,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     const ty = at === undefined ? y + LH + RH / 2 : y + LH / 2;
     if (at === undefined) {
       ctx.fillStyle = "rgba(15,17,20,0.85)";
-      ctx.fillRect(tx, ty - 7, tw, 14);
+      ctx.fillRect(tx, ty - 9, tw, 18);
     }
     ctx.fillStyle = col.color[s];
     ctx.textAlign = "left";
@@ -252,7 +291,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     }
     for (const r of rows.list) {
       const y = r.y - view.y;
-      if (y > size.h || y + CH + RG < 0) continue;
+      if (y > size.h || y + (r.kind === "col" ? r.size.h : TH) + RG < 0) continue;
       if (r.kind === "table") {
         ctx.fillStyle = "#e8eaee";
         ctx.font = "600 12px system-ui, sans-serif";
@@ -261,7 +300,18 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
         ctx.fillText(`${t?.database ?? ""}.${t?.schema ?? ""}.${r.table}`, 8, y + TH / 2 + 2);
         continue;
       }
+      if (r.kind === "fold") {
+        const over = overFold === r.table;
+        ctx.fillStyle = over ? "#20252c" : "#15181d";
+        ctx.fillRect(8, y, size.w - 20, FH - 2);
+        ctx.fillStyle = over ? "#e8eaee" : "#8a919c";
+        ctx.font = "11px system-ui, sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillText(fit(ctx, foldText(r), size.w - 40), 16, y + FH / 2 - 1);
+        continue;
+      }
       const col = r.col;
+      const { lane: LH, river: RH, h: CH } = r.size;
       const isSel = sel?.col === col;
       ctx.fillStyle = isSel ? "#ffffff" : "#b5bcc7";
       ctx.font = `${isSel ? 600 : 400} 12px system-ui, sans-serif`;
@@ -290,7 +340,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
             ctx.fillRect(x, y + LH, w, yy - y - LH);
           }
         }
-        if (col.rare) drawLane(ctx, col, y, i0, i1, bw, gap);
+        if (col.rare) drawLane(ctx, col, r.size, y, i0, i1, bw, gap);
         // findings: a bar above the river over the finding's periods, in its status colour
         for (const m of marksOf(col)) {
           const a = periodOf(prof, m.f.start);
@@ -326,10 +376,16 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
   const hit = (px: number, py: number): { col: Col; i: number } | null => {
     if (!view || !prof || px < LW) return null;
     const y = py + view.y;
-    const r = rows.list.find((x) => x.kind === "col" && y >= x.y - RG && y < x.y + CH);
+    const r = rows.list.find((x) => x.kind === "col" && y >= x.y - RG && y < x.y + x.size.h);
     if (!r || r.kind !== "col") return null;
     const i = Math.floor(iOf(px));
     return i >= 0 && i < n ? { col: r.col, i } : null;
+  };
+  const foldAt = (py: number): Fold | null => {
+    if (!view) return null;
+    const y = py + view.y;
+    const r = rows.list.find((x) => x.kind === "fold" && y >= x.y && y < x.y + FH);
+    return r?.kind === "fold" ? r : null;
   };
   const drag = useRef<{ x: number; y: number; v: { x0: number; x1: number; y: number }; moved: boolean } | null>(null);
   const onDown = (e: React.PointerEvent) => {
@@ -348,9 +404,11 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
         const w = g.v.x1 - g.v.x0;
         setView({ ...clampX(g.v.x0 - (dx / plotW) * w, w), y: clampY(g.v.y - dy) });
         setHover(null);
+        setOverFold(null);
         return;
       }
     }
+    setOverFold(foldAt(e.clientY - r.top)?.table ?? null);
     const h = hit(e.clientX - r.left, e.clientY - r.top);
     setHover(h ? { ...h, x: e.clientX - r.left, y: e.clientY - r.top } : null);
   };
@@ -359,6 +417,12 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     drag.current = null;
     if (!g || g.moved || !prof) return;
     const r = (e.currentTarget as Element).getBoundingClientRect();
+    const fold = foldAt(e.clientY - r.top);
+    if (fold) {
+      const next = new Set(opened);
+      if (!next.delete(fold.table)) next.add(fold.table);
+      return setOpened(next);
+    }
     const h = hit(e.clientX - r.left, e.clientY - r.top);
     if (!h) return navigate(shapesHash({}), true);
     navigate(shapesHash({ table: h.col.c.table, column: h.col.c.column, day: prof.labels[h.i] }), true);
@@ -435,7 +499,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
   return (
     <div className="page-canvas">
       <div className="canvas-wrap" ref={setWrap}>
-        <canvas ref={cv} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => setHover(null)} />
+        <canvas ref={cv} style={overFold ? { cursor: "pointer" } : undefined} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => (setHover(null), setOverFold(null))} />
         {!prof ? <div className="canvas-note">Reading the shape of every value…</div> : null}
         {hover && prof ? <ShapeTip col={hover.col} i={hover.i} x={hover.x} y={hover.y} w={size.w} prof={prof} shapesAt={shapesAt} /> : null}
       </div>
@@ -444,7 +508,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
           <label className="check" title="Draw the usual shapes in lighter tones, to tell them apart">
             <input type="checkbox" checked={bright} onChange={(e) => setBright(e.target.checked)} /> bright rivers
           </label>
-          <label className="check" title="Hide columns that never had a rare shape or a finding">
+          <label className="check" title="Hide columns that never had a rare shape or a finding, and the lines they are folded into">
             <input type="checkbox" checked={onlyRare} onChange={(e) => setOnlyRare(e.target.checked)} /> only columns with rare shapes
           </label>
         </div>
@@ -453,7 +517,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
           One bar per {prof?.grain ?? "day"}
           {prof ? ` (decided from the data's span)` : ""}. Usual shapes (≥ {fmtPct(prof?.usual_share ?? 0.05)} of the column's values, or seen on at least half of its days) in{" "}
           <span className="dot" style={{ background: (bright ? SLATE : QUIET)[0] }} /> slate, rare ones in hot colours <span className="dot" style={{ background: HOT[0] }} />
-          <span className="dot" style={{ background: HOT[1] }} />, nulls as dark gaps. Rare shapes also have the lane above their river, on a log scale shared by all columns: a single value shows, and 10× as many is a fixed step higher. The biggest one in view has an example beside it, with how many there were. A bar above a lane marks a scan finding on format shapes, in its status colour. Scroll for more columns, Ctrl+scroll or pinch to zoom time,
+          <span className="dot" style={{ background: HOT[1] }} />, nulls as dark gaps. Rare shapes also have the lane above their river, on a log scale shared by all columns: a single value shows, and 10× as many is a fixed step higher. The biggest one in view has an example beside it, with how many there were. A bar above a lane marks a scan finding on format shapes, in its status colour. Columns with neither a rare shape nor a finding are folded into one line per table: click it to show them. Scroll for more columns, Ctrl+scroll or pinch to zoom time,
           drag to pan, click a bar to read it.
         </p>
         {sel && prof ? (
