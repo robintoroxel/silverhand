@@ -1776,6 +1776,18 @@ body.dragging-split {
   flex-direction: column;
   gap: 4px;
 }
+.side-more summary {
+  cursor: pointer;
+}
+.side-more[open] summary {
+  margin-bottom: 6px;
+}
+.side-more p + p {
+  margin-top: 6px;
+}
+.side-group {
+  margin-bottom: 12px;
+}
 .side-sel {
   display: flex;
   flex-direction: column;

@@ -30,6 +30,14 @@ export function prepare(cv: HTMLCanvasElement, w: number, h: number): CanvasRend
   return ctx;
 }
 
+/** The text, cut to a width. */
+export function cutText(ctx: CanvasRenderingContext2D, text: string, w: number): string {
+  if (ctx.measureText(text).width <= w) return text;
+  let t = text;
+  while (t && ctx.measureText(`${t}…`).width > w) t = t.slice(0, -1);
+  return `${t}…`;
+}
+
 /** World → screen: x' = (x − cx)·s + w/2. */
 export interface Camera {
   cx: number;

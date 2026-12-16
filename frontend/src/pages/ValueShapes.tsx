@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Anomaly, type Catalog, type ScanState, type ShapeColumn, type ShapeProfile } from "../api";
 import { fmtSeverity, toMarks, type Mark } from "../shared/findings";
 import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
-import { prepare, useSize } from "../shared/canvas";
+import { cutText, prepare, useSize } from "../shared/canvas";
 import { dayOf, findingHash, fitsShapes, navigate, shapesHash } from "../links";
 import { brief, fmtNum, fmtPct, isoNoZ, longDecimals, shapeName } from "../format";
 import { fmtDay } from "./time";
@@ -85,14 +85,6 @@ function foldText(r: Fold): string {
   const nulls = r.cols.filter((c) => c.c.rows.some((n, i) => n > c.nonnull[i])).map((c) => c.c.column);
   const what = `${r.open ? "▾" : "▸"} ${r.cols.length} ${r.cols.length === 1 ? "column" : "columns"} with usual shapes only`;
   return `${what}${nulls.length ? ` (some nulls in ${nulls.join(", ")})` : ""}${r.open ? "" : `: ${r.cols.map((c) => c.c.column).join(", ")}`}`;
-}
-
-/** The text, cut to a width. */
-function fit(ctx: CanvasRenderingContext2D, text: string, w: number): string {
-  if (ctx.measureText(text).width <= w) return text;
-  let t = text;
-  while (t && ctx.measureText(`${t}…`).width > w) t = t.slice(0, -1);
-  return `${t}…`;
 }
 
 interface Props {
@@ -307,7 +299,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
         ctx.fillStyle = over ? "#e8eaee" : "#8a919c";
         ctx.font = "11px system-ui, sans-serif";
         ctx.textAlign = "left";
-        ctx.fillText(fit(ctx, foldText(r), size.w - 40), 16, y + FH / 2 - 1);
+        ctx.fillText(cutText(ctx, foldText(r), size.w - 40), 16, y + FH / 2 - 1);
         continue;
       }
       const col = r.col;
