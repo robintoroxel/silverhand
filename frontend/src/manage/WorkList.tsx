@@ -10,7 +10,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Anomaly, Finding, ScanState, Status } from "../api";
 import { brief, fmtDuration } from "../format";
-import { fmtSeverity, linkedAnomaly, shownStatus, STATUS_COLORS, type FindingStatus, type Mark } from "../shared/findings";
+import { fmtSeverity, isUndated, linkedAnomaly, shownStatus, STATUS_COLORS, type FindingStatus, type Mark } from "../shared/findings";
 import { TESTS_HELP } from "../shared/ScanControl";
 import { fmtLocal } from "../format";
 import { groupFindings, type Group } from "./groups";
@@ -300,7 +300,7 @@ export function WorkList({ scan, marks, anomalies, sel, onSelect, onDismiss, onP
                       ) : null}
                     </td>
                     <td className="nowrap">
-                      {Number.isFinite(st) ? fmtLocal(st, tz, "hour") : <span className="muted">all time</span>}
+                      {Number.isFinite(st) ? fmtLocal(st, tz, "hour") : <span className="muted">{isUndated(a) ? "no date" : "all time"}</span>}
                       {Number.isFinite(en) ? <span className="muted"> → {fmtLocal(en, tz, "hour")}</span> : null}
                     </td>
                     <td className="num">{Number.isFinite(st) && Number.isFinite(en) ? fmtDuration(en - st) : ""}</td>

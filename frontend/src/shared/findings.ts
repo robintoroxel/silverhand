@@ -36,6 +36,9 @@ export const shownStatus = (s: FindingStatus): FindingStatus => (s === "rejected
 
 const ms = (s: string | null | undefined, fallback: number) => (s ? Date.parse(s.endsWith("Z") ? s : s + "Z") : fallback);
 
+/** An anomaly on rows whose time is empty (the "No date" tile): it is at no time, not at all times. */
+export const isUndated = (a: Anomaly) => !a.predicate.time && !!a.predicate.where?.some((w) => w.op === "is_null");
+
 /** The recorded anomaly a finding has become: the one a person attached it to, else same table and
  * overlapping time, most overlap wins. A rejected anomaly only claims findings attached to it: rejecting
  * decides about that predicate, not about whatever else the scan flagged nearby. */
@@ -47,7 +50,7 @@ export function linkedAnomaly(f: Finding, anomalies: Anomaly[]): Anomaly | null 
   let best: Anomaly | null = null;
   let bestOv = 0;
   for (const a of anomalies) {
-    if (a.table_name !== f.table || a.status === "rejected") continue;
+    if (a.table_name !== f.table || a.status === "rejected" || isUndated(a)) continue;
     const s = ms(a.predicate.time?.start, -Infinity);
     const e = ms(a.predicate.time?.end, Infinity);
     const ov = Math.min(e, f.end) - Math.max(s, f.start);

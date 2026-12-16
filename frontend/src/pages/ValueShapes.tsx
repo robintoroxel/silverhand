@@ -29,6 +29,7 @@ const RARE_W = 3; // px a rare bar is wide at least
 const MONO = "13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 const BG = "#0f1114";
 const NULL = "#050607";
+const HOLD = "#f4f1ff"; // likely placeholders
 const SLATE = ["#7d8a9c", "#5d6b7e", "#9aa6b6", "#4a5566", "#b4bfcc", "#3d4654"];
 const HOT = ["#ff5252", "#ffab40", "#ffe040", "#ff4fa3", "#d46bff", "#40c4ff", "#69f0ae", "#ff7a45"];
 const QUIET = ["#39414d", "#282e37", "#48515f", "#1f242b", "#556070", "#30363f"]; // SLATE, stepped back
@@ -43,6 +44,8 @@ interface Col {
   rareAt: Float64Array; // values in a rare shape, per period
   rare: boolean; // has a rare shape anywhere
   order: number[]; // drawing order: usual by size, then rare
+  hold: ReadonlySet<string>; // values that are likely placeholders
+  holdAt: Set<number>; // the periods with one
 }
 
 function prepCols(p: ShapeProfile): Col[] {
@@ -64,7 +67,9 @@ function prepCols(p: ShapeProfile): Col[] {
     c.shapes.forEach((s, j) => s.usual || counts[j].forEach((k, i) => (rareAt[i] += k)));
     const idx = c.shapes.map((_, i) => i);
     const order = [...idx.filter((i) => c.shapes[i].usual), ...idx.filter((i) => !c.shapes[i].usual)];
-    return { c, id: `${c.table}.${c.column}`, counts, nonnull, color, quiet, rareAt, rare: c.shapes.some((s) => !s.usual), order };
+    const hold = new Set(c.placeholders.map((p) => p.value));
+    const holdAt = new Set(c.placeholders.flatMap((p) => p.cells.map(([i]) => i)));
+    return { c, id: `${c.table}.${c.column}`, counts, nonnull, color, quiet, rareAt, rare: c.shapes.some((s) => !s.usual), order, hold, holdAt };
   });
 }
 
@@ -76,7 +81,10 @@ function written(v: string): string {
   return v === "" || v !== v.trim() || /\s\s/.test(v) ? `“${t}”` : t;
 }
 
-/** The line of a table's quiet columns (no rare shape, no finding): `cols` are the ones it stands for. */
+/** A placeholder as written: quoted where nothing of it would show. */
+const holdText = (v: string) => (v.trim() === "" ? "empty text" : written(v));
+
+/** The line of a table's quiet columns (no rare shape, placeholder or finding): `cols` are the ones it stands for. */
 type Fold = { kind: "fold"; table: string; cols: Col[]; open: boolean; y: number };
 type Row = { kind: "table"; table: string; y: number } | Fold | { kind: "col"; col: Col; size: Size; y: number };
 
@@ -85,6 +93,24 @@ function foldText(r: Fold): string {
   const nulls = r.cols.filter((c) => c.c.rows.some((n, i) => n > c.nonnull[i])).map((c) => c.c.column);
   const what = `${r.open ? "▾" : "▸"} ${r.cols.length} ${r.cols.length === 1 ? "column" : "columns"} with usual shapes only`;
   return `${what}${nulls.length ? ` (some nulls in ${nulls.join(", ")})` : ""}${r.open ? "" : `: ${r.cols.map((c) => c.c.column).join(", ")}`}`;
+}
+
+const CHIP = "placeholder?";
+const CHIP_FONT = "700 10px system-ui, sans-serif";
+/** The badge of a likely placeholder, its left edge at x, centred on y: solid, as nothing else on the page is. Returns its width. */
+function drawChip(ctx: CanvasRenderingContext2D, x: number, y: number): number {
+  ctx.save();
+  ctx.font = CHIP_FONT;
+  const w = ctx.measureText(CHIP).width + 10;
+  ctx.fillStyle = HOLD;
+  ctx.beginPath();
+  ctx.roundRect(x, y - 7, w, 14, 4);
+  ctx.fill();
+  ctx.fillStyle = BG;
+  ctx.textAlign = "left";
+  ctx.fillText(CHIP, x + 5, y + 0.5);
+  ctx.restore();
+  return w;
 }
 
 interface Props {
@@ -132,7 +158,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     const out: Row[] = [];
     let y = 0;
     const add = (col: Col) => {
-      const size = col.rare || flagged.has(col.id) ? BIG : SMALL;
+      const size = col.rare || col.hold.size || flagged.has(col.id) ? BIG : SMALL;
       out.push({ kind: "col", col, size, y: y + RG });
       y += RG + size.h;
     };
@@ -140,7 +166,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
       const open = !onlyRare && opened.has(name);
       const all = cols.filter((c) => c.c.table === name);
       // the selected column is never folded away; in an open group it keeps its place
-      const loud = all.filter((c) => c.rare || flagged.has(c.id) || (!open && c.id === `${table}.${column}`));
+      const loud = all.filter((c) => c.rare || c.hold.size > 0 || flagged.has(c.id) || (!open && c.id === `${table}.${column}`));
       const quiet = all.filter((c) => !loud.includes(c));
       if (onlyRare && !loud.length) continue;
       out.push({ kind: "table", table: name, y });
@@ -226,9 +252,17 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     if (top < 0) return;
     const s = col.order.filter((j) => !col.c.shapes[j].usual).reduce((a, j) => (col.counts[j][top] > col.counts[a][top] ? j : a));
     const shape = col.c.shapes[s];
-    const text = `${written(shape.cells.find((c) => c[0] === top)?.[2] ?? shape.example)} ×${fmtNum(col.counts[s][top])}`;
+    const ex = shape.cells.find((c) => c[0] === top)?.[2] ?? shape.example;
+    const text = `${written(ex)} ×${fmtNum(col.counts[s][top])}`;
+    const held = col.hold.has(ex);
     ctx.font = MONO;
-    const tw = ctx.measureText(text).width + 6;
+    const own = ctx.measureText(text).width + 6;
+    let tw = own;
+    if (held) {
+      ctx.font = CHIP_FONT;
+      tw += ctx.measureText(CHIP).width + 14;
+      ctx.font = MONO;
+    }
     const x = left(top);
     const free = (a: number) => {
       if (a < LW || a + tw > LW + plotW) return false;
@@ -251,6 +285,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     ctx.fillStyle = col.color[s];
     ctx.textAlign = "left";
     ctx.fillText(text, tx + 3, ty + 0.5);
+    if (held) drawChip(ctx, tx + own + 2, ty);
   };
   useEffect(() => {
     const c = cv.current;
@@ -308,10 +343,17 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
       ctx.fillStyle = isSel ? "#ffffff" : "#b5bcc7";
       ctx.font = `${isSel ? 600 : 400} 12px system-ui, sans-serif`;
       ctx.textAlign = "left";
-      ctx.fillText(col.c.column, 16, y + CH / 2 - 5);
+      const up = col.hold.size ? 7 : 0; // room for a third line
+      ctx.fillText(col.c.column, 16, y + CH / 2 - 5 - up);
       ctx.fillStyle = "#6c7480";
       ctx.font = "10px system-ui, sans-serif";
-      ctx.fillText(`${col.c.shapes.length} shapes · ${col.c.usual.length} usual${col.c.digits === "exact" ? " · fixed digits" : ""}`, 16, y + CH / 2 + 8);
+      ctx.fillText(`${col.c.shapes.length} shapes · ${col.c.usual.length} usual${col.c.digits === "exact" ? " · fixed digits" : ""}`, 16, y + CH / 2 + 8 - up);
+      if (up) {
+        const w = drawChip(ctx, 16, y + CH / 2 + 17);
+        ctx.fillStyle = HOLD;
+        ctx.font = "600 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+        ctx.fillText(cutText(ctx, col.c.placeholders.map((p) => holdText(p.value)).join(", "), LW - 16 - w - 12), 16 + w + 6, y + CH / 2 + 17.5);
+      }
       inPlot(() => {
         for (let i = i0; i < i1; i++) {
           const tot = col.c.rows[i];
@@ -332,6 +374,9 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
             ctx.fillRect(x, y + LH, w, yy - y - LH);
           }
         }
+        // periods with a likely placeholder: a light cap on the river
+        ctx.fillStyle = HOLD;
+        for (const i of col.holdAt) if (i >= i0 && i < i1) ctx.fillRect(xOf(i), y + LH - 2, Math.max(3, bw - gap), 4);
         if (col.rare) drawLane(ctx, col, r.size, y, i0, i1, bw, gap);
         // findings: a bar above the river over the finding's periods, in its status colour
         for (const m of marksOf(col)) {
@@ -509,7 +554,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
           One bar per {prof?.grain ?? "day"}
           {prof ? ` (decided from the data's span)` : ""}. Usual shapes (≥ {fmtPct(prof?.usual_share ?? 0.05)} of the column's values, or seen on at least half of its days) in{" "}
           <span className="dot" style={{ background: (bright ? SLATE : QUIET)[0] }} /> slate, rare ones in hot colours <span className="dot" style={{ background: HOT[0] }} />
-          <span className="dot" style={{ background: HOT[1] }} />, nulls as dark gaps. Rare shapes also have the lane above their river, on a log scale shared by all columns: a single value shows, and 10× as many is a fixed step higher. The biggest one in view has an example beside it, with how many there were. A bar above a lane marks a scan finding on format shapes, in its status colour. Columns with neither a rare shape nor a finding are folded into one line per table: click it to show them. Scroll for more columns, Ctrl+scroll or pinch to zoom time,
+          <span className="dot" style={{ background: HOT[1] }} />, nulls as dark gaps. Rare shapes also have the lane above their river, on a log scale shared by all columns: a single value shows, and 10× as many is a fixed step higher. The biggest one in view has an example beside it, with how many there were. A bar above a lane marks a scan finding on format shapes, in its status colour. Columns without a rare shape, placeholder or finding are folded into one line per table: click it to show them. <span className="hold-chip">placeholder?</span> names values that probably stand for a missing one (-999999, N/A, 1900-01-01), with a light cap on the periods that have them: numbers of nines outside the column's usual range, rare words and default dates. Scroll for more columns, Ctrl+scroll or pinch to zoom time,
           drag to pan, click a bar to read it.
         </p>
         {sel && prof ? (
@@ -557,6 +602,39 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
             ) : (
               <p className="muted">Click a bar of this column to read that {prof.grain}.</p>
             )}
+            {sel.col.c.placeholders.length ? (
+              <>
+                <h4>
+                  <span className="hold-chip">placeholder?</span>
+                </h4>
+                <table className="grid small">
+                  <thead>
+                    <tr>
+                      <th>value</th>
+                      <th>looks like</th>
+                      <th className="num">values</th>
+                      <th>seen</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sel.col.c.placeholders.map((p) => {
+                      const [a, b] = [p.cells[0][0], p.cells[p.cells.length - 1][0]];
+                      return (
+                        <tr key={p.value}>
+                          <td className="mono">{holdText(p.value)}</td>
+                          <td>{p.what}</td>
+                          <td className="num">{fmtNum(p.count)}</td>
+                          <td className="small">
+                            <a href={shapesHash({ table: sel.col.c.table, column: sel.col.c.column, day: prof.labels[a] })}>{prof.labels[a]}</a>
+                            {b !== a ? ` → ${prof.labels[b]}` : ""}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </>
+            ) : null}
             <details>
               <summary className="small">Shape inventory ({sel.col.c.shapes.length})</summary>
               <table className="grid small">
@@ -693,6 +771,19 @@ function ShapeTip({ col, i, x, y, w, prof, shapesAt }: { col: Col; i: number; x:
           </span>
         </div>
       ))}
+      {col.c.placeholders.flatMap((p) => {
+        const k = p.cells.find(([j]) => j === i)?.[1];
+        return k
+          ? [
+              <div key={p.value} className="tip-row">
+                <span>
+                  <span className="hold-chip">placeholder?</span> <span className="mono">{holdText(p.value)}</span>
+                </span>
+                <span>{fmtNum(k)}</span>
+              </div>,
+            ]
+          : [];
+      })}
       {at.length > 8 ? <div className="muted small">+ {at.length - 8} more shapes</div> : null}
     </div>
   );

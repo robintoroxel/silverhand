@@ -72,9 +72,44 @@ const DEFAULT_DATES: [string, string][] = [
 export const defaultDate = (d: { key: string; start: number; end: number }): string | null =>
   DEFAULT_DATES.find(([k]) => k === d.key || (Date.parse(k) >= d.start && Date.parse(k) < d.end))?.[1] ?? null;
 
+/** The key of the rows whose time is empty, where a day's key would be. */
+export const NO_DATE = "no-date";
+
 export function fmtDay(k: string): string {
+  if (k === NO_DATE) return "No date";
   const [y, m, d] = parseDay(k);
   return `${WEEKDAYS[weekday(y, m, d)]} ${d} ${MONTHS[m]} ${y}`;
 }
+
+/** A day whose clock was changed: the first hour that is skipped or repeated, and by how much. */
+export interface ClockChange {
+  hour: number;
+  /** ms the clock was moved by: over 0 forward (the hour does not exist), under 0 back (it happens twice) */
+  by: number;
+}
+
+export function clockChange(key: string, tz: string): ClockChange | null {
+  const [y, m, d] = parseDay(key);
+  let a = localToUtc(y, m, d, 0, 0, tz);
+  let b = localToUtc(y, m, d + 1, 0, 0, tz);
+  const before = tzOffset(a, tz);
+  const by = tzOffset(b, tz) - before;
+  if (!by) return null;
+  // the first minute with the new offset
+  while (b - a > 60_000) {
+    const mid = a + Math.floor((b - a) / 120_000) * 60_000;
+    if (tzOffset(mid, tz) === before) a = mid;
+    else b = mid;
+  }
+  // what the old clock would have shown then; when it goes back, the repeated stretch starts earlier by the change
+  return { hour: new Date(b + before + Math.min(0, by)).getUTCHours(), by };
+}
+
+/** "Clock change: 02:00 does not exist …", for a tooltip or the panel. */
+export const clockText = ({ hour, by }: ClockChange): string => {
+  const min = Math.abs(by) / 60_000;
+  const size = min === 60 ? "an hour" : `${min} minutes`;
+  return by > 0 ? `Clocks went forward ${size}: ${pad2(hour)}:00 is skipped, so that hour has few or no rows.` : `Clocks went back ${size}: ${pad2(hour)}:00 happens twice, so that hour can have twice the rows.`;
+};
 
 export const fmtMult = (x: number) => (!Number.isFinite(x) ? "–" : x >= 10 ? `${Math.round(x)}×` : x >= 0.1 ? `${x.toFixed(x >= 1 ? 1 : 2)}×` : `${x.toFixed(3)}×`);

@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { api, type Anomaly, type ScanState, type Status } from "../api";
 import { KIND_HELP, KINDS } from "../shared/kinds";
 import { brief, fmtNum, fmtPct, shapeName } from "../format";
-import { fmtSeverity, shownStatus, STATUS_COLORS, STATUS_LABEL, type Mark } from "../shared/findings";
+import { fmtSeverity, isUndated, shownStatus, STATUS_COLORS, STATUS_LABEL, type Mark } from "../shared/findings";
 import { fmtLocal } from "../format";
 import { countsHash, dayOf, hourOf, loomHash, navigate, shapesHash } from "../links";
 import { fmtDuration } from "../format";
@@ -112,7 +112,7 @@ export function AnomalyDetail({ a, findings, tz, reload, onPick, onDetach, onClo
           {a.table_name} · {a.columns.join(", ") || "–"}
         </span>
         <span className="muted small">
-          {Number.isFinite(st) ? fmtLocal(st, tz, "hour") : "all time"}
+          {Number.isFinite(st) ? fmtLocal(st, tz, "hour") : isUndated(a) ? "no date" : "all time"}
           {Number.isFinite(en) ? ` → ${fmtLocal(en, tz, "hour")}` : ""}
           {Number.isFinite(st) && Number.isFinite(en) ? ` · ${fmtDuration(en - st)}` : ""}
         </span>

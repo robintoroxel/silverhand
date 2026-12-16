@@ -76,6 +76,7 @@ class TableInfo:
     schema: str = "main"
     order: int = 0  # position in meta.json: the catalog tree keeps that order
     strays: int = 0  # rows outside [x_min, x_max]: far from the bulk of the data (placeholder timestamps)
+    undated: int = 0  # rows whose x is null: in no time range at all
 
     def col(self, name: str) -> ColumnInfo:
         for c in self.columns:
@@ -95,6 +96,7 @@ class TableInfo:
             "x_min": self.x_min,
             "x_max": self.x_max,
             "strays": self.strays,
+            "undated": self.undated,
             "columns": [c.to_json() for c in self.columns],
         }
 
@@ -211,6 +213,7 @@ class Store:
         )
         rows = self.con.execute(f"SELECT count(*) FROM {q(name)}").fetchone()[0]
         x_min, x_max, strays = self._span(name)
+        undated = self.con.execute(f"SELECT count(*) FROM {q(name)} WHERE _x IS NULL").fetchone()[0]
 
         infos: list[ColumnInfo] = []
         ids = set(m.get("ids", []))
@@ -242,7 +245,7 @@ class Store:
         self.tables[name] = TableInfo(
             name=name, x=x, key=m.get("key", []), rows=int(rows), x_min=float(x_min), x_max=float(x_max),
             columns=infos, mtime=mtime, database=m.get("database", "default"), schema=m.get("schema", "main"),
-            order=list(self.meta).index(name) if name in self.meta else len(self.meta), strays=strays,
+            order=list(self.meta).index(name) if name in self.meta else len(self.meta), strays=strays, undated=int(undated),
         )
 
     def _span(self, name: str) -> tuple[float, float, int]:

@@ -107,7 +107,7 @@ def count_cells(store: Store, t: TableInfo, grain: str, tz: str, now: pd.Timesta
     starts, ends = _grid(t, grain, tz, now)
     if len(starts) == 0:
         return {"table": t.name, "grain": grain, "tz": tz, "rule": asdict(rule), "starts": [], "ends": [], "tracks": {}, "events": [],
-                "strays": stray_cells(store, t, grain, tz)}
+                "strays": stray_cells(store, t, grain, tz), "undated": t.undated}
     agg = agg.reindex(starts, fill_value=0)
 
     slot = starts.day_of_week if grain == "day" else starts.day_of_week * 24 + starts.hour
@@ -178,7 +178,7 @@ def count_cells(store: Store, t: TableInfo, grain: str, tz: str, now: pd.Timesta
         "ends": (ends.as_unit("ns").asi8 / 1e6).tolist(),
         "tracks": tracks,
         "events": events,
-        "strays": stray_cells(store, t, grain, tz),
+        "strays": stray_cells(store, t, grain, tz), "undated": t.undated,
     }
 
 
@@ -204,7 +204,9 @@ def plan(store: Store, tz: str = "UTC") -> dict[str, Any]:
         out[t.name] = {"rows_per_active_hour": round(per_hour, 2), "steps": steps}
     # days with rows outside their table's span: the calendar draws them as their own months, next to the rest
     strays = [{"table": t.name, **c} for t in tables for c in stray_cells(store, t, "day", tz)]
-    return {"top": "year" if hi - lo > 3 * 365.25 * 86_400_000 else "month", "start": lo, "end": hi, "tables": out, "strays": strays}
+    undated = [{"table": t.name, "n": t.undated} for t in tables if t.undated]  # on no day: one tile of their own
+    return {"top": "year" if hi - lo > 3 * 365.25 * 86_400_000 else "month", "start": lo, "end": hi, "tables": out,
+            "strays": strays, "undated": undated}
 
 
 def grain_cells(store: Store, t: TableInfo, tz: str, step: int) -> dict[str, Any]:

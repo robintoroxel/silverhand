@@ -14,10 +14,12 @@ import { clampCam, cutText, fit, fly, prepare, useSize, zoomAt, type Camera } fr
 import { countColor, countCss } from "../shared/countScale";
 import { countsHash, dayOf, findingHash, fitsLoom, hourOf, loomHash, navigate } from "../links";
 import { brief, fmtNum, isoNoZ } from "../format";
-import { fmtDay, fmtMult, localToUtc, MONTHS, pad2, parseDay, tzOffset, WEEKDAYS } from "./time";
+import { clockChange, clockText, fmtDay, fmtMult, localToUtc, MONTHS, pad2, parseDay, tzOffset, WEEKDAYS, type ClockChange } from "./time";
 
 const BG = "#0f1114";
 const OUT = "#14171b"; // outside the data
+const CLOCK = "#f4f1ff"; // the notch of a clock change
+const CLOCK_R = 5.5; // px, the clock above the uppermost one
 const LABEL_W = 46; // sticky weekday labels, px
 const RIGHT_W = 42; // the same labels again at the right edge, px
 const TOP = 12; // px kept free above the tables, and for the week axis below them
@@ -136,6 +138,22 @@ const flow = (t: number) => {
 };
 const rgb = (c: [number, number, number]) => `rgb(${c.map((x) => Math.round(x * 255)).join(",")})`;
 
+/** A tiny clock face: says what the notches below it are about. */
+function drawClock(ctx: CanvasRenderingContext2D, x: number, y: number) {
+  ctx.beginPath();
+  ctx.arc(x, y, CLOCK_R, 0, 2 * Math.PI);
+  ctx.fillStyle = BG;
+  ctx.fill();
+  ctx.strokeStyle = CLOCK;
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x, y - CLOCK_R * 0.6);
+  ctx.lineTo(x, y);
+  ctx.lineTo(x + CLOCK_R * 0.5, y);
+  ctx.stroke();
+}
+
 /** A weekday's name at both edges of its row. */
 function drawLabel(ctx: CanvasRenderingContext2D, wd: number, y: number, h: number, w: number, color: string, bold: boolean) {
   ctx.fillStyle = color;
@@ -193,6 +211,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
   const [foldOpen, setFoldOpen] = useState(false); // the quiet tables are shown
   const hots = useRef<Hot[]>([]); // what the last drawing made clickable
   const [overHot, setOverHot] = useState(false);
+  const [overClock, setOverClock] = useState<{ g: number; x: number; y: number } | null>(null);
   const [proposal, setProposal] = useState<Proposal | null>(null);
   useEffect(() => localStorage.setItem("sh.loom.mode", mode), [mode]);
   useEffect(() => localStorage.setItem("sh.loom.all", allFindings ? "1" : "0"), [allFindings]);
@@ -306,6 +325,21 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
     const g = Math.floor(k / SL);
     return Math.floor(g / 7) * CW + (k % SL);
   };
+  /** the grid days whose clock was changed: an hour that is missing or counted twice there is no fault */
+  const clock = useMemo(() => {
+    const out = new Map<number, ClockChange>();
+    if (!loom?.monday) return out;
+    for (let g = Math.floor(loom.lo / SL); g <= Math.floor(loom.hi / SL); g++) {
+      const c = clockChange(dayKeyOf(g), tz);
+      if (c) out.set(g, c);
+    }
+    return out;
+  }, [loom, SL, tz]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** the clock change a cell is affected by: its hour, or its day where that is one cell */
+  const clockAt = (k: number): ClockChange | null => {
+    const c = clock.get(Math.floor(k / SL));
+    return c && (SL === 1 || c.hour === k % SL) ? c : null;
+  };
   const yOfRow = (t: T, wd: number) => t.y + TH + rowTop(wd) * RH;
 
   const openFinding = (m: Mark) => navigate(loomHash({ table: m.f.table, day: dayOf(m.f.start, tz), hour: SL === 24 ? hourOf(m.f.start, tz) : null, finding: m.f.id }), true);
@@ -400,6 +434,20 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
       act: () => navigate(loomHash({ table: t.name, day, hour: o.h }), true),
     };
   };
+  /** The notches of the clock changes in view, by table from the top; `first`: the uppermost one of its day, which has the clock. */
+  const notches = (c: Camera): { t: T; g: number; x: number; y: number; r: number; first: boolean }[] => {
+    const r = Math.max(3.5, Math.min(6, c.s * 0.45));
+    const seen = new Set<number>();
+    return tables.flatMap((t) =>
+      [...clock].flatMap(([g, ch]) => {
+        const [x, y] = toS(Math.floor(g / 7) * CW + (SL === 24 ? ch.hour : 0) + 0.5, yOfRow(t, g % 7), c);
+        if (x < LABEL_W || x > size.w - RIGHT_W || y < 2 * CLOCK_R + 4 || y > size.h - 24) return [];
+        const first = !seen.has(g);
+        seen.add(g);
+        return [{ t, g, x, y, r, first }];
+      }),
+    );
+  };
 
   // ---------------------------------------------------------------- draw
   useEffect(() => {
@@ -414,6 +462,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
     const [wx1, wy1] = toW(size.w, size.h, cam);
     const w0 = Math.max(0, Math.floor(wx0 / CW));
     const w1 = Math.min(NW, Math.ceil(wx1 / CW));
+    const marked = notches(cam);
     const bars = SL === 24 && s >= 7; // far enough in: each hour a bar with its baseline as a tick
     const sw = Math.max(0.6, s - (s > 3 ? 0.5 : 0));
     ctx.imageSmoothingEnabled = s < 1; // shrunk, every hour still counts; enlarged, cells stay crisp
@@ -502,6 +551,19 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
           ctx.strokeRect(x - 0.5, y - 0.5, Math.max(2, (b - a + 1) * s) + 1, RH * s + 1);
         }
       }
+      // clock changes: a notch in the top edge of the hour
+      for (const { x, y, r } of marked.filter((m) => m.t === t)) {
+        ctx.beginPath();
+        ctx.moveTo(x - r, y - 1);
+        ctx.lineTo(x + r, y - 1);
+        ctx.lineTo(x, y - 1 + r * 1.3);
+        ctx.closePath();
+        ctx.fillStyle = CLOCK;
+        ctx.fill();
+        ctx.strokeStyle = BG;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
       if (sel && sel.t === t) {
         const w = Math.floor(sel.g / 7);
         const [x, y] = toS(w * CW + (sel.h ?? 0), yOfRow(t, sel.g % 7), cam);
@@ -538,6 +600,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
       ctx.fillText(cutText(ctx, `${foldOpen ? "▾" : "▸"} ${n} quiet ${n === 1 ? "table" : "tables"}${foldOpen ? "" : `: ${fold.names.join(", ")}`}`, w - 16), x + 8, fy + h / 2);
       hots.current.push({ x, y: fy, w, h, act: () => setFoldOpen(!foldOpen) });
     }
+    for (const m of marked) if (m.first) drawClock(ctx, m.x, m.y - CLOCK_R - 2);
     // week axis along the bottom: the Monday of each week, hours when a week is wide
     ctx.fillStyle = "rgba(15,17,20,0.9)";
     ctx.fillRect(0, size.h - 20, size.w, 20);
@@ -562,7 +625,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
             ctx.fillText(pad2(h), x + 1, size.h - 10);
           }
         }
-  }, [loom, cam, size, tables, fold, foldOpen, paint, marks, sel, findingId, catalog, tz]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [loom, cam, size, tables, fold, foldOpen, paint, marks, sel, findingId, catalog, tz, clock]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const c = over.current;
     const ctx = c && cam && size.w ? prepare(c, size.w, size.h) : null;
@@ -616,8 +679,17 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
       if (g.moved) {
         setCam(bound({ ...g.cam, cx: g.cam.cx - dx / g.cam.s, cy: g.cam.cy - dy / g.cam.s }));
         setHover(null);
+        setOverClock(null);
         return;
       }
+    }
+    const [px, py] = [e.clientX - r.left, e.clientY - r.top];
+    // a little more than the notch and its clock, which are small
+    const c = cam && notches(cam).find((m) => Math.abs(px - m.x) <= m.r + 4 && py >= m.y - (m.first ? 2 * CLOCK_R + 5 : 4) && py <= m.y + m.r * 1.3 + 2);
+    setOverClock(c ? { g: c.g, x: px, y: py } : null);
+    if (c) {
+      setOverHot(false);
+      return setHover(null);
     }
     const h = hit(e.clientX - r.left, e.clientY - r.top);
     setOverHot(!!hotAt(e.clientX - r.left, e.clientY - r.top));
@@ -643,6 +715,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
       const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1;
       stopFlight();
       setHover(null);
+      setOverClock(null);
       setCam((cm) => {
         if (!cm) return cm;
         if (e.ctrlKey || e.metaKey) return bound(zoomAt(cm, e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * k * 0.003), size.w, size.h, homeS, 200));
@@ -694,10 +767,17 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
   return (
     <div className="page-canvas">
       <div className="canvas-wrap" ref={setWrap}>
-        <canvas ref={cv} style={overHot ? { cursor: "pointer" } : undefined} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => setHover(null)} />
+        <canvas ref={cv} style={overHot ? { cursor: "pointer" } : undefined} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => (setHover(null), setOverClock(null))} />
         <canvas ref={over} className="over" />
         {!loom ? <div className="canvas-note">Lining up the weeks…</div> : null}
-        {hover && loom ? <LoomTip t={hover.t} k={hover.k} x={hover.x} y={hover.y} w={size.w} SL={SL} day={dayKeyOf(Math.floor(hover.k / SL))} marks={cellMarks(hover.t.name, cellStart(hover.k), cellStart(hover.k + 1))} /> : null}
+        {overClock && clock.has(overClock.g) ? (
+          <div className="tip" style={{ left: Math.min(overClock.x + 14, size.w - 300), top: overClock.y + 14, maxWidth: 280 }}>
+            <b>Clock change · {fmtDay(dayKeyOf(overClock.g))}</b>
+            <div>{clockText(clock.get(overClock.g)!)}</div>
+            <div className="muted small">On its own, this is not a fault in the data.</div>
+          </div>
+        ) : null}
+        {hover && loom ? <LoomTip t={hover.t} k={hover.k} x={hover.x} y={hover.y} w={size.w} SL={SL} day={dayKeyOf(Math.floor(hover.k / SL))} clock={clockAt(hover.k)} marks={cellMarks(hover.t.name, cellStart(hover.k), cellStart(hover.k + 1))} /> : null}
       </div>
       <aside className="side">
         <div className="side-row">
@@ -724,7 +804,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
             judges a slot against the median of that slot in the previous {loom?.baseline_weeks ?? 6} weeks (the next ones while history is short). A slot within a quarter of usual, or within counting noise, stays calm.
           </p>
           <p>
-            Row-count and duplicate-row findings are outlined in their status colour. Tables with findings come first, the worst at the top, then tables with a day, or hours, at least {FAR}× off that the scan did not flag. Once the tests have
+            Row-count and duplicate-row findings are outlined in their status colour. A white notch, with a small clock above the uppermost one, marks a clock change: that {SL === 24 ? "hour is skipped or counted twice" : "day is an hour shorter or longer"}. Tables with findings come first, the worst at the top, then tables with a day, or hours, at least {FAR}× off that the scan did not flag. Once the tests have
             run, the other tables are folded into one line; click it to show them.
           </p>
           <p>Click what a header says to go there. Point at a row to light up its weekday. Scroll for more tables, Ctrl+scroll or pinch to zoom, drag to pan; zoomed in, hours turn into bars with the baseline as a yellow tick.</p>
@@ -738,6 +818,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
                 {sel.h != null ? ` ${pad2(sel.h)}:00` : ""}
               </b>
             </p>
+            {clock.has(sel.g) ? <p className="small">{clockText(clock.get(sel.g)!)}</p> : null}
             <table className="grid small">
               <thead>
                 <tr>
@@ -837,7 +918,7 @@ function Bars({ vals, line, hi, onPick }: { vals: (number | null)[]; line: (numb
   );
 }
 
-function LoomTip({ t, k, x, y, w, SL, day, marks }: { t: T; k: number; x: number; y: number; w: number; SL: number; day: string; marks: Mark[] }) {
+function LoomTip({ t, k, x, y, w, SL, day, clock, marks }: { t: T; k: number; x: number; y: number; w: number; SL: number; day: string; clock: ClockChange | null; marks: Mark[] }) {
   const n = t.n[k];
   const b = t.b[k];
   const v = ratioValue(n, b);
@@ -863,6 +944,7 @@ function LoomTip({ t, k, x, y, w, SL, day, marks }: { t: T; k: number; x: number
           <span>{fmtMult(n / Math.max(b, 1))}</span>
         </div>
       ) : null}
+      {clock ? <div className="muted small">{clockText(clock)}</div> : null}
       {marks.map((m) => (
         <div key={m.f.id} className="tip-row">
           <span>
