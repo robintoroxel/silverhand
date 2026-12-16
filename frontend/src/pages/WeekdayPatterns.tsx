@@ -11,6 +11,7 @@ import { api, type Anomaly, type Catalog, type Loom, type ScanState } from "../a
 import { fmtSeverity, STATUS_LABEL, toMarks, type Mark } from "../shared/findings";
 import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
 import { clampCam, cutText, fit, fly, prepare, useSize, zoomAt, type Camera } from "../shared/canvas";
+import { Scrollbar } from "../shared/Scrollbar";
 import { countColor, countCss } from "../shared/countScale";
 import { countsHash, dayOf, findingHash, fitsLoom, hourOf, loomHash, navigate } from "../links";
 import { brief, fmtNum, isoNoZ } from "../format";
@@ -21,23 +22,25 @@ const OUT = "#14171b"; // outside the data
 const CLOCK = "#f4f1ff"; // the notch of a clock change
 const CLOCK_R = 5.5; // px, the clock above the uppermost one
 const LABEL_W = 46; // sticky weekday labels, px
-const RIGHT_W = 42; // the same labels again at the right edge, px
+const RIGHT_W = 52; // the same labels again at the right edge, px, and the scrollbar beside them
 const TOP = 12; // px kept free above the tables, and for the week axis below them
 const BOTTOM = 24;
 const DAY_MS = 86_400_000;
 
 /** World layout: a slot is 1 wide, with a gap between weeks that depends on the grain. Heights are multiples of a
- * weekday row's, which is set so that a row is ROW_MIN to ROW_MAX px high when every week is in view: labels stay
- * readable however long the data is, and tables that don't fit are a scroll away. */
+ * weekday row's, which is set so that PER_VIEW tables fill the page when every week is in view: few, but large enough
+ * to read. The others are a scroll away, and the one cut off at the bottom shows that there are more. */
+const PER_VIEW = 2.5;
 const WEEK_GAP = { hour: 2.5, day: 0.25 };
+const PAD = 2; // above the first table and below the last
 const ROW_GAP = 0.12;
 const WEEKEND_GAP = 0.45; // extra, between Friday and Saturday: the rows read as 5 + 2
-const HEAD = 1.8; // a table's header
+const HEAD = 1.2; // a table's header
 const BLOCK = HEAD + 7 * (1 + ROW_GAP) + WEEKEND_GAP + 0.4; // a whole table
-const FOLD = 2; // the line that stands for the quiet tables
+const FOLD = 1.2; // the line that stands for the quiet tables
 const FOLD_PX = 24; // its height on screen at most
-const ROW_MIN = 13;
-const ROW_MAX = 24;
+const ROW_MIN = 22; // px, on a low window
+const ROW_MAX = 48; // px, when there are only one or two tables
 const IMG_ROW = 5; // px per weekday in the cell image; its middle one is drawn, so smoothing never mixes two weekdays
 /** Top of a weekday's row below the first one's, in row heights. */
 const rowTop = (wd: number) => wd * (1 + ROW_GAP) + (wd >= 5 ? WEEKEND_GAP : 0);
@@ -157,7 +160,7 @@ function drawClock(ctx: CanvasRenderingContext2D, x: number, y: number) {
 /** A weekday's name at both edges of its row. */
 function drawLabel(ctx: CanvasRenderingContext2D, wd: number, y: number, h: number, w: number, color: string, bold: boolean) {
   ctx.fillStyle = color;
-  ctx.font = `${bold ? "600 " : ""}${Math.max(11, Math.min(13, h * 0.7))}px system-ui, sans-serif`;
+  ctx.font = `${bold ? "600 " : ""}${Math.max(11, Math.min(14, h * 0.7))}px system-ui, sans-serif`;
   ctx.textBaseline = "middle";
   ctx.textAlign = "right";
   ctx.fillText(WEEKDAYS[wd], LABEL_W - 7, y + h / 2 + 0.5);
@@ -267,7 +270,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
   }, [base, marks, loomMarks, scanned, tz, mondayMs]);
 
   const foldH = ranked.quiet.length ? FOLD : 0;
-  const RH = Math.min(ROW_MAX, Math.max(ROW_MIN, viewH / (BLOCK * Math.max(1, ranked.loud.length) + foldH))) / homeS; // a weekday row
+  const RH = Math.min(ROW_MAX, Math.max(ROW_MIN, (viewH - 2 * PAD * homeS) / Math.min(BLOCK * PER_VIEW, BLOCK * Math.max(1, ranked.loud.length) + foldH))) / homeS; // a weekday row
   const TH = HEAD * RH;
   const TB = BLOCK * RH;
   /** The tables in view, top to bottom, and the line of the folded ones. A selected table is never folded away; when
@@ -353,7 +356,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
   }, [tables, table, day, hour, loom, mondayMs, NW, SL]);
 
   // ---------------------------------------------------------------- camera: everything first; links fly to their cell
-  const content = (s: number) => ({ x: -1, y: -2, w: NW * CW + 2, h: Math.max(H + 4, viewH / s) }); // few tables start at the top
+  const content = (s: number) => ({ x: -1, y: -PAD, w: NW * CW + 2, h: Math.max(H + 2 * PAD, viewH / s) }); // few tables start at the top
   const view = { x: LABEL_W, y: TOP, w: viewW, h: viewH };
   /** The tables can't be dragged out of view: zoomed out they stay between the labels and at the top, zoomed in their edges stop at the view's. */
   const bound = (c: Camera): Camera => (size.w ? clampCam(c, content(c.s), view, size.w, size.h) : c);
@@ -769,6 +772,21 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
       <div className="canvas-wrap" ref={setWrap}>
         <canvas ref={cv} style={overHot ? { cursor: "pointer" } : undefined} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => (setHover(null), setOverClock(null))} />
         <canvas ref={over} className="over" />
+        {loom && cam ? (
+          <Scrollbar
+            total={content(cam.s).h}
+            shown={viewH / cam.s}
+            pos={toW(0, TOP, cam)[1] - content(cam.s).y}
+            top={TOP}
+            height={viewH}
+            onScroll={(pos) => {
+              stopFlight();
+              setHover(null);
+              setOverClock(null);
+              setCam((c) => c && bound({ ...c, cy: pos + content(c.s).y + (size.h / 2 - TOP) / c.s }));
+            }}
+          />
+        ) : null}
         {!loom ? <div className="canvas-note">Lining up the weeks…</div> : null}
         {overClock && clock.has(overClock.g) ? (
           <div className="tip" style={{ left: Math.min(overClock.x + 14, size.w - 300), top: overClock.y + 14, maxWidth: 280 }}>

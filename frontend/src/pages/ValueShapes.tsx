@@ -9,21 +9,25 @@ import { api, type Anomaly, type Catalog, type ScanState, type ShapeColumn, type
 import { fmtSeverity, toMarks, type Mark } from "../shared/findings";
 import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
 import { cutText, prepare, useSize } from "../shared/canvas";
+import { Scrollbar } from "../shared/Scrollbar";
 import { dayOf, findingHash, fitsShapes, navigate, shapesHash } from "../links";
 import { brief, fmtNum, fmtPct, isoNoZ, longDecimals, shapeName } from "../format";
 import { fmtDay } from "./time";
 
 const LW = 200; // label column, px
-const TH = 24; // table header row
-/** Heights of a column: the lane of rare shapes, the river under it, and both. */
+const AXIS = 16; // the dates along the top, px
+const PIN = 26; // the name of the table at the top, once its own header is scrolled away
+const TH = 32; // table header row
+/** Heights of a column: the lane of rare shapes, the river under it, and both. Tall enough to read, so only a few
+ * tables are in view and the others are a scroll away. */
 interface Size {
   lane: number;
   river: number;
   h: number;
 }
-const SMALL: Size = { lane: 14, river: 18, h: 32 }; // usual shapes only
-const BIG: Size = { lane: 28, river: 24, h: 52 }; // has a rare shape or a finding
-const RG = 6; // gap above a column (finding ticks live here)
+const SMALL: Size = { lane: 20, river: 36, h: 56 }; // usual shapes only
+const BIG: Size = { lane: 48, river: 44, h: 92 }; // has a rare shape or a finding
+const RG = 10; // gap above a column (finding ticks live here)
 const FH = 22; // the line that stands for a table's quiet columns
 const RARE_W = 3; // px a rare bar is wide at least
 const MONO = "13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
@@ -156,7 +160,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
 
   const rows = useMemo(() => {
     const out: Row[] = [];
-    let y = 0;
+    let y = AXIS;
     const add = (col: Col) => {
       const size = col.rare || col.hold.size || flagged.has(col.id) ? BIG : SMALL;
       out.push({ kind: "col", col, size, y: y + RG });
@@ -204,7 +208,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     shown.current = k;
     const r = rows.list.find((x) => x.kind === "col" && x.col === sel.col);
     let { x0, x1, y } = view;
-    if (r && (r.y < y || r.y + (r.kind === "col" ? r.size.h : 0) > y + size.h)) y = Math.max(0, r.y - size.h / 3);
+    if (r && (r.y - PIN < y || r.y + (r.kind === "col" ? r.size.h : 0) > y + size.h)) y = Math.max(0, r.y - size.h / 3);
     if (sel.i >= 0 && (sel.i < x0 || sel.i >= x1)) {
       const w = x1 - x0;
       x0 = Math.max(0, Math.min(n - w, sel.i - w / 2));
@@ -321,7 +325,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
       if (y > size.h || y + (r.kind === "col" ? r.size.h : TH) + RG < 0) continue;
       if (r.kind === "table") {
         ctx.fillStyle = "#e8eaee";
-        ctx.font = "600 12px system-ui, sans-serif";
+        ctx.font = "600 14px system-ui, sans-serif";
         ctx.textAlign = "left";
         const t = catalog.tables.find((x) => x.name === r.table);
         ctx.fillText(`${t?.database ?? ""}.${t?.schema ?? ""}.${r.table}`, 8, y + TH / 2 + 2);
@@ -341,18 +345,18 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
       const { lane: LH, river: RH, h: CH } = r.size;
       const isSel = sel?.col === col;
       ctx.fillStyle = isSel ? "#ffffff" : "#b5bcc7";
-      ctx.font = `${isSel ? 600 : 400} 12px system-ui, sans-serif`;
+      ctx.font = `${isSel ? 600 : 400} 14px system-ui, sans-serif`;
       ctx.textAlign = "left";
-      const up = col.hold.size ? 7 : 0; // room for a third line
-      ctx.fillText(col.c.column, 16, y + CH / 2 - 5 - up);
+      const up = col.hold.size ? 9 : 0; // room for a third line
+      ctx.fillText(col.c.column, 16, y + CH / 2 - 8 - up);
       ctx.fillStyle = "#6c7480";
-      ctx.font = "10px system-ui, sans-serif";
-      ctx.fillText(`${col.c.shapes.length} shapes · ${col.c.usual.length} usual${col.c.digits === "exact" ? " · fixed digits" : ""}`, 16, y + CH / 2 + 8 - up);
+      ctx.font = "11px system-ui, sans-serif";
+      ctx.fillText(`${col.c.shapes.length} shapes · ${col.c.usual.length} usual${col.c.digits === "exact" ? " · fixed digits" : ""}`, 16, y + CH / 2 + 9 - up);
       if (up) {
-        const w = drawChip(ctx, 16, y + CH / 2 + 17);
+        const w = drawChip(ctx, 16, y + CH / 2 + 20);
         ctx.fillStyle = HOLD;
         ctx.font = "600 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-        ctx.fillText(cutText(ctx, col.c.placeholders.map((p) => holdText(p.value)).join(", "), LW - 16 - w - 12), 16 + w + 6, y + CH / 2 + 17.5);
+        ctx.fillText(cutText(ctx, col.c.placeholders.map((p) => holdText(p.value)).join(", "), LW - 16 - w - 12), 16 + w + 6, y + CH / 2 + 20.5);
       }
       inPlot(() => {
         for (let i = i0; i < i1; i++) {
@@ -397,9 +401,19 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
         }
       });
     }
+    // the table at the top keeps its name in view
+    const top = rows.list.filter((r) => r.kind === "table" && r.y < view.y).pop();
+    if (top?.kind === "table") {
+      ctx.fillStyle = "rgba(15,17,20,0.92)";
+      ctx.fillRect(0, 0, LW, PIN);
+      ctx.fillStyle = "#e8eaee";
+      ctx.font = "600 14px system-ui, sans-serif";
+      ctx.textAlign = "left";
+      ctx.fillText(cutText(ctx, top.table, LW - 16), 8, PIN / 2);
+    }
     // date axis labels at the top edge
     ctx.fillStyle = "rgba(15,17,20,0.85)";
-    ctx.fillRect(LW, 0, plotW + 12, 16);
+    ctx.fillRect(LW, 0, plotW + 12, AXIS);
     ctx.fillStyle = "#8a919c";
     ctx.font = "10px system-ui, sans-serif";
     ctx.textAlign = "left";
@@ -537,6 +551,20 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     <div className="page-canvas">
       <div className="canvas-wrap" ref={setWrap}>
         <canvas ref={cv} style={overFold ? { cursor: "pointer" } : undefined} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => (setHover(null), setOverFold(null))} />
+        {prof && view ? (
+          <Scrollbar
+            total={rows.h}
+            shown={size.h}
+            pos={view.y}
+            top={0}
+            height={size.h}
+            onScroll={(y) => {
+              setHover(null);
+              setOverFold(null);
+              setView((v) => v && { ...v, y: clampY(y) });
+            }}
+          />
+        ) : null}
         {!prof ? <div className="canvas-note">Reading the shape of every value…</div> : null}
         {hover && prof ? <ShapeTip col={hover.col} i={hover.i} x={hover.x} y={hover.y} w={size.w} prof={prof} shapesAt={shapesAt} /> : null}
       </div>
