@@ -1,6 +1,6 @@
-// Small helpers for the two zoomable canvas pages: size tracking with device pixels, and a 2D camera.
+// Small helpers for the zoomable canvas pages: size tracking with device pixels, the wheel, and a 2D camera.
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type RefObject } from "react";
 
 /** The CSS size of an element, kept current. */
 export function useSize(el: HTMLElement | null): { w: number; h: number } {
@@ -13,6 +13,29 @@ export function useSize(el: HTMLElement | null): { w: number; h: number } {
     return () => ro.disconnect();
   }, [el]);
   return size;
+}
+
+/**
+ * The wheel, the same on every canvas page: Ctrl (or Cmd) + scroll, which is also how browsers report a pinch, zooms
+ * at the pointer; plain scroll moves, and Shift+scroll moves sideways. `zoom` gets the factor (> 1 is closer) and the
+ * pointer in canvas px, `move` the distance in px.
+ */
+export function useWheel(cv: RefObject<HTMLCanvasElement | null>, zoom: (f: number, px: number, py: number) => void, move: (dx: number, dy: number) => void) {
+  useEffect(() => {
+    const c = cv.current;
+    if (!c) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1; // lines, pages or px
+      if (e.ctrlKey || e.metaKey) {
+        const r = c.getBoundingClientRect();
+        zoom(Math.exp(-e.deltaY * k * 0.003), e.clientX - r.left, e.clientY - r.top);
+      } else if (e.shiftKey) move((e.deltaY || e.deltaX) * k, 0);
+      else move(e.deltaX * k, e.deltaY * k);
+    };
+    c.addEventListener("wheel", onWheel, { passive: false });
+    return () => c.removeEventListener("wheel", onWheel);
+  }); // every render: the callbacks close over the page's current state
 }
 
 /** Size a canvas for the device's pixel ratio and return its 2D context, scaled so that 1 unit = 1 CSS px. */
