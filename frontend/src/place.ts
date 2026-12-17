@@ -3,7 +3,7 @@
 // cleared) and carries the rest along: the hour of Weekday Patterns and the column of Value Shapes come back on
 // their page as long as the table is the same (the hour and a finding only while the day is too). The window is
 // the selected time where it is not a whole day (an hour, a finer cell, a week); a window of one hour selects that
-// hour on Weekday Patterns. The segment (`column = value`) belongs to its table. The time in view (`span`) is not
+// hour on Weekday Patterns, and goes without a table when it spans every table. The segment (`column = value`) belongs to its table. The time in view (`span`) is not
 // in any URL a page keeps: each page reports it, and a header link asks the next page to fit it once.
 //
 // What is remembered lives in memory only: the URL alone opens a page, and switching the dataset reloads the app.
@@ -143,11 +143,13 @@ export function pageLink(page: ViewPage, p: Place, ctx: PlaceContext): string {
   const f = p.finding ? ctx.findings.find((x) => x.id === p.finding) : undefined;
   const finding = f && FITS[page](f) ? f.id : null;
   const table = p.table;
-  const day = table ? p.day : null;
-  const hour = page === "loom" && day ? p.hour : null;
+  // a span of every table (Daily Counts with no table picked) goes along as its first day and window, without a table
+  const allSpan = !table && !!p.day && !!p.win && !sameWin(p.win, dayWin(p.day, ctx.tz));
+  const day = table || allSpan ? p.day : null;
+  const hour = page === "loom" && table && day ? p.hour : null;
   // the window only where it is not the page's own cell: the day, or on Weekday Patterns the hour
   const own = p.day ? (hour != null ? hourWin(p.day, hour, ctx.tz) : dayWin(p.day, ctx.tz)) : null;
-  const shared = { win: table && p.win && !sameWin(p.win, own) ? p.win : null, seg: table ? p.seg : null, span: p.span };
+  const shared = { win: day && p.win && !sameWin(p.win, own) ? p.win : null, seg: table ? p.seg : null, span: p.span };
   // `pick`, never `table`: switching pages never turns on Daily Counts' single-table filter
   if (page === "counts") return countsHash({ day: p.day, pick: day ? table : null, finding, ...shared });
   if (page === "loom") return loomHash({ table, day, hour, finding, ...shared });

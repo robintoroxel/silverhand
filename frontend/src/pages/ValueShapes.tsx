@@ -10,7 +10,7 @@ import { fmtSeverity, toMarks, type Mark } from "../shared/findings";
 import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
 import { cutText, prepare, useSize, useWheel } from "../shared/canvas";
 import { Scrollbar } from "../shared/Scrollbar";
-import { dayOf, findingHash, fitsShapes, navigate, shapesHash, type SharedProps, type Win } from "../links";
+import { countsHash, dayOf, findingHash, fitsShapes, navigate, shapesHash, type SharedProps, type Win } from "../links";
 import { fmtWin, SelectionPanel, selPredicate } from "../shared/SelectionPanel";
 import { brief, fmtNum, fmtPct, isoNoZ, longDecimals, shapeName } from "../format";
 import { fmtDay } from "./time";
@@ -201,6 +201,24 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
   const winPeriods = prof && win ? ([periodOf(prof, win[0]), periodOf(prof, win[1] - 1)] as const) : null;
   /** A table's day without a column (a link from another page): marked on each of its columns, read in the panel. */
   const tableDay = !sel && table && dayAt >= 0 && cols.some((c) => c.c.table === table) ? { table, i: dayAt } : null;
+  /** A span of every table, carried from another page: a window and its first day, no table. */
+  const allSpan = !table && dayAt >= 0 && !!winPeriods;
+  /** each table's rows and rare shapes in that span, the most rare shapes first */
+  const spanTables = useMemo(() => {
+    if (!allSpan || !winPeriods) return [];
+    const [a, b] = winPeriods;
+    const by = new Map<string, { t: string; rows: number; rare: number }>();
+    for (const c of cols) {
+      let r = by.get(c.c.table);
+      if (!r) {
+        r = { t: c.c.table, rows: 0, rare: 0 };
+        for (let i = a; i <= b; i++) r.rows += c.c.rows[i] ?? 0;
+        by.set(c.c.table, r);
+      }
+      for (let i = a; i <= b; i++) r.rare += c.rareAt[i] ?? 0;
+    }
+    return [...by.values()].sort((x, y) => y.rare - x.rare || y.rows - x.rows);
+  }, [allSpan, winPeriods?.[0], winPeriods?.[1], cols]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // first view: everything; a link to a column, period or finding scrolls there
   useEffect(() => {
@@ -446,7 +464,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
         // the selection as one band over its periods, a single one too: the one selected, the span Ctrl+drag is
         // sweeping over, or a table's day marked on each of its columns (lighter)
         const one = isSel && sel.i >= 0 ? [sel.i, sel.i] : tableDay?.table === col.c.table ? [tableDay.i, tableDay.i] : null;
-        const span = sweep ? (sweep.col === col ? [Math.min(sweep.a, sweep.b), Math.max(sweep.a, sweep.b)] : null) : winPeriods && (isSel || tableDay?.table === col.c.table) ? winPeriods : one;
+        const span = sweep ? (sweep.col === col ? [Math.min(sweep.a, sweep.b), Math.max(sweep.a, sweep.b)] : null) : winPeriods && (isSel || tableDay?.table === col.c.table || allSpan) ? winPeriods : one;
         if (span) {
           const [a, b] = span;
           const x = xOf(a) - 1;
@@ -828,6 +846,36 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
               onSeg={(sg) => navigate(shapesHash({ table, day, win, seg: sg }), true)}
             />
           </>
+        ) : allSpan && win ? (
+          <section className="side-sel">
+            <h3>{fmtWin(win, tz)}</h3>
+            <p className="muted small">Every table in this span, the most rare shapes first. Pick a table to read it.</p>
+            <table className="grid small">
+              <thead>
+                <tr>
+                  <th>table</th>
+                  <th className="num">rows</th>
+                  <th className="num">rare shapes</th>
+                </tr>
+              </thead>
+              <tbody>
+                {spanTables.map((r) => (
+                  <tr key={r.t}>
+                    <td>
+                      <a href={shapesHash({ table: r.t, day, win })} title={`Read ${r.t} in this span`}>
+                        {r.t}
+                      </a>
+                    </td>
+                    <td className="num">{fmtNum(r.rows)}</td>
+                    <td className="num">{r.rare ? fmtNum(r.rare) : ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <a className="small" href={countsHash({ day, win })}>
+              Daily Counts ↗
+            </a>
+          </section>
         ) : (
           <FindingList
             title="Format-shape findings"

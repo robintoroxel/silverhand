@@ -290,3 +290,47 @@ function localTime(v: string, tz: string): string {
   if (!Number.isFinite(ms)) return v;
   return new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).format(new Date(ms)).replace(",", "");
 }
+
+/** A table's rows in a span of every table against its usual. */
+export interface SpanRow {
+  t: string;
+  n: number;
+  med: number;
+}
+
+/** By how many counting-noise steps (Poisson standard deviations) from usual, farthest first: 1 row where 0 are usual is noise. */
+export const bySpanNoise = (a: SpanRow, b: SpanRow) => Math.abs(b.n - b.med) / Math.sqrt(b.med + 1) - Math.abs(a.n - a.med) / Math.sqrt(a.med + 1);
+
+/** Every table in a span: its rows against usual, each a link to that table in the span. */
+export function SpanTables({ rows, href }: { rows: SpanRow[]; href: (table: string) => string }) {
+  return (
+    <table className="grid small">
+      <thead>
+        <tr>
+          <th>table</th>
+          <th className="num">rows</th>
+          <th className="num">usual</th>
+          <th className="num">×</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr key={r.t}>
+            <td>
+              <a href={href(r.t)} title={`Read ${r.t} in this span`}>
+                {r.t}
+              </a>
+            </td>
+            <td className="num">{fmtNum(r.n)}</td>
+            <td className="num">{fmtNum(r.med)}</td>
+            <td className="num">
+              <span className="mult" style={{ background: countCss(Math.max(-1.3, Math.min(2, Math.log10(Math.max(r.n, 0.05 * Math.max(r.med, 1)) / Math.max(r.med, 1))))) }}>
+                {fmtMult(r.n / Math.max(r.med, 1))}
+              </span>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}

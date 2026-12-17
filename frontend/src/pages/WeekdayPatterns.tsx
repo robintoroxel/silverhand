@@ -14,7 +14,7 @@ import { clampCam, cutText, fit, fly, prepare, useSize, useWheel, zoomAt, type C
 import { Scrollbar } from "../shared/Scrollbar";
 import { countColor, countCss } from "../shared/countScale";
 import { countsHash, dayOf, dayWin, findingHash, fitsLoom, hourOf, hourWin, loomHash, navigate, type SharedProps, type Win } from "../links";
-import { SelectionPanel, selPredicate, fmtWin } from "../shared/SelectionPanel";
+import { bySpanNoise, fmtWin, SelectionPanel, selPredicate, SpanTables } from "../shared/SelectionPanel";
 import { brief, fmtNum, isoNoZ } from "../format";
 import { clockChange, clockShort, clockText, fmtDay, fmtMult, localToUtc, MONTHS, pad2, parseDay, tzOffset, WEEKDAYS, type ClockChange } from "./time";
 
@@ -60,6 +60,8 @@ export function ratioValue(n: number, b: number | null): number | null {
 const FAR = 5;
 /** A span from a link is kept while it shows at most this many times the weeks a flight to a selection shows (7). */
 const SPAN_KEEP = 2.5;
+/** a span's usual: the same span in this many weeks before (as the selection panel's reference) */
+const EARLIER_WEEKS = 6;
 const RUN = 3; // hours in a row that far off count in a small table too; fewer are noise
 interface Odd {
   g: number; // grid day
@@ -342,13 +344,17 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
 
   const openFinding = (m: Mark) => navigate(loomHash({ table: m.f.table, day: dayOf(m.f.start, tz), hour: SL === 24 ? hourOf(m.f.start, tz) : null, finding: m.f.id }), true);
 
+  /** a day's place among the days the loom draws, from its first Monday */
+  const dayIndex = (d: string) => Math.round((Date.UTC(...(parseDay(d) as [number, number, number])) - mondayMs) / DAY_MS);
   const sel = useMemo(() => {
     const t = tables.find((x) => x.name === table);
     if (!t || !day || !loom) return null;
-    const g = Math.round((Date.UTC(...(parseDay(day) as [number, number, number])) - mondayMs) / DAY_MS);
+    const g = dayIndex(day);
     if (g < 0 || g >= NW * 7) return null;
     return { t, g, h: SL === 24 && hour != null ? hour : null };
   }, [tables, table, day, hour, loom, mondayMs, NW, SL]);
+  /** a span of every table, carried from Daily Counts: a window and its first day, no table */
+  const allSpan = !table && !!day && !!win;
 
   // ---------------------------------------------------------------- camera: everything first; links fly to their cell
   const content = (s: number) => ({ x: -1, y: -PAD, w: NW * CW + 2, h: Math.max(H + 2 * PAD, viewH / s) }); // few tables start at the top
@@ -397,7 +403,9 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
     const s = Math.max(homeS, (viewW / ((wb - wa + 1) * CW)) * 0.98);
     const t = tables.find((x) => x.name === table);
     // the selected weekday in the middle; a table without a day at the top
-    const cy = sel ? yOfRow(sel.t, sel.g % 7) + RH / 2 - (size.h / 2 - TOP - viewH / 2) / s : t ? t.y - PAD + (size.h / 2 - TOP) / s : -1e9;
+    // a span of every table: its first weekday on the table at the top
+    const row = sel ? { t: sel.t, wd: sel.g % 7 } : allSpan && tables.length ? { t: tables[0], wd: (((dayIndex(day!) % 7) + 7) % 7) } : null;
+    const cy = row ? yOfRow(row.t, row.wd) + RH / 2 - (size.h / 2 - TOP - viewH / 2) / s : t ? t.y - PAD + (size.h / 2 - TOP) / s : -1e9;
     setCam(bound({ s, cx: ((wa + wb + 1) * CW) / 2 - (size.w / 2 - LABEL_W - viewW / 2) / s, cy }));
     // the span holds the selection: no flight to it, unless its week is too small to read there
     if (wb - wa + 1 <= SPAN_KEEP * 7) shown.current = `${table}.${day}.${hour}`;
@@ -601,7 +609,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
       }
       // a selected window of more than one cell: every cell in it
       let spanned = false;
-      if (sel && sel.t === t && win && !sweep) {
+      if (((sel && sel.t === t) || allSpan) && win && !sweep) {
         const a = Math.max(loom.lo, slotOfMs(win[0]));
         const b = Math.min(loom.hi, slotOfMs(win[1] - 1));
         if (b > a) {
@@ -865,6 +873,28 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
   if (err) return <div className="empty">Couldn't load the weekday patterns: {err}</div>;
 
   const selK = sel ? sel.g * SL + (sel.h ?? 0) : -1;
+  /** each table's rows in it against the same slots in earlier weeks, farthest from usual first */
+  const spanRows = allSpan && loom
+    ? base // the folded tables too
+        .map((t) => {
+          const a = Math.max(loom.lo, slotOfMs(win![0]));
+          const b = Math.min(loom.hi, slotOfMs(win![1] - 1));
+          const sumAt = (lo: number) => {
+            let x = 0;
+            for (let k = lo; k <= lo + b - a; k++) x += t.n[k] ?? 0;
+            return x;
+          };
+          // the same slots in the weeks before (after, while there are too few), as the panel's reference
+          const wk = 7 * SL;
+          const before = Array.from({ length: EARLIER_WEEKS }, (_, i) => a - (i + 1) * wk).filter((k) => k >= loom.lo!);
+          const after = Array.from({ length: EARLIER_WEEKS }, (_, i) => a + (i + 1) * wk).filter((k) => k + b - a <= loom.hi!);
+          const ref = (before.length >= 3 ? before : [...before, ...after].slice(0, EARLIER_WEEKS)).map(sumAt).sort((x, y) => x - y);
+          const med = ref.length ? (ref.length % 2 ? ref[(ref.length - 1) / 2] : (ref[ref.length / 2 - 1] + ref[ref.length / 2]) / 2) : 0;
+          return { t: t.name, n: sumAt(a), med };
+        })
+        .filter((r) => r.n > 0 || r.med > 0)
+        .sort(bySpanNoise)
+    : [];
   /** the selection's window: one a link carried, else the hour, else the day */
   const selWin: Win | null = sel ? (win ?? (sel.h != null ? hourWin(dayKeyOf(sel.g), sel.h, tz) : dayWin(dayKeyOf(sel.g), tz))) : null;
   const selDayRows = sel ? sel.t.n.slice(sel.g * SL, sel.g * SL + SL) : [];
@@ -990,6 +1020,16 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
               onSeg={(sg) => navigate(loomHash({ table, day, hour, win, seg: sg }), true)}
             />
             <FindingList title="Findings on this table that day" marks={cellMarks(sel.t.name, selStart, selEnd)} hl={findingId} tz={tz} onPick={openFinding} empty="None on this day." />
+          </section>
+        ) : null}
+        {allSpan && loom ? (
+          <section className="side-sel">
+            <h3>{fmtWin(win!, tz)}</h3>
+            <p className="muted small">Every table in this span, farthest from usual first; usual is the median of the same span in the 6 weeks before. Pick a table to read it.</p>
+            <SpanTables rows={spanRows} href={(t) => loomHash({ table: t, day, win })} />
+            <a className="small" href={countsHash({ day, win })}>
+              Daily Counts ↗
+            </a>
           </section>
         ) : null}
         {!sel ? (

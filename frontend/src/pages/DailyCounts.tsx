@@ -10,7 +10,7 @@ import { fmtSeverity, STATUS_COLORS, toMarks, type Mark } from "../shared/findin
 import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
 import { clampCam, cutText, fit, fly, prepare, useSize, useWheel, zoomAt, type Box, type Camera } from "../shared/canvas";
 import { countsHash, dayOf, findingHash, fitsCounts, navigate, sameWin, type SharedProps, type Win } from "../links";
-import { fmtWin, SelectionPanel, selPredicate } from "../shared/SelectionPanel";
+import { bySpanNoise, fmtWin, SelectionPanel, selPredicate, SpanTables } from "../shared/SelectionPanel";
 import { brief, fmtNum, isoNoZ } from "../format";
 import { calmRanker, ranker } from "../shared/rank";
 import { DAY_MULTIPLE, HOUR_MULTIPLE, HOUR_RULE, MULTIPLES, oddCells, oddOf, rowEvents, strengthOf, stronger, usualAt, type Odd, type OddCells } from "./countEvents";
@@ -1565,8 +1565,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
         return { t: t.name, n, med };
       })
       .filter((r) => r.n > 0 || r.med > 0)
-      // by how many counting-noise steps (Poisson standard deviations) from usual: 1 row where 0 are usual is noise
-      .sort((a, b) => Math.abs(b.n - b.med) / Math.sqrt(b.med + 1) - Math.abs(a.n - a.med) / Math.sqrt(a.med + 1));
+      .sort(bySpanNoise);
   }, [allSpan, win?.[0], win?.[1], L, days, tables]); // eslint-disable-line react-hooks/exhaustive-deps
   const selInfo = selTable ? catalog.tables.find((x) => x.name === selTable) : undefined;
   const dayMarks = selDay ? (marksByDay.get(selDay.key) ?? []).filter((m) => !table || m.f.table === table).sort((a, b) => Number(b.f.table === pick) - Number(a.f.table === pick)) : [];
@@ -1862,7 +1861,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
               </>
             ) : null}
             {allSpan ? (
-              <SpanTables rows={spanRows} day={selDay.key} win={win!} />
+              <SpanTables rows={spanRows} href={(t) => countsHash({ day: selDay.key, pick: t, win })} />
             ) : table ? null : (
               <table className="grid small">
                 <thead>
@@ -2283,35 +2282,3 @@ function Tip({ n, x, y, w, tables, dayVal, value, rank, usual }: { n: Node; x: n
 }
 
 /** A span of every table: each table's rows against its usual; a name opens that table for the same span. */
-function SpanTables({ rows, day, win }: { rows: { t: string; n: number; med: number }[]; day: string; win: Win }) {
-  return (
-    <table className="grid small">
-      <thead>
-        <tr>
-          <th>table</th>
-          <th className="num">rows</th>
-          <th className="num">usual</th>
-          <th className="num">×</th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((r) => (
-          <tr key={r.t}>
-            <td>
-              <a href={countsHash({ day, pick: r.t, win })} title={`Read ${r.t} in this span`}>
-                {r.t}
-              </a>
-            </td>
-            <td className="num">{fmtNum(r.n)}</td>
-            <td className="num">{fmtNum(r.med)}</td>
-            <td className="num">
-              <span className="mult" style={{ background: countCss(Math.max(-1.3, Math.min(2, Math.log10(Math.max(r.n, 0.05 * Math.max(r.med, 1)) / Math.max(r.med, 1))))) }}>
-                {fmtMult(r.n / Math.max(r.med, 1))}
-              </span>
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
