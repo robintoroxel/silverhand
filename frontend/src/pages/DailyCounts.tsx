@@ -9,7 +9,8 @@ import { countCss, legendGradient, legendPos } from "../shared/countScale";
 import { fmtSeverity, STATUS_COLORS, toMarks, type Mark } from "../shared/findings";
 import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
 import { clampCam, cutText, fit, fly, prepare, useSize, useWheel, zoomAt, type Box, type Camera } from "../shared/canvas";
-import { countsHash, dayOf, findingHash, fitsCounts, navigate } from "../links";
+import { countsHash, dayOf, findingHash, fitsCounts, navigate, sameWin, type SharedProps, type Win } from "../links";
+import { bySpanNoise, fmtWin, SelectionPanel, selPredicate, SpanTables } from "../shared/SelectionPanel";
 import { brief, fmtNum, isoNoZ } from "../format";
 import { calmRanker, ranker } from "../shared/rank";
 import { DAY_MULTIPLE, HOUR_MULTIPLE, HOUR_RULE, MULTIPLES, oddCells, oddOf, rowEvents, strengthOf, stronger, usualAt, type Odd, type OddCells } from "./countEvents";
@@ -486,7 +487,7 @@ interface Props {
   onLink: (ids: string[], anomalyId: string) => Promise<void>;
 }
 
-export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findingId, onCreated, onLink }: Props) {
+export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findingId, onCreated, onLink, win, seg, span, onSpan }: Props & SharedProps) {
   const [plan, setPlan] = useState<CalendarPlan | null>(null);
   const [days, setDays] = useState<Record<string, TableDays>>({});
   const hours = useRef(new Map<string, TableHours | "loading">());
@@ -500,6 +501,8 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   const [cam, setCam] = useState<Camera | null>(null);
   const [hover, setHover] = useState<{ n: Node; x: number; y: number } | null>(null);
   const [proposal, setProposal] = useState<Proposal | null>(null);
+  /** Ctrl+drag: the cell it started on and the one under the pointer */
+  const [sweep, setSweep] = useState<{ from: Node; to: Node } | null>(null);
   /** colour by rank among the level's cells ("rows") or by rows ÷ usual */
   const [paint, setPaint] = useState<"rows" | "usual">("rows");
   const [showFindings, setShowFindings] = useState(false);
@@ -632,9 +635,26 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     const c = fit(L!.bounds, size.w - padL, size.h);
     return { ...c, cx: c.cx - padL / 2 / c.s };
   };
+  /** the view was moved by hand: a span asked for by a link no longer applies */
+  const touched = useRef(false);
+  const spanFor = useRef<typeof L>(null); // the layout the span was fitted in: a new one (the canvas's shape changed) is fitted again
   useEffect(() => {
-    if (L && size.w && !cam) setCam(whole());
-  }, [L, size, cam]);
+    if (!L || !size.w) return;
+    // a header link asks for the time that was in view on the page before: the days it covers, if any are in the calendar
+    const inSpan = span && !touched.current ? L.days.filter((d) => d.month && !d.folded && d.start < span[1] - 3_600_000 && d.end > span[0] + 3_600_000) : [];
+    if (inSpan.length && spanFor.current !== L) {
+      spanFor.current = L;
+      const x0 = Math.min(...inSpan.map((d) => d.b.x));
+      const y0 = Math.min(...inSpan.map((d) => d.b.y));
+      const x1 = Math.max(...inSpan.map((d) => d.b.x + d.b.w));
+      const y1 = Math.max(...inSpan.map((d) => d.b.y + d.b.h));
+      const c = fit({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, size.w - padL, size.h, 0.92);
+      // the flight to the selection below still comes when its day is too small to read in the span
+      setCam(bound({ ...c, s: Math.max(c.s, whole().s), cx: c.cx - padL / 2 / c.s }));
+      return;
+    }
+    if (!cam) setCam(whole());
+  }, [L, size, cam]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => setCam((c) => (c ? bound(c) : c)), [L, size.w, size.h, padL]); // eslint-disable-line react-hooks/exhaustive-deps
   const flown = useRef<string | null>(null);
   const flight = useRef<(() => void) | null>(null);
@@ -659,6 +679,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     if ((d.month ? cam.s * D > 40 : cam.s * d.b.w > TILE_READ) && Math.abs((d.b.x - cam.cx) * cam.s) < size.w / 2 && Math.abs((d.b.y - cam.cy) * cam.s) < size.h / 2) return; // already in view
     // not the effect's cleanup: the camera changes every frame of the flight, which re-runs this effect
     flight.current?.();
+    touched.current = true; // the span asked for by a link gave way to the selection
     flight.current = fly(cam, bound(fit(around(d), size.w, size.h, 0.8)), setCam, 550);
   }, [L, cam, size, day, target, table, tz, dayByKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -980,8 +1001,9 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     const rows = has.slice(0, 2).map((x) => `${x.t} ${fmtNum(x.n)}`).join(" · ") + (has.length > 2 ? ` · +${has.length - 2}` : "");
     return { head: d.key === NO_DATE ? "No date" : d.key, name: farName(d), rows: rows || (table && days[table] ? `no ${table} rows` : ""), off: !has.length };
   };
-  const drawMap = (ctx: CanvasRenderingContext2D, nodes: Node[], outline: (s: Box, ms: Mark[]) => void, marksOf: (n: Node) => Mark[]) => {
-    if (!L || !cam) return;
+  /** Draws the cells; returns the box of the table picked in the selected day, where it is drawn on its own. */
+  const drawMap = (ctx: CanvasRenderingContext2D, nodes: Node[], outline: (s: Box, ms: Mark[]) => void, marksOf: (n: Node) => Mark[]): Box | null => {
+    if (!L || !cam) return null;
     // [text, x, y, px, opacity]
     const labels: [string, number, number, number, number][] = [];
     const names: [Node, string, number][] = []; // a table's cell, its colour ("": a picture), opacity
@@ -1178,7 +1200,6 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     ctx.globalAlpha = 1;
     ctx.shadowBlur = 0;
     ctx.shadowColor = "transparent";
-    if (picked) corners(ctx, picked);
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.lineJoin = "round";
@@ -1198,6 +1219,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     const covered = (c: Caption) => pins.some((p) => c.bottom > p.bottom - p.px - 6 && c.bottom - c.px < p.bottom + 6 && c.s.x < p.s.x + p.s.w && c.s.x + c.s.w > p.s.x && c.s.x < Math.max(p.s.x, p.left ?? 0) + p.px * 6);
     for (const c of captions) if (!c.pinned && !covered(c)) drawCaption(ctx, c);
     for (const c of pins) drawCaption(ctx, c);
+    return picked;
   };
 
   // ---------------------------------------------------------------- draw
@@ -1241,12 +1263,22 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       ctx.lineWidth = Math.max(1.5, Math.min(4, s.w * 0.06));
       ctx.strokeRect(s.x + ctx.lineWidth / 2, s.y + ctx.lineWidth / 2, s.w - ctx.lineWidth, s.h - ctx.lineWidth);
     };
-    drawMap(ctx, nodes, outline, marksOf);
-    // the selected day
+    const picked = drawMap(ctx, nodes, outline, marksOf);
+    // the selection has one mark, on the deepest thing selected: an hour or finer cell, else the table picked in the
+    // day, else the day; a span has none, everything outside it steps back instead
     const sel = day ? dayByKey.get(day) : undefined;
     if (sel) {
-      const s = toScreen(dayBox(sel));
-      corners(ctx, s);
+      const t = table ?? pick;
+      const cell = win && t ? nodes.find((n) => (n.kind === "hour" || n.kind === "fine") && n.t === t && n.d === sel && sameWin(nodeWin(n), win)) : undefined;
+      if (win && !t) boxDays(ctx, nodes, win);
+      else if (cell && cell.s.w >= 4) selBox(ctx, cell.s);
+      else if (win && t && !cell) {
+        if (!sweep) {
+          dimOutside(ctx, nodes, win, t, 0.62);
+          boxWin(ctx, nodes, win, t);
+        }
+      } else if (picked) selBox(ctx, picked);
+      else selBox(ctx, toScreen(dayBox(sel)));
     }
     // fetch what the view needs (a few at a time)
     for (const t of need.hours) {
@@ -1270,18 +1302,98 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
         .catch(() => fine.current.delete(fineKey(t, k, s)))
         .finally(() => setTick((x) => x + 1));
     }
-  }, [view, day, pick, showFindings, marksByDay, dayByKey, dayTone, events, oddDays, hourMultiple]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [view, day, pick, win, sweep, showFindings, marksByDay, dayByKey, dayTone, events, oddDays, hourMultiple]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the time in view, for the header links: the days in view
+  useEffect(() => {
+    let a = Infinity;
+    let b = -Infinity;
+    for (const n of view.nodes)
+      if (n.kind === "day" && n.d.month && n.d.inData) {
+        a = Math.min(a, n.d.start);
+        b = Math.max(b, n.d.end);
+      }
+    onSpan(b > a ? [a, b] : null);
+  }, [view, onSpan]);
   useEffect(() => {
     const c = over.current;
     const ctx = c && size.w ? prepare(c, size.w, size.h) : null;
     if (!ctx) return;
     ctx.clearRect(0, 0, size.w, size.h);
+    const sw = sweep ? sweepOf(sweep) : null;
+    if (sw && sw.t) {
+      dimOutside(ctx, view.nodes, sw.win, sw.t, 0.62);
+      boxWin(ctx, view.nodes, sw.win, sw.t);
+    } else if (sw) boxDays(ctx, view.nodes, sw.win);
     if (!hover) return;
     const s = toScreen(hover.n.b);
     ctx.strokeStyle = "rgba(255,255,255,0.6)";
     ctx.lineWidth = 1;
     ctx.strokeRect(s.x - 0.5, s.y - 0.5, s.w + 1, s.h + 1);
-  }, [hover, cam, size]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hover, cam, size, sweep]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** The time of any cell: a day's (or a table's in it), an hour's, a finer cell's. */
+  const nodeRange = (n: Node): Win => (n.kind === "hour" || n.kind === "fine" ? nodeWin(n) : [n.d.start, n.d.end]);
+  /** What a Ctrl+drag selects: from the earlier cell's start to the later one's end, of the table it started on. */
+  const sweepOf = (w: { from: Node; to: Node }): { win: Win; t: string | null; one: boolean } | null => {
+    // from a whole day (its edge, or a day too small to show its tables), or from one table's cell to another
+    // table's: every table, whole days
+    const all = !table && ((w.from.kind === "day" && !w.from.t) || (!!w.from.t && !!w.to.t && w.from.t !== w.to.t));
+    const t = all ? null : (w.from.t ?? table ?? pick);
+    if (!all && !t) return null;
+    const a = all ? ([w.from.d.start, w.from.d.end] as Win) : nodeRange(w.from);
+    const b = all ? ([w.to.d.start, w.to.d.end] as Win) : nodeRange(w.to);
+    return { win: [Math.min(a[0], b[0]), Math.max(a[1], b[1])], t, one: w.from === w.to || sameWin(a, b) };
+  };
+  /**
+   * Show a window by stepping back from everything outside it: other days, other tables, and the hours and finer
+   * cells of its own table outside it. Its cells keep their colours. A cell is dimmed once, not again inside its parent.
+   */
+  const dimOutside = (ctx: CanvasRenderingContext2D, nodes: Node[], w: Win, t: string, alpha: number) => {
+    const meets = (r: Win) => r[0] < w[1] - 1000 && r[1] > w[0] + 1000;
+    const dayOut = (n: Node) => !n.d.month || !meets([n.d.start, n.d.end]);
+    const tableOut = (n: Node) => n.t !== t || dayOut(n);
+    ctx.fillStyle = `rgba(7,8,12,${alpha})`;
+    for (const n of nodes) {
+      if (!onScreen(n.s)) continue;
+      let out: boolean;
+      if (n.kind === "day" && !n.t) out = dayOut(n);
+      else if (n.kind === "day" || n.kind === "table") out = tableOut(n) && !(n.kind === "table" && dayOut(n));
+      else if (tableOut(n)) out = false; // its table or day is dimmed already
+      else if (n.kind === "hour") out = !meets(nodeWin(n));
+      else out = meets(hourOfFine(n)) && !meets(nodeWin(n));
+      if (out) ctx.fillRect(n.s.x, n.s.y, n.s.w, n.s.h);
+    }
+  };
+  /** A span of every table: a white box around each of its days, the other days stepping back. */
+  const boxDays = (ctx: CanvasRenderingContext2D, nodes: Node[], w: Win) => {
+    const inside = (d: DayBox) => !!d.month && d.start >= w[0] - 1000 && d.end <= w[1] + 1000;
+    ctx.fillStyle = "rgba(7,8,12,0.62)";
+    const shown = new Set<DayBox>();
+    for (const n of nodes) {
+      if (n.kind !== "day" || shown.has(n.d)) continue;
+      shown.add(n.d);
+      if (!inside(n.d)) ctx.fillRect(n.s.x, n.s.y, n.s.w, n.s.h);
+    }
+    for (const d of shown) if (inside(d)) selBox(ctx, toScreen(dayBox(d)));
+  };
+  /** A white box around each cell of a window: whole days (or their table cell), else its hours and finer cells. */
+  const boxWin = (ctx: CanvasRenderingContext2D, nodes: Node[], w: Win, t: string) => {
+    const inside = (r: Win) => r[0] >= w[0] - 1000 && r[1] <= w[1] + 1000;
+    for (const n of nodes) {
+      const small = n.kind === "day" && !n.t && n.s.w < DAY_CELL;
+      if ((n.t !== t && !small) || !onScreen(n.s)) continue;
+      const r = nodeRange(n);
+      if (!inside(r)) continue;
+      const day = n.kind === "day" || n.kind === "table";
+      if (!day && inside([n.d.start, n.d.end])) continue; // boxed with its day
+      if (n.kind === "fine" && inside(hourOfFine(n))) continue; // boxed with its hour
+      selBox(ctx, n.s);
+    }
+  };
+  const hourOfFine = (n: Node): Win => {
+    const [y, m, dd] = parseDay(n.d.key);
+    const h = localToUtc(y, m, dd, n.hour!, 0, tz);
+    return [h, h + 3_600_000];
+  };
 
   // ---------------------------------------------------------------- interaction
   /** The deepest cell under the pointer. */
@@ -1295,16 +1407,31 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   const onDown = (e: React.PointerEvent) => {
     if (!cam) return;
     (e.target as Element).setPointerCapture(e.pointerId);
+    if (e.ctrlKey || e.metaKey) {
+      // Ctrl+drag: a span from this cell to the one it ends on, not a pan
+      const r = (e.currentTarget as Element).getBoundingClientRect();
+      const n = hitAt(e.clientX - r.left, e.clientY - r.top);
+      drag.current = null;
+      setHover(null);
+      return setSweep(n && n.d.month ? { from: n, to: n } : null);
+    }
     drag.current = { x: e.clientX, y: e.clientY, cam, moved: false };
   };
   const onMove = (e: React.PointerEvent) => {
     const r = (e.currentTarget as Element).getBoundingClientRect();
+    if (sweep) {
+      const n = hitAt(e.clientX - r.left, e.clientY - r.top);
+      // cells of the calendar only: a suspicious date's tile is no part of a span
+      if (n && n.d.month && n !== sweep.to) setSweep({ ...sweep, to: n });
+      return;
+    }
     const g = drag.current;
     if (g) {
       const dx = e.clientX - g.x;
       const dy = e.clientY - g.y;
       if (Math.abs(dx) + Math.abs(dy) > 4) g.moved = true;
       if (g.moved) {
+        touched.current = true;
         setCam(bound({ ...g.cam, cx: g.cam.cx - dx / g.cam.s, cy: g.cam.cy - dy / g.cam.s }));
         setHover(null);
         return;
@@ -1314,13 +1441,33 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     setHover(n ? { n, x: e.clientX - r.left, y: e.clientY - r.top } : null);
   };
   const onUp = (e: React.PointerEvent) => {
+    if (sweep) {
+      const sw = sweepOf(sweep);
+      setSweep(null);
+      if (!sw) return;
+      const n = sweep.from;
+      // Ctrl+click on one cell extends the selection of the same table (or of every table) to it
+      const cur = sw.one && selWin && (table ?? pick ?? null) === sw.t && (sw.t || win) ? selWin : null;
+      const w: Win = cur ? [Math.min(cur[0], sw.win[0]), Math.max(cur[1], sw.win[1])] : sw.win;
+      // one cell is a click; more is a window, read from the day it starts on
+      const whole = !cur && sw.one && (n.kind === "day" || n.kind === "table") && !!sw.t;
+      return navigate(countsHash({ table, day: dayOf(w[0], tz), pick: table ? null : sw.t, win: whole ? null : w }), true);
+    }
     const g = drag.current;
     drag.current = null;
     if (!g || g.moved) return;
     const r = (e.currentTarget as Element).getBoundingClientRect();
     const n = hitAt(e.clientX - r.left, e.clientY - r.top);
     if (!n) return navigate(countsHash({ table }), true);
-    navigate(countsHash({ table, day: n.d.key, pick: table ? null : (n.t ?? onlyStray(n.d)) }), true);
+    // an hour or a finer cell is selected as its window, inside its day
+    const w = n.kind === "hour" || n.kind === "fine" ? nodeWin(n) : null;
+    navigate(countsHash({ table, day: n.d.key, pick: table ? null : (n.t ?? onlyStray(n.d)), win: w }), true);
+  };
+  /** The time of an hour or a finer cell. */
+  const nodeWin = (n: Node): Win => {
+    const [y, m, dd] = parseDay(n.d.key);
+    const h = localToUtc(y, m, dd, n.hour!, 0, tz);
+    return n.kind === "fine" ? [h + n.slot! * n.step! * 60_000, h + (n.slot! + 1) * n.step! * 60_000] : [h, h + 3_600_000];
   };
   /** the table of a suspicious date, when it is the only one with rows there */
   const onlyStray = (d: DayBox): string | null => {
@@ -1350,6 +1497,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   /** The hour cell a finer cell sits in (or the hour itself). */
   const toWorldHour = (n: Node): Box => view.nodes.find((m) => m.kind === "hour" && m.d === n.d && m.t === n.t && m.hour === n.hour)?.b ?? n.b;
   const onWheel = (to: (c: Camera) => Camera) => {
+    touched.current = true;
     setHover(null); // another cell is under the pointer now
     setCam((c) => (c && L ? bound(to(c)) : c));
   };
@@ -1362,7 +1510,10 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   // zoom buttons and keys (+ − 0 and the arrows)
   const camRef = useRef(cam);
   camRef.current = cam;
-  const flyTo = (to: Camera) => camRef.current && fly(camRef.current, bound(to), setCam, 550);
+  const flyTo = (to: Camera) => {
+    touched.current = true;
+    return camRef.current && fly(camRef.current, bound(to), setCam, 550);
+  };
   const zoomBy = (f: number) => {
     const c = camRef.current;
     if (c && L) flyTo({ ...c, s: Math.max(whole().s, Math.min(20000, c.s * f)) });
@@ -1390,6 +1541,33 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
 
   // ---------------------------------------------------------------- panel
   const selDay = day ? dayByKey.get(day) : undefined;
+  /** the selection's window: the hour or finer cell picked, or the window a link carried, else the day */
+  const selWin: Win | null = selDay && selDay.key !== NO_DATE ? (win ?? [selDay.start, selDay.end]) : null;
+  const selTable = table ?? pick;
+  /** the calendar's days a window touches (all of each) */
+  const spanDays = (w: Win) => (L?.days ?? []).filter((d) => d.month && d.start < w[1] - 1000 && d.end > w[0] + 1000);
+  /** a span of every table: no table picked, more than its first day */
+  const allSpan = !selTable && !!win && !!selDay;
+  /** each table's rows in that span against its usual (the sum of its days' medians), farthest from usual first */
+  const spanRows = useMemo(() => {
+    if (!allSpan || !L) return [];
+    const ds = spanDays(win!);
+    return tables
+      .map((t) => {
+        let n = 0;
+        let med = 0;
+        for (const d of ds) {
+          const x = dayVal(t.name, d.key);
+          if (!x) continue;
+          n += x.n;
+          if (Number.isFinite(x.med)) med += x.med;
+        }
+        return { t: t.name, n, med };
+      })
+      .filter((r) => r.n > 0 || r.med > 0)
+      .sort(bySpanNoise);
+  }, [allSpan, win?.[0], win?.[1], L, days, tables]); // eslint-disable-line react-hooks/exhaustive-deps
+  const selInfo = selTable ? catalog.tables.find((x) => x.name === selTable) : undefined;
   const dayMarks = selDay ? (marksByDay.get(selDay.key) ?? []).filter((m) => !table || m.f.table === table).sort((a, b) => Number(b.f.table === pick) - Number(a.f.table === pick)) : [];
   const propose = (t: string) => {
     if (!selDay) return;
@@ -1405,6 +1583,19 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
         columns: [ti.x],
         snapshot: { source: "daily-counts", day: null, tz, rows: x?.n ?? 0, usual: null, multiple: null },
         findings: [],
+      });
+      return;
+    }
+    // the selection's own table: its window (an hour, a finer cell) and segment
+    const w = selWin;
+    if (w && t === (table ?? pick) && (win || seg)) {
+      setProposal({
+        table: t,
+        predicate: selPredicate(ti, w, seg),
+        title: `${t}${seg ? ` (${seg.column} = ${seg.value})` : ""} on ${fmtWin(w, tz)}`,
+        columns: [],
+        snapshot: { source: "daily-counts", day: selDay.key, tz, window: w, segment: seg },
+        findings: (marksByDay.get(selDay.key) ?? []).filter((m) => m.f.table === t && m.f.start < w[1] && m.f.end > w[0]).map((m) => m.f),
       });
       return;
     }
@@ -1662,14 +1853,16 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
         </details>
         {selDay ? (
           <section className="side-sel" ref={daySection}>
-            <h3>{fmtDay(selDay.key)}</h3>
+            <h3>{allSpan ? fmtWin(win!, tz) : fmtDay(selDay.key)}</h3>
             {table || pick ? (
               <>
                 {!table ? <h4>{pick}</h4> : null}
                 <DayTable t={(table ?? pick)!} k={selDay.key} known={defaultDate(selDay)} dayVal={dayVal} days={days[(table ?? pick)!]} event={events.get((table ?? pick)!)?.byDay.get(selDay.key)} onPropose={() => propose((table ?? pick)!)} />
               </>
             ) : null}
-            {table ? null : (
+            {allSpan ? (
+              <SpanTables rows={spanRows} href={(t) => countsHash({ day: selDay.key, pick: t, win })} />
+            ) : table ? null : (
               <table className="grid small">
                 <thead>
                   <tr>
@@ -1715,7 +1908,19 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
                 </tbody>
               </table>
             )}
-            <FindingList title="Scan findings on this day" marks={dayMarks} tz={tz} hl={findingId} />
+            {selInfo && selWin && win && !table ? (
+              <a className="small" href={countsHash({ day, win: [Math.min(...spanDays(win).map((d) => d.start)), Math.max(...spanDays(win).map((d) => d.end))] })} title="The same days, every table">
+                Every table in this span
+              </a>
+            ) : null}
+            {selInfo && selWin ? (
+              <SelectionPanel table={selInfo} win={selWin} tz={tz} seg={seg} onSeg={(sg) => navigate(countsHash({ table, day, pick, win, seg: sg }), true)} />
+            ) : null}
+            {allSpan ? (
+              <FindingList title="Scan findings in this span" marks={marks.filter((m) => m.f.start < win![1] && m.f.end > win![0])} tz={tz} hl={findingId} />
+            ) : (
+              <FindingList title="Scan findings on this day" marks={dayMarks} tz={tz} hl={findingId} />
+            )}
           </section>
         ) : (
           <FindingList
@@ -1888,24 +2093,11 @@ function drawCaption(ctx: CanvasRenderingContext2D, { text, rest, s, bottom, px,
 /** px between a box of width `w` and the corner marks around it */
 const cornerGap = (w: number) => Math.max(3, Math.min(7, w * 0.04));
 
-/** The selection: corner marks just outside the box, as a full outline means a spike or gap. */
-function corners(ctx: CanvasRenderingContext2D, s: Box) {
-  const o = cornerGap(s.w);
-  const a = Math.max(4, Math.min(22, s.w * 0.16));
+/** The selection: a white box around a cell, as on the other pages. */
+function selBox(ctx: CanvasRenderingContext2D, s: Box) {
   ctx.strokeStyle = "#ffffff";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  for (const [x, y, dx, dy] of [
-    [s.x - o, s.y - o, 1, 1],
-    [s.x + s.w + o, s.y - o, -1, 1],
-    [s.x - o, s.y + s.h + o, 1, -1],
-    [s.x + s.w + o, s.y + s.h + o, -1, -1],
-  ]) {
-    ctx.moveTo(x + dx * a, y);
-    ctx.lineTo(x, y);
-    ctx.lineTo(x, y + dy * a);
-  }
-  ctx.stroke();
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(s.x - 1, s.y - 1, s.w + 2, s.h + 2);
 }
 
 function DayTable({ t, k, known, dayVal, days, event, onPropose }: { t: string; k: string; known: string | null; dayVal: (t: string, k: string) => { n: number; med: number; v: number | null } | null; days?: TableDays; event?: CountEvent; onPropose: () => void }) {
@@ -2088,3 +2280,5 @@ function Tip({ n, x, y, w, tables, dayVal, value, rank, usual }: { n: Node; x: n
     </div>
   );
 }
+
+/** A span of every table: each table's rows against its usual; a name opens that table for the same span. */

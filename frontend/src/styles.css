@@ -2028,3 +2028,109 @@ svg.loom-bars {
   font-weight: 700;
   white-space: nowrap;
 }
+
+/* ------------------------------------------------------------------ the selection panel (every diagram page) */
+.sel-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.sel-what {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  font-size: 12px;
+}
+.sel-what > span:not(.seg-chip) + span:not(.seg-chip)::before {
+  content: "·";
+  color: var(--muted);
+  margin-right: 8px;
+}
+.seg-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 2px 1px 7px;
+  border-radius: 10px;
+  background: rgba(90, 162, 240, 0.18);
+  border: 1px solid rgba(90, 162, 240, 0.5);
+}
+.seg-chip button {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  padding: 0 4px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.seg-chip button:hover {
+  color: var(--text);
+}
+.sel-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 34px;
+  margin-top: 2px;
+}
+.sel-bars i {
+  flex: 1;
+  max-width: 22px;
+  min-height: 1px;
+  background: #4b5160;
+  border-radius: 1px;
+}
+.sel-bars i.sel {
+  background: none;
+  border: 1.5px solid var(--text);
+}
+.sel-cols table.grid td {
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+.sel-col-name {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sel-score {
+  width: 60px;
+}
+.sel-score i {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--accent);
+  opacity: 0.8;
+}
+.sel-moved td {
+  border-top: 0 !important;
+  padding-top: 0 !important;
+  font-size: 11px;
+}
+.sel-dist,
+.sel-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+.sel-scroll table.grid {
+  width: auto;
+}
+.sel-scroll td,
+.sel-scroll th {
+  white-space: nowrap;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+td.seg-pick {
+  cursor: pointer;
+  text-decoration: underline dotted rgba(90, 162, 240, 0.6);
+  text-underline-offset: 2px;
+}
+td.seg-pick:hover {
+  color: var(--blue);
+}

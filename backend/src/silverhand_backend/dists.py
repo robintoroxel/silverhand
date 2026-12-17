@@ -26,12 +26,15 @@ CAT_TOP = 8
 PSI_EPS = 1e-4
 DAY_MS = 86_400_000
 WEEKS = 4
+EARLIER_WEEKS = 6  # the scan's baseline (scan.WEEKS): the same slot in the previous weeks
+EARLIER_MIN = 3  # fewer earlier weeks than this: the next ones instead, as the scan does (scan.MIN_HISTORY)
 
 REFS = {
     "auto": "matched window before the selection",
     "rest": "everything else with the same filters",
     "around": "the same length of time before and after",
     "weekly": "the same weekday and hour, ±4 weeks",
+    "earlier": "the same weekday and hour in earlier weeks",
 }
 
 
@@ -82,6 +85,17 @@ def _auto(t: TableInfo, start: float | None, end: float | None) -> tuple[list[tu
     return [], "", None
 
 
+def _earlier(t: TableInfo, start: float, end: float) -> tuple[list[tuple[float, float]], str]:
+    """The same slot in the previous weeks, or in the next ones while history is short (the scan's baseline)."""
+    lo, hi = t.x_min, t.x_max + 1
+    week = 7 * DAY_MS
+    wins = [(start - k * week, end - k * week) for k in range(1, EARLIER_WEEKS + 1) if end - k * week > lo]
+    if len(wins) >= EARLIER_MIN:
+        return wins, f"the same slot in the {len(wins)} weeks before"
+    wins = [(start + k * week, end + k * week) for k in range(1, EARLIER_WEEKS + 1) if start + k * week < hi]
+    return wins, f"the same slot in the {len(wins)} weeks after" if wins else ""
+
+
 def reference(t: TableInfo, pred: dict[str, Any], ref: str, exclude: list[dict[str, Any]] | None = None) -> Reference:
     """Reference rows for a selection. Rows of known anomalies (`exclude` predicates) never count as normal."""
     cond = to_sql(pred)
@@ -109,6 +123,16 @@ def reference(t: TableInfo, pred: dict[str, Any], ref: str, exclude: list[dict[s
         rest.note = "no closed time window in the selection: compared with the rest"
         return rest
     dur = max(end - start, 60_000.0)
+    if ref == "earlier":
+        if dur > 7 * DAY_MS - 1:
+            r = reference(t, pred, "auto", exclude)
+            r.note = "a window longer than a week has no slot in earlier weeks: " + (r.note or f"compared with {r.label}")
+            return r
+        wins, label = _earlier(t, start, end)
+        if not wins:
+            rest.note = "no earlier or later week in the data: compared with the rest"
+            return rest
+        return Reference(f"({base}) AND {within(wins)} AND NOT ({cond}){excl}", "earlier", label, None, wins)
     if ref == "around":
         wins = [(start - dur, start), (end, end + dur)]
         return Reference(f"({base}) AND {within(wins)} AND NOT ({cond}){excl}", "around", REFS["around"], None, wins)

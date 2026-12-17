@@ -24,6 +24,7 @@ import numpy as np
 import pandas as pd
 
 import re
+from silverhand.predicate import to_sql
 
 from . import rules as rules_mod
 from . import shapes as shapes_mod
@@ -757,14 +758,17 @@ def finding_relations(store: Store, f: dict[str, Any], findings: list[dict[str, 
     return out
 
 
-def window_sample(store: Store, table: str, start: float, end: float, first: list[str]) -> dict[str, Any]:
-    """Example rows of a table in [start, end): the time column and the `first` columns lead."""
+def window_sample(store: Store, table: str, start: float, end: float, first: list[str],
+                  where: list[dict[str, Any]] | None = None, limit: int = EXAMPLES, max_cols: int = EXAMPLE_COLS) -> dict[str, Any]:
+    """Example rows of a table in [start, end), optionally only those matching `where` (predicate clauses): the
+    time column and the `first` columns lead."""
     t = store.table(table)
     cols = [c.name for c in t.columns]
-    order = list(dict.fromkeys([c for c in [t.x, *first] if c in cols] + cols))[:EXAMPLE_COLS]
+    order = list(dict.fromkeys([c for c in [t.x, *first] if c in cols] + cols))[:max_cols]
     sel = ", ".join(q(c) for c in order)
-    df = store.df(f"SELECT {sel} FROM {q(t.name)} WHERE _x >= {start!r} AND _x < {end!r} ORDER BY hash(_rid) LIMIT {EXAMPLES}")
-    n = int(store.df(f"SELECT count(*) n FROM {q(t.name)} WHERE _x >= {start!r} AND _x < {end!r}")["n"].iloc[0])
+    cond = f"_x >= {start!r} AND _x < {end!r}" + (f" AND {to_sql({'table': t.name, 'where': where})}" if where else "")
+    df = store.df(f"SELECT {sel} FROM {q(t.name)} WHERE {cond} ORDER BY hash(_rid) LIMIT {int(limit)}")
+    n = int(store.df(f"SELECT count(*) n FROM {q(t.name)} WHERE {cond}")["n"].iloc[0])
     if t.x in df.columns:
         df = df.sort_values(t.x)
     return {"columns": order, "rows": [[_cell(v) for v in r] for r in df[order].itertuples(index=False)], "n": n}

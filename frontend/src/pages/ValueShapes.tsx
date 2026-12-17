@@ -10,7 +10,8 @@ import { fmtSeverity, toMarks, type Mark } from "../shared/findings";
 import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
 import { cutText, prepare, useSize, useWheel } from "../shared/canvas";
 import { Scrollbar } from "../shared/Scrollbar";
-import { dayOf, findingHash, fitsShapes, navigate, shapesHash } from "../links";
+import { countsHash, dayOf, findingHash, fitsShapes, navigate, shapesHash, type SharedProps, type Win } from "../links";
+import { fmtWin, SelectionPanel, selPredicate } from "../shared/SelectionPanel";
 import { brief, fmtNum, fmtPct, isoNoZ, longDecimals, shapeName } from "../format";
 import { fmtDay } from "./time";
 
@@ -20,6 +21,8 @@ const PIN = 26; // the name of the table at the top, once its own header is scro
 const TH = 32; // table header row
 /** Periods in view after a link flies in: six weeks of days, half a year of weeks, a year of months. */
 const LINK_SPAN: Record<string, number> = { day: 42, week: 26, month: 12 };
+/** A span from a link is kept while it shows at most this many times the periods a flight to a selection shows. */
+const SPAN_KEEP = 2.5;
 /** Heights of a column: the lane of rare shapes, the river under it, and both. Tall enough to read, so only a few
  * tables are in view and the others are a scroll away. */
 interface Size {
@@ -131,7 +134,7 @@ interface Props {
   onLink: (ids: string[], anomalyId: string) => Promise<void>;
 }
 
-export function ValueShapes({ catalog, scan, anomalies, table, column, day, findingId, onCreated, onLink }: Props) {
+export function ValueShapes({ catalog, scan, anomalies, table, column, day, findingId, onCreated, onLink, win, seg, span, onSpan }: Props & SharedProps) {
   const [prof, setProf] = useState<ShapeProfile | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [wrap, setWrap] = useState<HTMLDivElement | null>(null);
@@ -144,6 +147,8 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set()); // tables whose quiet columns are shown
   const [overFold, setOverFold] = useState<string | null>(null);
   const [proposal, setProposal] = useState<Proposal | null>(null);
+  /** Ctrl+drag across a column's periods: the span it will select */
+  const [sweep, setSweep] = useState<{ col: Col; a: number; b: number } | null>(null);
   useEffect(() => localStorage.setItem("sh.shapes.onlyRare", onlyRare ? "1" : "0"), [onlyRare]);
 
   useEffect(() => {
@@ -192,13 +197,41 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     const col = cols.find((c) => c.c.table === table && c.c.column === column);
     return col ? { col, i: dayAt } : null;
   }, [cols, table, column, dayAt]);
+  /** The periods a selected window covers, where it is more than one. */
+  const winPeriods = prof && win ? ([periodOf(prof, win[0]), periodOf(prof, win[1] - 1)] as const) : null;
   /** A table's day without a column (a link from another page): marked on each of its columns, read in the panel. */
   const tableDay = !sel && table && dayAt >= 0 && cols.some((c) => c.c.table === table) ? { table, i: dayAt } : null;
+  /** A span of every table, carried from another page: a window and its first day, no table. */
+  const allSpan = !table && dayAt >= 0 && !!winPeriods;
+  /** each table's rows and rare shapes in that span, the most rare shapes first */
+  const spanTables = useMemo(() => {
+    if (!allSpan || !winPeriods) return [];
+    const [a, b] = winPeriods;
+    const by = new Map<string, { t: string; rows: number; rare: number }>();
+    for (const c of cols) {
+      let r = by.get(c.c.table);
+      if (!r) {
+        r = { t: c.c.table, rows: 0, rare: 0 };
+        for (let i = a; i <= b; i++) r.rows += c.c.rows[i] ?? 0;
+        by.set(c.c.table, r);
+      }
+      for (let i = a; i <= b; i++) r.rare += c.rareAt[i] ?? 0;
+    }
+    return [...by.values()].sort((x, y) => y.rare - x.rare || y.rows - x.rows);
+  }, [allSpan, winPeriods?.[0], winPeriods?.[1], cols]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // first view: everything; a link to a column, period or finding scrolls there
   useEffect(() => {
-    if (prof && size.w && !view) setView({ x0: 0, x1: n, y: 0 });
-  }, [prof, size.w, view, n]);
+    if (!prof || !size.w || view) return;
+    if (!span) return setView({ x0: 0, x1: n, y: 0 });
+    // a header link asks for the time that was in view on the page before: its periods (the link scrolls to its column, and keeps them)
+    const a = periodOf(prof, span[0]);
+    const b = Math.max(a + 1, periodOf(prof, span[1] - 1) + 1);
+    const x1 = Math.min(n, Math.max(b, a + 6));
+    setView({ x0: a, x1, y: 0 });
+    // the link then scrolls to its column and keeps the span, unless its period is too small to read there: then it flies in
+    clicked.current = x1 - a <= SPAN_KEEP * (LINK_SPAN[prof.grain] ?? 42);
+  }, [prof, size.w, view, n]); // eslint-disable-line react-hooks/exhaustive-deps
   const target = findingId ? (marks.find((m) => m.f.id === findingId)?.f ?? null) : null;
   const shown = useRef<string | null>(null);
   const clicked = useRef(false); // the selection comes from a click on the page: keep the zoom
@@ -247,6 +280,14 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     }
     flyTo(view, { x0, x1, y });
   }, [prof, view, size.h, sel, dayAt, rows, table, column, day, target, tz, n]);
+
+  // the time in view, for the header links: the periods in view
+  useEffect(() => {
+    if (!prof || !view || !n) return;
+    const a = Math.max(0, Math.min(n - 1, Math.floor(view.x0)));
+    const b = Math.max(a, Math.min(n - 1, Math.ceil(view.x1) - 1));
+    onSpan([prof.starts[a], prof.ends[b]]);
+  }, [prof, view?.x0, view?.x1, n, onSpan]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // fewer rows (a group folded, the filter on): don't stay scrolled past the end
   useEffect(() => {
@@ -420,16 +461,19 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
           ctx.fillStyle = m.color;
           ctx.fillRect(xOf(a), y - RG + 1, Math.max(3, xOf(b + 1) - xOf(a) - gap), 4);
         }
-        if (isSel && sel.i >= 0) {
-          ctx.strokeStyle = "#ffffff";
+        // the selection as one band over its periods, a single one too: the one selected, the span Ctrl+drag is
+        // sweeping over, or a table's day marked on each of its columns (lighter)
+        const one = isSel && sel.i >= 0 ? [sel.i, sel.i] : tableDay?.table === col.c.table ? [tableDay.i, tableDay.i] : null;
+        const span = sweep ? (sweep.col === col ? [Math.min(sweep.a, sweep.b), Math.max(sweep.a, sweep.b)] : null) : winPeriods && (isSel || tableDay?.table === col.c.table || allSpan) ? winPeriods : one;
+        if (span) {
+          const [a, b] = span;
+          const x = xOf(a) - 1;
+          const w = Math.max(3, xOf(b + 1) - xOf(a) - gap) + 2;
+          ctx.fillStyle = "rgba(255,255,255,0.12)";
+          ctx.fillRect(x, y - 1, w, CH + 2);
+          ctx.strokeStyle = isSel || sweep ? "#ffffff" : "rgba(255,255,255,0.6)";
           ctx.lineWidth = 1.5;
-          ctx.strokeRect(xOf(sel.i) - 1, y - 1, Math.max(2, bw - gap) + 2, CH + 2);
-        } else if (tableDay && col.c.table === tableDay.table) {
-          ctx.strokeStyle = "rgba(255,255,255,0.6)";
-          ctx.lineWidth = 1;
-          ctx.setLineDash([3, 2]);
-          ctx.strokeRect(xOf(tableDay.i) - 1, y - 1, Math.max(2, bw - gap) + 2, CH + 2);
-          ctx.setLineDash([]);
+          ctx.strokeRect(x, y - 1, w, CH + 2);
         }
         if (hover?.col === col) {
           ctx.strokeStyle = "rgba(255,255,255,0.5)";
@@ -480,10 +524,23 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     if (!view) return;
     (e.target as Element).setPointerCapture(e.pointerId);
     stopFlight();
+    if (e.ctrlKey || e.metaKey) {
+      // Ctrl+drag: a span of periods of one column, not a pan
+      const r = (e.currentTarget as Element).getBoundingClientRect();
+      const h = hit(e.clientX - r.left, e.clientY - r.top);
+      drag.current = null;
+      setHover(null);
+      return setSweep(h ? { col: h.col, a: h.i, b: h.i } : null);
+    }
     drag.current = { x: e.clientX, y: e.clientY, v: view, moved: false };
   };
   const onMove = (e: React.PointerEvent) => {
     const r = (e.currentTarget as Element).getBoundingClientRect();
+    if (sweep) {
+      const b = Math.max(0, Math.min(n - 1, Math.floor(iOf(e.clientX - r.left))));
+      if (b !== sweep.b) setSweep({ ...sweep, b });
+      return;
+    }
     const g = drag.current;
     if (g) {
       const dx = e.clientX - g.x;
@@ -502,6 +559,19 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     setHover(h ? { ...h, x: e.clientX - r.left, y: e.clientY - r.top } : null);
   };
   const onUp = (e: React.PointerEvent) => {
+    if (sweep && prof) {
+      setSweep(null);
+      let [a, b] = [Math.min(sweep.a, sweep.b), Math.max(sweep.a, sweep.b)];
+      // Ctrl+click on one period extends the selection of the same column to it
+      if (a === b && sel?.col === sweep.col && sel.i >= 0) {
+        const cur = winPeriods ?? [sel.i, sel.i];
+        a = Math.min(a, cur[0]);
+        b = Math.max(b, cur[1]);
+      }
+      const one = a === b && prof.grain === "day";
+      clicked.current = true;
+      return navigate(shapesHash({ table: sweep.col.c.table, column: sweep.col.c.column, day: prof.labels[a], win: one ? null : [prof.starts[a], prof.ends[b]] }), true);
+    }
     const g = drag.current;
     drag.current = null;
     if (!g || g.moved || !prof) return;
@@ -515,7 +585,8 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     const h = hit(e.clientX - r.left, e.clientY - r.top);
     if (!h) return navigate(shapesHash({}), true);
     // the period that holds the day of the link keeps that day: another page goes back to it
-    const to = shapesHash({ table: h.col.c.table, column: h.col.c.column, day: h.i === dayAt && day ? day : prof.labels[h.i] });
+    // a week or month is selected as its window, so that other pages keep all of it
+    const to = shapesHash({ table: h.col.c.table, column: h.col.c.column, day: h.i === dayAt && day ? day : prof.labels[h.i], win: prof.grain === "day" ? null : [prof.starts[h.i], prof.ends[h.i]] });
     clicked.current = to !== window.location.hash;
     navigate(to, true);
   };
@@ -562,6 +633,21 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     const rare = at.filter((x) => !x.s.usual);
     const nRare = rare.reduce((a, x) => a + x.k, 0);
     const when = prof.grain === "day" ? fmtDay(prof.labels[selI]) : `the ${prof.grain} of ${prof.labels[selI]}`;
+    if (seg || win) {
+      // the selection's segment, and the window a link carried
+      const w: Win = win ?? [prof.starts[selI], prof.ends[selI]];
+      setProposal({
+        table: t.name,
+        predicate: selPredicate(t, w, seg),
+        title: `${t.name}.${sel.col.c.column}${seg ? ` (${seg.column} = ${seg.value})` : ""} on ${fmtWin(w, tz)}`,
+        columns: [sel.col.c.column],
+        snapshot: { source: "value-shapes", period: prof.labels[selI], grain: prof.grain, window: w, segment: seg, usual: sel.col.c.usual },
+        findings: marksOf(sel.col)
+          .filter((m) => m.f.start < w[1] && m.f.end > w[0])
+          .map((m) => m.f),
+      });
+      return;
+    }
     setProposal({
       table: t.name,
       predicate: { table: t.name, time: { column: t.x, start: isoNoZ(prof.starts[selI]), end: isoNoZ(prof.ends[selI]) } },
@@ -661,6 +747,14 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
                 <button className="primary" onClick={propose}>
                   Propose anomaly…
                 </button>
+                <SelectionPanel
+                  table={catalog.tables.find((x) => x.name === sel.col.c.table)!}
+                  win={win ?? [prof.starts[selI], prof.ends[selI]]}
+                  tz={tz}
+                  column={sel.col.c.column}
+                  seg={seg}
+                  onSeg={(sg) => navigate(shapesHash({ table, column, day, win, seg: sg }), true)}
+                />
               </>
             ) : (
               <p className="muted">Click a bar of this column to read that {prof.grain}.</p>
@@ -742,7 +836,46 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
             />
           </section>
         ) : tableDay && prof ? (
-          <TableDayPanel prof={prof} cols={cols.filter((c) => c.c.table === tableDay.table)} i={tableDay.i} day={day} marks={marks} findingId={findingId} tz={tz} />
+          <>
+            <TableDayPanel prof={prof} cols={cols.filter((c) => c.c.table === tableDay.table)} i={tableDay.i} day={day} marks={marks} findingId={findingId} tz={tz} />
+            <SelectionPanel
+              table={catalog.tables.find((x) => x.name === tableDay.table)!}
+              win={win ?? [prof.starts[tableDay.i], prof.ends[tableDay.i]]}
+              tz={tz}
+              seg={seg}
+              onSeg={(sg) => navigate(shapesHash({ table, day, win, seg: sg }), true)}
+            />
+          </>
+        ) : allSpan && win ? (
+          <section className="side-sel">
+            <h3>{fmtWin(win, tz)}</h3>
+            <p className="muted small">Every table in this span, the most rare shapes first. Pick a table to read it.</p>
+            <table className="grid small">
+              <thead>
+                <tr>
+                  <th>table</th>
+                  <th className="num">rows</th>
+                  <th className="num">rare shapes</th>
+                </tr>
+              </thead>
+              <tbody>
+                {spanTables.map((r) => (
+                  <tr key={r.t}>
+                    <td>
+                      <a href={shapesHash({ table: r.t, day, win })} title={`Read ${r.t} in this span`}>
+                        {r.t}
+                      </a>
+                    </td>
+                    <td className="num">{fmtNum(r.rows)}</td>
+                    <td className="num">{r.rare ? fmtNum(r.rare) : ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <a className="small" href={countsHash({ day, win })}>
+              Daily Counts ↗
+            </a>
+          </section>
         ) : (
           <FindingList
             title="Format-shape findings"

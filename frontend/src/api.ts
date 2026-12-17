@@ -228,7 +228,7 @@ export interface FindingContext {
   examples: { columns: string[]; rows: (string | number | boolean | null)[][]; note: string; highlight: string | null; highlights?: string[] };
 }
 
-export type RefMode = "auto" | "rest" | "around" | "weekly";
+export type RefMode = "auto" | "rest" | "around" | "weekly" | "earlier";
 
 /** The reference a selection was compared with (contrast and PCA share it). */
 export interface RefInfo {
@@ -248,6 +248,8 @@ export interface Contrast extends RefInfo {
   table: string;
   n_sel: number;
   n_non: number;
+  /** rows in each of `ref_windows` */
+  ref_counts: number[];
   rows: ContrastRow[];
   pivot: Pivot | null;
 }
@@ -564,8 +566,17 @@ export const api = {
   truth: () => fetch("/api/truth").then((r) => (r.ok ? json<Truth>(r) : { anomalies: [], decoys: [] })),
   scan: () => fetch("/api/scan").then((r) => json<ScanState>(r)),
   startScan: () => fetch("/api/scan", { method: "POST" }).then((r) => json<ScanState>(r)),
-  sample: (table: string, start: number, end: number, first: string[] = []) =>
-    fetch(`/api/sample/${encodeURIComponent(table)}?${new URLSearchParams({ start: String(start), end: String(end), first: first.join(",") })}`).then((r) =>
+  sample: (table: string, start: number, end: number, first: string[] = [], o: { where?: WhereClause[]; limit?: number; cols?: number } = {}) =>
+    fetch(
+      `/api/sample/${encodeURIComponent(table)}?${new URLSearchParams({
+        start: String(start),
+        end: String(end),
+        first: first.join(","),
+        ...(o.where?.length ? { where: JSON.stringify(o.where) } : {}),
+        ...(o.limit ? { limit: String(o.limit) } : {}),
+        ...(o.cols ? { cols: String(o.cols) } : {}),
+      })}`,
+    ).then((r) =>
       json<{ columns: string[]; rows: (string | number | boolean | null)[][]; n: number }>(r),
     ),
   soloFinding: (id: string, solo: boolean) =>

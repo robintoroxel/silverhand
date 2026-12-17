@@ -7,7 +7,7 @@ import { ValueShapes } from "./pages/ValueShapes";
 import { WeekdayPatterns } from "./pages/WeekdayPatterns";
 import { useScan } from "./scan";
 import { findingStatus } from "./shared/findings";
-import { anomalyHash, dayOf, findingHash, groupHash, navigate, parseRange } from "./links";
+import { anomalyHash, dayOf, findingHash, groupHash, navigate, parseRange, parseSeg, parseSpan, parseWin, type Win } from "./links";
 import { NOWHERE, pageLink, remember, type PlaceContext, type Route } from "./place";
 
 const VERSION = "0.3.2";
@@ -98,6 +98,17 @@ export function App() {
   if (catalog && place.current.key !== placeKey) place.current = { key: placeKey, at: remember(place.current.at, route, params, placeCtx) };
   /** The current page's own link opens it afresh, as it always did; the others go to the same place. */
   const linkTo = (page: Exclude<Route, "manage">, bare: string) => (route === page ? bare : pageLink(page, place.current.at, placeCtx));
+  /** The time in view changes with every frame of a zoom: kept without drawing the header again, read when a link is followed. */
+  const onSpan = useCallback((span: Win | null) => {
+    place.current.at = { ...place.current.at, span };
+  }, []);
+  const follow = (page: Exclude<Route, "manage">, bare: string) => (e: React.MouseEvent) => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    navigate(linkTo(page, bare));
+  };
+  // what every diagram page shares besides its own cell (links.ts)
+  const shared = { win: parseWin(params), seg: parseSeg(params.get("seg")), span: parseSpan(params), onSpan };
   const nOpen = (scan.scan?.findings ?? []).filter((f) => findingStatus(f, anomalies) === "open").length;
 
   return (
@@ -107,13 +118,13 @@ export function App() {
           <span className="logo">✋</span> Silver Hand <span className="version" title="No stable version yet: expect breaking changes">{VERSION}</span>
         </div>
         <nav>
-          <a href={linkTo("counts", "#/counts")} className={route === "counts" ? "active" : ""}>
+          <a href={linkTo("counts", "#/counts")} onClick={follow("counts", "#/counts")} className={route === "counts" ? "active" : ""}>
             Daily Counts
           </a>
-          <a href={linkTo("loom", "#/weekdays")} className={route === "loom" ? "active" : ""}>
+          <a href={linkTo("loom", "#/weekdays")} onClick={follow("loom", "#/weekdays")} className={route === "loom" ? "active" : ""}>
             Weekday Patterns
           </a>
-          <a href={linkTo("shapes", "#/shapes")} className={route === "shapes" ? "active" : ""}>
+          <a href={linkTo("shapes", "#/shapes")} onClick={follow("shapes", "#/shapes")} className={route === "shapes" ? "active" : ""}>
             Value Shapes
           </a>
           <a href="#/manage" className={route === "manage" ? "active" : ""}>
@@ -140,7 +151,7 @@ export function App() {
       ) : null}
       {catalog && catalog.tables.length > 0 ? (
         route === "counts" ? (
-          <DailyCounts catalog={catalog} scan={scan.scan} anomalies={anomalies} table={params.get("table")} day={params.get("day")} pick={params.get("pick")} findingId={findingId} onCreated={reload} onLink={(ids, aid) => scan.link(ids, aid)} />
+          <DailyCounts catalog={catalog} scan={scan.scan} anomalies={anomalies} table={params.get("table")} day={params.get("day")} pick={params.get("pick")} findingId={findingId} onCreated={reload} onLink={(ids, aid) => scan.link(ids, aid)} {...shared} />
         ) : route === "loom" ? (
           <WeekdayPatterns
             catalog={catalog}
@@ -152,6 +163,7 @@ export function App() {
             findingId={findingId}
             onCreated={reload}
             onLink={(ids, aid) => scan.link(ids, aid)}
+            {...shared}
           />
         ) : route === "shapes" ? (
           <ValueShapes
@@ -164,6 +176,7 @@ export function App() {
             findingId={findingId}
             onCreated={reload}
             onLink={(ids, aid) => scan.link(ids, aid)}
+            {...shared}
           />
         ) : (
           <ManagePage

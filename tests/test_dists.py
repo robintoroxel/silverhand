@@ -82,3 +82,21 @@ def test_known_anomalies_are_left_out_of_the_reference(store: Store, truth: dict
     s = pd.Timestamp(a["predicate"]["time"]["start"]) - pd.Timedelta(days=1)
     known = {**a["predicate"], "time": {**a["predicate"]["time"], "start": str(s), "end": str(s + pd.Timedelta(hours=6))}}
     assert stats.contrast(store, a["predicate"], exclude=[known])["n_non"] < plain
+
+
+def test_earlier_is_the_same_slot_in_the_weeks_before(store: Store, truth: dict) -> None:
+    a = _by_id(truth, "A20")  # the bulk import: 25 minutes of orders against the same 25 minutes in earlier weeks
+    pred = {"table": "orders", "time": a["predicate"]["time"]}
+    res = stats.contrast(store, pred, ref="earlier")
+    start = dists._ms(pred["time"]["start"])
+    assert res["ref"] == "earlier"
+    assert [w[0] for w in res["ref_windows"]] == [start - k * 7 * dists.DAY_MS for k in range(1, dists.EARLIER_WEEKS + 1)]
+    assert len(res["ref_counts"]) == len(res["ref_windows"]) and sum(res["ref_counts"]) == res["n_non"]
+    assert res["n_sel"] > 100 * float(np.median(res["ref_counts"]))
+
+
+def test_earlier_falls_back_for_more_than_a_week(store: Store, truth: dict) -> None:
+    p = {**_by_id(truth, "A01")["predicate"]}
+    p["time"] = {**p["time"], "start": "2026-11-01T00:00:00", "end": "2026-11-15T00:00:00"}
+    res = stats.contrast(store, p, ref="earlier")
+    assert res["ref"] == "auto" and "longer than a week" in res["ref_note"]
