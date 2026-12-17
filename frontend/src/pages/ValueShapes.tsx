@@ -21,6 +21,8 @@ const PIN = 26; // the name of the table at the top, once its own header is scro
 const TH = 32; // table header row
 /** Periods in view after a link flies in: six weeks of days, half a year of weeks, a year of months. */
 const LINK_SPAN: Record<string, number> = { day: 42, week: 26, month: 12 };
+/** A span from a link is kept while it shows at most this many times the periods a flight to a selection shows. */
+const SPAN_KEEP = 2.5;
 /** Heights of a column: the lane of rare shapes, the river under it, and both. Tall enough to read, so only a few
  * tables are in view and the others are a scroll away. */
 interface Size {
@@ -203,8 +205,10 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     // a header link asks for the time that was in view on the page before: its periods (the link scrolls to its column, and keeps them)
     const a = periodOf(prof, span[0]);
     const b = Math.max(a + 1, periodOf(prof, span[1] - 1) + 1);
-    setView({ x0: a, x1: Math.min(n, Math.max(b, a + 6)), y: 0 });
-    clicked.current = true;
+    const x1 = Math.min(n, Math.max(b, a + 6));
+    setView({ x0: a, x1, y: 0 });
+    // the link then scrolls to its column and keeps the span, unless its period is too small to read there: then it flies in
+    clicked.current = x1 - a <= SPAN_KEEP * (LINK_SPAN[prof.grain] ?? 42);
   }, [prof, size.w, view, n]); // eslint-disable-line react-hooks/exhaustive-deps
   const target = findingId ? (marks.find((m) => m.f.id === findingId)?.f ?? null) : null;
   const shown = useRef<string | null>(null);

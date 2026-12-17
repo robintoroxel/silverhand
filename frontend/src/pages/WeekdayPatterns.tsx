@@ -58,6 +58,8 @@ export function ratioValue(n: number, b: number | null): number | null {
 }
 /** A day or hour far from usual: at least this many times more or fewer rows. */
 const FAR = 5;
+/** A span from a link is kept while it shows at most this many times the weeks a flight to a selection shows (7). */
+const SPAN_KEEP = 2.5;
 const RUN = 3; // hours in a row that far off count in a small table too; fewer are noise
 interface Odd {
   g: number; // grid day
@@ -395,7 +397,8 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
     // the selected weekday in the middle; a table without a day at the top
     const cy = sel ? yOfRow(sel.t, sel.g % 7) + RH / 2 - (size.h / 2 - TOP - viewH / 2) / s : t ? t.y - PAD + (size.h / 2 - TOP) / s : -1e9;
     setCam(bound({ s, cx: ((wa + wb + 1) * CW) / 2 - (size.w / 2 - LABEL_W - viewW / 2) / s, cy }));
-    shown.current = `${table}.${day}.${hour}`; // the span holds the selection: no flight to it
+    // the span holds the selection: no flight to it, unless its week is too small to read there
+    if (wb - wa + 1 <= SPAN_KEEP * 7) shown.current = `${table}.${day}.${hour}`;
   }, [loom, size.w, cam]); // eslint-disable-line react-hooks/exhaustive-deps
   // the time in view, for the header links: the weeks in view
   useEffect(() => {

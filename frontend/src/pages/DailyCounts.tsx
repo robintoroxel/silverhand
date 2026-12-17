@@ -647,9 +647,8 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       const x1 = Math.max(...inSpan.map((d) => d.b.x + d.b.w));
       const y1 = Math.max(...inSpan.map((d) => d.b.y + d.b.h));
       const c = fit({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, size.w - padL, size.h, 0.92);
+      // the flight to the selection below still comes when its day is too small to read in the span
       setCam(bound({ ...c, s: Math.max(c.s, whole().s), cx: c.cx - padL / 2 / c.s }));
-      // the span holds the selection already: no flight to it
-      flown.current = findingId ? `f:${findingId}` : day ? `d:${day}` : null;
       return;
     }
     if (!cam) setCam(whole());
@@ -678,6 +677,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     if ((d.month ? cam.s * D > 40 : cam.s * d.b.w > TILE_READ) && Math.abs((d.b.x - cam.cx) * cam.s) < size.w / 2 && Math.abs((d.b.y - cam.cy) * cam.s) < size.h / 2) return; // already in view
     // not the effect's cleanup: the camera changes every frame of the flight, which re-runs this effect
     flight.current?.();
+    touched.current = true; // the span asked for by a link gave way to the selection
     flight.current = fly(cam, bound(fit(around(d), size.w, size.h, 0.8)), setCam, 550);
   }, [L, cam, size, day, target, table, tz, dayByKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
