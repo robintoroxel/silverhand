@@ -600,16 +600,21 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
         ctx.fillText(text, tx, ty);
       }
       // a selected window of more than one cell: every cell in it
+      let spanned = false;
       if (sel && sel.t === t && win && !sweep) {
         const a = Math.max(loom.lo, slotOfMs(win[0]));
         const b = Math.min(loom.hi, slotOfMs(win[1] - 1));
-        if (b > a) dimOutside(ctx, t, a, b, cam);
+        if (b > a) {
+          dimOutside(ctx, t, a, b, cam);
+          boxCells(ctx, t, a, b, cam);
+          spanned = true;
+        }
       }
-      if (sel && sel.t === t) {
+      if (sel && sel.t === t && !spanned) {
         const w = Math.floor(sel.g / 7);
         const [x, y] = toS(w * CW + (sel.h ?? 0), yOfRow(t, sel.g % 7), cam);
         ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 1.5;
         ctx.strokeRect(x - 1, y - 1, (sel.h != null ? Math.max(3, s) : SL * s) + 2, RH * s + 2);
         if (sel.h != null) {
           // the same slot in every other week
@@ -672,7 +677,10 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
     if (!ctx || !cam) return;
     ctx.clearRect(0, 0, size.w, size.h);
     const st = sweep ? tables.find((x) => x.name === sweep.t) : undefined;
-    if (sweep && st) dimOutside(ctx, st, Math.min(sweep.a, sweep.b), Math.max(sweep.a, sweep.b), cam);
+    if (sweep && st) {
+      dimOutside(ctx, st, Math.min(sweep.a, sweep.b), Math.max(sweep.a, sweep.b), cam);
+      boxCells(ctx, st, Math.min(sweep.a, sweep.b), Math.max(sweep.a, sweep.b), cam);
+    }
     if (!hover) return;
     const wd = Math.floor(hover.k / SL) % 7;
     const [x, y] = toS(xOfCell(hover.k), yOfRow(hover.t, wd), cam);
@@ -687,6 +695,19 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
     ctx.lineWidth = 1;
     ctx.strokeRect(x - 0.5, y - 0.5, Math.max(2, cam.s) + 1, RH * cam.s + 1);
   }, [hover, cam, size, sweep]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** A white box around the cells a..b of a table, one per day: a day's hours are side by side in its row. */
+  const boxCells = (ctx: CanvasRenderingContext2D, t: T, a: number, b: number, c: Camera) => {
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.5;
+    for (let g = Math.floor(a / SL); g <= Math.floor(b / SL); g++) {
+      const k0 = Math.max(a, g * SL);
+      const k1 = Math.min(b, g * SL + SL - 1);
+      const [x, y] = toS(xOfCell(k0), yOfRow(t, g % 7), c);
+      const w = Math.max(2, (k1 - k0 + 1) * c.s);
+      if (x + w < LABEL_W || x > size.w - RIGHT_W || y + RH * c.s < 0 || y > size.h) continue;
+      ctx.strokeRect(x - 1, y - 1, w + 2, RH * c.s + 2);
+    }
+  };
   /** Show the cells a..b of a table (in time order: they wrap from one weekday to the next) by dimming its other cells in view. */
   const dimOutside = (ctx: CanvasRenderingContext2D, t: T, a: number, b: number, c: Camera) => {
     if (!loom) return;

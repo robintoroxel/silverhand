@@ -1270,11 +1270,14 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     if (sel) {
       const t = table ?? pick;
       const cell = win && t ? nodes.find((n) => (n.kind === "hour" || n.kind === "fine") && n.t === t && n.d === sel && sameWin(nodeWin(n), win)) : undefined;
-      if (cell && cell.s.w >= 4) corners(ctx, cell.s);
+      if (cell && cell.s.w >= 4) selBox(ctx, cell.s);
       else if (win && t && !cell) {
-        if (!sweep) dimOutside(ctx, nodes, win, t, 0.62);
-      } else if (picked) corners(ctx, picked);
-      else corners(ctx, toScreen(dayBox(sel)));
+        if (!sweep) {
+          dimOutside(ctx, nodes, win, t, 0.62);
+          boxWin(ctx, nodes, win, t);
+        }
+      } else if (picked) selBox(ctx, picked);
+      else selBox(ctx, toScreen(dayBox(sel)));
     }
     // fetch what the view needs (a few at a time)
     for (const t of need.hours) {
@@ -1316,7 +1319,10 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     if (!ctx) return;
     ctx.clearRect(0, 0, size.w, size.h);
     const sw = sweep ? sweepOf(sweep) : null;
-    if (sw) dimOutside(ctx, view.nodes, sw.win, sw.t, 0.62);
+    if (sw) {
+      dimOutside(ctx, view.nodes, sw.win, sw.t, 0.62);
+      boxWin(ctx, view.nodes, sw.win, sw.t);
+    }
     if (!hover) return;
     const s = toScreen(hover.n.b);
     ctx.strokeStyle = "rgba(255,255,255,0.6)";
@@ -1351,6 +1357,20 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       else if (n.kind === "hour") out = !meets(nodeWin(n));
       else out = meets(hourOfFine(n)) && !meets(nodeWin(n));
       if (out) ctx.fillRect(n.s.x, n.s.y, n.s.w, n.s.h);
+    }
+  };
+  /** A white box around each cell of a window: whole days (or their table cell), else its hours and finer cells. */
+  const boxWin = (ctx: CanvasRenderingContext2D, nodes: Node[], w: Win, t: string) => {
+    const inside = (r: Win) => r[0] >= w[0] - 1000 && r[1] <= w[1] + 1000;
+    for (const n of nodes) {
+      const small = n.kind === "day" && !n.t && n.s.w < DAY_CELL;
+      if ((n.t !== t && !small) || !onScreen(n.s)) continue;
+      const r = nodeRange(n);
+      if (!inside(r)) continue;
+      const day = n.kind === "day" || n.kind === "table";
+      if (!day && inside([n.d.start, n.d.end])) continue; // boxed with its day
+      if (n.kind === "fine" && inside(hourOfFine(n))) continue; // boxed with its hour
+      selBox(ctx, n.s);
     }
   };
   const hourOfFine = (n: Node): Win => {
@@ -2023,24 +2043,11 @@ function drawCaption(ctx: CanvasRenderingContext2D, { text, rest, s, bottom, px,
 /** px between a box of width `w` and the corner marks around it */
 const cornerGap = (w: number) => Math.max(3, Math.min(7, w * 0.04));
 
-/** The selection: corner marks just outside the box, as a full outline means a spike or gap. */
-function corners(ctx: CanvasRenderingContext2D, s: Box) {
-  const o = cornerGap(s.w);
-  const a = Math.max(4, Math.min(22, s.w * 0.16));
+/** The selection: a white box around a cell, as on the other pages. */
+function selBox(ctx: CanvasRenderingContext2D, s: Box) {
   ctx.strokeStyle = "#ffffff";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  for (const [x, y, dx, dy] of [
-    [s.x - o, s.y - o, 1, 1],
-    [s.x + s.w + o, s.y - o, -1, 1],
-    [s.x - o, s.y + s.h + o, 1, -1],
-    [s.x + s.w + o, s.y + s.h + o, -1, -1],
-  ]) {
-    ctx.moveTo(x + dx * a, y);
-    ctx.lineTo(x, y);
-    ctx.lineTo(x, y + dy * a);
-  }
-  ctx.stroke();
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(s.x - 1, s.y - 1, s.w + 2, s.h + 2);
 }
 
 function DayTable({ t, k, known, dayVal, days, event, onPropose }: { t: string; k: string; known: string | null; dayVal: (t: string, k: string) => { n: number; med: number; v: number | null } | null; days?: TableDays; event?: CountEvent; onPropose: () => void }) {
