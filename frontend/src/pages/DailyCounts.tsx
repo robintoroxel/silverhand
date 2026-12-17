@@ -1334,8 +1334,9 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   const nodeRange = (n: Node): Win => (n.kind === "hour" || n.kind === "fine" ? nodeWin(n) : [n.d.start, n.d.end]);
   /** What a Ctrl+drag selects: from the earlier cell's start to the later one's end, of the table it started on. */
   const sweepOf = (w: { from: Node; to: Node }): { win: Win; t: string | null; one: boolean } | null => {
-    // from a whole day (its edge, or a day too small to show its tables): every table, whole days
-    const all = !table && w.from.kind === "day" && !w.from.t;
+    // from a whole day (its edge, or a day too small to show its tables), or from one table's cell to another
+    // table's: every table, whole days
+    const all = !table && ((w.from.kind === "day" && !w.from.t) || (!!w.from.t && !!w.to.t && w.from.t !== w.to.t));
     const t = all ? null : (w.from.t ?? table ?? pick);
     if (!all && !t) return null;
     const a = all ? ([w.from.d.start, w.from.d.end] as Win) : nodeRange(w.from);
@@ -1543,12 +1544,14 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   /** the selection's window: the hour or finer cell picked, or the window a link carried, else the day */
   const selWin: Win | null = selDay && selDay.key !== NO_DATE ? (win ?? [selDay.start, selDay.end]) : null;
   const selTable = table ?? pick;
+  /** the calendar's days a window touches (all of each) */
+  const spanDays = (w: Win) => (L?.days ?? []).filter((d) => d.month && d.start < w[1] - 1000 && d.end > w[0] + 1000);
   /** a span of every table: no table picked, more than its first day */
   const allSpan = !selTable && !!win && !!selDay;
   /** each table's rows in that span against its usual (the sum of its days' medians), farthest from usual first */
   const spanRows = useMemo(() => {
     if (!allSpan || !L) return [];
-    const ds = L.days.filter((d) => d.month && d.start >= win![0] - 1000 && d.end <= win![1] + 1000);
+    const ds = spanDays(win!);
     return tables
       .map((t) => {
         let n = 0;
@@ -1562,7 +1565,8 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
         return { t: t.name, n, med };
       })
       .filter((r) => r.n > 0 || r.med > 0)
-      .sort((a, b) => Math.abs(Math.log((b.n + 1) / (b.med + 1))) - Math.abs(Math.log((a.n + 1) / (a.med + 1))));
+      // by how many counting-noise steps (Poisson standard deviations) from usual: 1 row where 0 are usual is noise
+      .sort((a, b) => Math.abs(b.n - b.med) / Math.sqrt(b.med + 1) - Math.abs(a.n - a.med) / Math.sqrt(a.med + 1));
   }, [allSpan, win?.[0], win?.[1], L, days, tables]); // eslint-disable-line react-hooks/exhaustive-deps
   const selInfo = selTable ? catalog.tables.find((x) => x.name === selTable) : undefined;
   const dayMarks = selDay ? (marksByDay.get(selDay.key) ?? []).filter((m) => !table || m.f.table === table).sort((a, b) => Number(b.f.table === pick) - Number(a.f.table === pick)) : [];
@@ -1905,10 +1909,19 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
                 </tbody>
               </table>
             )}
+            {selInfo && selWin && win && !table ? (
+              <a className="small" href={countsHash({ day, win: [Math.min(...spanDays(win).map((d) => d.start)), Math.max(...spanDays(win).map((d) => d.end))] })} title="The same days, every table">
+                Every table in this span
+              </a>
+            ) : null}
             {selInfo && selWin ? (
               <SelectionPanel table={selInfo} win={selWin} tz={tz} seg={seg} onSeg={(sg) => navigate(countsHash({ table, day, pick, win, seg: sg }), true)} />
             ) : null}
-            <FindingList title="Scan findings on this day" marks={dayMarks} tz={tz} hl={findingId} />
+            {allSpan ? (
+              <FindingList title="Scan findings in this span" marks={marks.filter((m) => m.f.start < win![1] && m.f.end > win![0])} tz={tz} hl={findingId} />
+            ) : (
+              <FindingList title="Scan findings on this day" marks={dayMarks} tz={tz} hl={findingId} />
+            )}
           </section>
         ) : (
           <FindingList
