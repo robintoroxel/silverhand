@@ -13,7 +13,8 @@ import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
 import { clampCam, cutText, fit, fly, prepare, useSize, useWheel, zoomAt, type Camera } from "../shared/canvas";
 import { Scrollbar } from "../shared/Scrollbar";
 import { countColor, countCss } from "../shared/countScale";
-import { countsHash, dayOf, findingHash, fitsLoom, hourOf, loomHash, navigate } from "../links";
+import { countsHash, dayOf, dayWin, findingHash, fitsLoom, hourOf, hourWin, loomHash, navigate, type SharedProps, type Win } from "../links";
+import { SelectionPanel, selPredicate, fmtWin } from "../shared/SelectionPanel";
 import { brief, fmtNum, isoNoZ } from "../format";
 import { clockChange, clockShort, clockText, fmtDay, fmtMult, localToUtc, MONTHS, pad2, parseDay, tzOffset, WEEKDAYS, type ClockChange } from "./time";
 
@@ -165,6 +166,8 @@ interface Props {
   onLink: (ids: string[], anomalyId: string) => Promise<void>;
 }
 
+type AllProps = Props & SharedProps;
+
 interface T {
   name: string;
   scan_grain: string;
@@ -185,7 +188,7 @@ interface Hot {
   act: () => void;
 }
 
-export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, findingId, onCreated, onLink }: Props) {
+export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, findingId, onCreated, onLink , win, seg, span, onSpan }: AllProps) {
   const [loom, setLoom] = useState<Loom | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [wrap, setWrap] = useState<HTMLDivElement | null>(null);
@@ -381,8 +384,28 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
     });
   }, [size.w, size.h, tables]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (loom && size.w && !cam) setCam(home());
+    if (!loom || !size.w || cam) return;
+    if (!span) return setCam(home());
+    // a header link asks for the time that was in view on the page before: those weeks, the selected table at the top
+    const wk = (ms: number) => Math.max(0, Math.min(NW - 1, Math.floor(slotOfMs(ms) / SL / 7)));
+    const wa = wk(span[0]);
+    const wb = wk(span[1] - 1);
+    const s = Math.max(homeS, (viewW / ((wb - wa + 1) * CW)) * 0.98);
+    const t = tables.find((x) => x.name === table);
+    // the selected weekday in the middle; a table without a day at the top
+    const cy = sel ? yOfRow(sel.t, sel.g % 7) + RH / 2 - (size.h / 2 - TOP - viewH / 2) / s : t ? t.y - PAD + (size.h / 2 - TOP) / s : -1e9;
+    setCam(bound({ s, cx: ((wa + wb + 1) * CW) / 2 - (size.w / 2 - LABEL_W - viewW / 2) / s, cy }));
+    shown.current = `${table}.${day}.${hour}`; // the span holds the selection: no flight to it
   }, [loom, size.w, cam]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the time in view, for the header links: the weeks in view
+  useEffect(() => {
+    if (!loom || !cam || !size.w || !NW) return;
+    const x0 = toW(LABEL_W, 0, cam)[0];
+    const x1 = toW(size.w - RIGHT_W, 0, cam)[0];
+    const wa = Math.max(0, Math.min(NW - 1, Math.floor(x0 / CW)));
+    const wb = Math.max(wa, Math.min(NW - 1, Math.floor(x1 / CW)));
+    onSpan([cellStart(wa * 7 * SL), cellStart((wb + 1) * 7 * SL)]);
+  }, [cam, loom, size.w, NW]); // eslint-disable-line react-hooks/exhaustive-deps
   const target = findingId ? (loomMarks.find((m) => m.f.id === findingId)?.f ?? null) : null;
   useEffect(() => {
     if (!loom || !cam || !size.w) return;
@@ -744,6 +767,19 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
       usual += sel.t.b[k] ?? 0;
     }
     const when = `${fmtDay(dayKeyOf(g))}${!whole && sel.h != null ? ` ${pad2(sel.h)}:00` : ""}`;
+    if (seg || (win && !whole)) {
+      // the selection's segment, and the window a link carried
+      const w: Win = !whole && win ? win : [start, end];
+      setProposal({
+        table: t.name,
+        predicate: selPredicate(t, w, seg),
+        title: `${t.name}${seg ? ` (${seg.column} = ${seg.value})` : ""} on ${fmtWin(w, tz)}`,
+        columns: [],
+        snapshot: { source: "week-loom", day: dayKeyOf(g), hour: !whole && sel.h != null ? sel.h : null, tz, window: w, segment: seg },
+        findings: cellMarks(t.name, w[0], w[1]).map((m) => m.f),
+      });
+      return;
+    }
     setProposal({
       table: t.name,
       predicate: { table: t.name, time: { column: t.x, start: isoNoZ(start), end: isoNoZ(end) } },
@@ -757,6 +793,8 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
   if (err) return <div className="empty">Couldn't load the weekday patterns: {err}</div>;
 
   const selK = sel ? sel.g * SL + (sel.h ?? 0) : -1;
+  /** the selection's window: one a link carried, else the hour, else the day */
+  const selWin: Win | null = sel ? (win ?? (sel.h != null ? hourWin(dayKeyOf(sel.g), sel.h, tz) : dayWin(dayKeyOf(sel.g), tz))) : null;
   const selDayRows = sel ? sel.t.n.slice(sel.g * SL, sel.g * SL + SL) : [];
   const selDayBase = sel ? sel.t.b.slice(sel.g * SL, sel.g * SL + SL) : [];
   const slotEveryWeek = sel ? Array.from({ length: NW }, (_, w) => (inData((w * 7 + (sel.g % 7)) * SL + (sel.h ?? 0)) ? (w * 7 + (sel.g % 7)) * SL + (sel.h ?? 0) : -1)) : [];
@@ -872,6 +910,13 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
                 Daily Counts ↗
               </a>
             </div>
+            <SelectionPanel
+              table={catalog.tables.find((x) => x.name === sel.t.name)!}
+              win={selWin!}
+              tz={tz}
+              seg={seg}
+              onSeg={(sg) => navigate(loomHash({ table, day, hour, win, seg: sg }), true)}
+            />
             <FindingList title="Findings on this table that day" marks={cellMarks(sel.t.name, selStart, selEnd)} hl={findingId} tz={tz} onPick={openFinding} empty="None on this day." />
           </section>
         ) : null}

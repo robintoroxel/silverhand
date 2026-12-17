@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from silverhand import KINDS, Control, TransitionError, apply_countermeasures, describe
+from silverhand.predicate import OPS
 
 from . import classify as classify_mod
 from . import context as context_mod
@@ -230,10 +231,31 @@ def raw(table: str, start: float, end: float, limit: int = Query(60_000, le=250_
 
 
 @app.get("/api/sample/{table}")
-def sample(table: str, start: float, end: float, first: str = "") -> dict[str, Any]:
-    """Up to 10 example rows of a table in [start, end) (ms), the `first` columns (comma-separated) leading."""
-    _table(table)
-    return context_mod.window_sample(store(), table, start, end, [c for c in first.split(",") if c])
+def sample(table: str, start: float, end: float, first: str = "", where: str = "",
+           limit: int = Query(10, ge=1, le=50), cols: int = Query(9, ge=1, le=200)) -> dict[str, Any]:
+    """Up to `limit` example rows of a table in [start, end) (ms), the `first` columns (comma-separated) leading,
+    at most `cols` columns. `where`: predicate clauses as JSON, e.g. [{"column": "tenant", "op": "in", "values": [7]}]."""
+    t = _table(table)
+    clauses = _where(where, t)
+    return context_mod.window_sample(store(), table, start, end, [c for c in first.split(",") if c], clauses, limit, cols)
+
+
+def _where(raw: str, t: Any) -> list[dict[str, Any]]:
+    """Predicate clauses from a query parameter, on the table's own columns only."""
+    if not raw:
+        return []
+    try:
+        clauses = json.loads(raw)
+    except ValueError as e:
+        raise HTTPException(400, f"where: {e}") from e
+    names = {c.name for c in t.columns}
+    ok = isinstance(clauses, list) and all(
+        isinstance(w, dict) and w.get("column") in names and w.get("op", "in") in OPS
+        and (w.get("op", "in") not in ("in", "not_in") or isinstance(w.get("values"), list))
+        for w in clauses)
+    if not ok:
+        raise HTTPException(400, "where: a list of clauses on the table's columns")
+    return clauses
 
 
 def reporting_tz() -> str:

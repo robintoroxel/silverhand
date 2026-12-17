@@ -133,7 +133,7 @@ def contrast(store: Store, pred: dict[str, Any], pivot: str | None = None, ref: 
     cur = store.cursor()
     n_sel = cur.execute(f"SELECT count(*) FROM {q(t.name)} WHERE {cond}").fetchone()[0]
     n_non = cur.execute(f"SELECT count(*) FROM {q(t.name)} WHERE {ref_cond}").fetchone()[0]
-    head = {"table": t.name, "n_sel": int(n_sel), "n_non": int(n_non), **_ref_head(r)}
+    head = {"table": t.name, "n_sel": int(n_sel), "n_non": int(n_non), **_ref_head(r), "ref_counts": _window_counts(store, t, r)}
     if n_sel == 0 or n_non == 0:
         note = r.note or ("" if n_sel == 0 else "the reference is empty")
         return {**head, "ref_note": note or None, "rows": [], "pivot": None}
@@ -174,6 +174,15 @@ def contrast(store: Store, pred: dict[str, Any], pivot: str | None = None, ref: 
     if pivot:
         piv = _pivot(sel, non, pivot, [r["column"] for r in rows if not r["column"].startswith("(")][:6], t)
     return {**head, "rows": rows, "pivot": piv}
+
+
+def _window_counts(store: Store, t: TableInfo, r: dists.Reference) -> list[int]:
+    """Rows of the reference in each of its windows, in their order ([] without windows)."""
+    if not r.windows:
+        return []
+    case = " ".join(f"WHEN _x >= {float(a)!r} AND _x < {float(b)!r} THEN {i}" for i, (a, b) in enumerate(r.windows))
+    got = dict(store.cursor().execute(f"SELECT CASE {case} END w, count(*) FROM {q(t.name)} WHERE {r.cond} GROUP BY w").fetchall())
+    return [int(got.get(i, 0)) for i in range(len(r.windows))]
 
 
 def _row_level(store: Store, t: TableInfo, pred: dict[str, Any], n_sel: int) -> list[dict[str, Any]]:

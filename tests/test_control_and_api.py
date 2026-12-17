@@ -64,6 +64,17 @@ def test_api_end_to_end(data_dir: Path, truth: dict) -> None:
     big = _unpack(client.get("/api/raw/sensor_readings", params={"start": 0, "end": 4e12, "limit": 1000}).content)
     assert big["too_many"]
 
+    # example rows of a selection, kept to a segment
+    o = tables["orders"]
+    span = {"start": o["x_min"], "end": o["x_max"] + 1}
+    every = client.get("/api/sample/orders", params=span).json()
+    legacy = client.get("/api/sample/orders", params={**span, "limit": 30, "cols": 50,
+                                                      "where": json.dumps([{"column": "source_system", "op": "in", "values": ["legacy_pos"]}])}).json()
+    assert 0 < legacy["n"] < every["n"] and len(legacy["rows"]) == 30
+    i = legacy["columns"].index("source_system")
+    assert {r[i] for r in legacy["rows"]} == {"legacy_pos"}
+    assert client.get("/api/sample/orders", params={**span, "where": '[{"column": "nope", "op": "is_null"}]'}).status_code == 400
+
     a = next(x for x in truth["anomalies"] if x["id"] == "A01")
     body = {"table_name": "orders", "columns": a["columns"], "predicate": a["predicate"], "title": "spike",
             "countermeasure": a["countermeasure"]}

@@ -10,7 +10,8 @@ import { fmtSeverity, toMarks, type Mark } from "../shared/findings";
 import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
 import { cutText, prepare, useSize, useWheel } from "../shared/canvas";
 import { Scrollbar } from "../shared/Scrollbar";
-import { dayOf, findingHash, fitsShapes, navigate, shapesHash } from "../links";
+import { dayOf, findingHash, fitsShapes, navigate, shapesHash, type SharedProps, type Win } from "../links";
+import { fmtWin, SelectionPanel, selPredicate } from "../shared/SelectionPanel";
 import { brief, fmtNum, fmtPct, isoNoZ, longDecimals, shapeName } from "../format";
 import { fmtDay } from "./time";
 
@@ -131,7 +132,7 @@ interface Props {
   onLink: (ids: string[], anomalyId: string) => Promise<void>;
 }
 
-export function ValueShapes({ catalog, scan, anomalies, table, column, day, findingId, onCreated, onLink }: Props) {
+export function ValueShapes({ catalog, scan, anomalies, table, column, day, findingId, onCreated, onLink, win, seg, span, onSpan }: Props & SharedProps) {
   const [prof, setProf] = useState<ShapeProfile | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [wrap, setWrap] = useState<HTMLDivElement | null>(null);
@@ -197,8 +198,14 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
 
   // first view: everything; a link to a column, period or finding scrolls there
   useEffect(() => {
-    if (prof && size.w && !view) setView({ x0: 0, x1: n, y: 0 });
-  }, [prof, size.w, view, n]);
+    if (!prof || !size.w || view) return;
+    if (!span) return setView({ x0: 0, x1: n, y: 0 });
+    // a header link asks for the time that was in view on the page before: its periods (the link scrolls to its column, and keeps them)
+    const a = periodOf(prof, span[0]);
+    const b = Math.max(a + 1, periodOf(prof, span[1] - 1) + 1);
+    setView({ x0: a, x1: Math.min(n, Math.max(b, a + 6)), y: 0 });
+    clicked.current = true;
+  }, [prof, size.w, view, n]); // eslint-disable-line react-hooks/exhaustive-deps
   const target = findingId ? (marks.find((m) => m.f.id === findingId)?.f ?? null) : null;
   const shown = useRef<string | null>(null);
   const clicked = useRef(false); // the selection comes from a click on the page: keep the zoom
@@ -247,6 +254,14 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     }
     flyTo(view, { x0, x1, y });
   }, [prof, view, size.h, sel, dayAt, rows, table, column, day, target, tz, n]);
+
+  // the time in view, for the header links: the periods in view
+  useEffect(() => {
+    if (!prof || !view || !n) return;
+    const a = Math.max(0, Math.min(n - 1, Math.floor(view.x0)));
+    const b = Math.max(a, Math.min(n - 1, Math.ceil(view.x1) - 1));
+    onSpan([prof.starts[a], prof.ends[b]]);
+  }, [prof, view?.x0, view?.x1, n, onSpan]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // fewer rows (a group folded, the filter on): don't stay scrolled past the end
   useEffect(() => {
@@ -515,7 +530,8 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     const h = hit(e.clientX - r.left, e.clientY - r.top);
     if (!h) return navigate(shapesHash({}), true);
     // the period that holds the day of the link keeps that day: another page goes back to it
-    const to = shapesHash({ table: h.col.c.table, column: h.col.c.column, day: h.i === dayAt && day ? day : prof.labels[h.i] });
+    // a week or month is selected as its window, so that other pages keep all of it
+    const to = shapesHash({ table: h.col.c.table, column: h.col.c.column, day: h.i === dayAt && day ? day : prof.labels[h.i], win: prof.grain === "day" ? null : [prof.starts[h.i], prof.ends[h.i]] });
     clicked.current = to !== window.location.hash;
     navigate(to, true);
   };
@@ -562,6 +578,21 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     const rare = at.filter((x) => !x.s.usual);
     const nRare = rare.reduce((a, x) => a + x.k, 0);
     const when = prof.grain === "day" ? fmtDay(prof.labels[selI]) : `the ${prof.grain} of ${prof.labels[selI]}`;
+    if (seg || win) {
+      // the selection's segment, and the window a link carried
+      const w: Win = win ?? [prof.starts[selI], prof.ends[selI]];
+      setProposal({
+        table: t.name,
+        predicate: selPredicate(t, w, seg),
+        title: `${t.name}.${sel.col.c.column}${seg ? ` (${seg.column} = ${seg.value})` : ""} on ${fmtWin(w, tz)}`,
+        columns: [sel.col.c.column],
+        snapshot: { source: "value-shapes", period: prof.labels[selI], grain: prof.grain, window: w, segment: seg, usual: sel.col.c.usual },
+        findings: marksOf(sel.col)
+          .filter((m) => m.f.start < w[1] && m.f.end > w[0])
+          .map((m) => m.f),
+      });
+      return;
+    }
     setProposal({
       table: t.name,
       predicate: { table: t.name, time: { column: t.x, start: isoNoZ(prof.starts[selI]), end: isoNoZ(prof.ends[selI]) } },
@@ -661,6 +692,14 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
                 <button className="primary" onClick={propose}>
                   Propose anomaly…
                 </button>
+                <SelectionPanel
+                  table={catalog.tables.find((x) => x.name === sel.col.c.table)!}
+                  win={win ?? [prof.starts[selI], prof.ends[selI]]}
+                  tz={tz}
+                  column={sel.col.c.column}
+                  seg={seg}
+                  onSeg={(sg) => navigate(shapesHash({ table, column, day, win, seg: sg }), true)}
+                />
               </>
             ) : (
               <p className="muted">Click a bar of this column to read that {prof.grain}.</p>
@@ -742,7 +781,16 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
             />
           </section>
         ) : tableDay && prof ? (
-          <TableDayPanel prof={prof} cols={cols.filter((c) => c.c.table === tableDay.table)} i={tableDay.i} day={day} marks={marks} findingId={findingId} tz={tz} />
+          <>
+            <TableDayPanel prof={prof} cols={cols.filter((c) => c.c.table === tableDay.table)} i={tableDay.i} day={day} marks={marks} findingId={findingId} tz={tz} />
+            <SelectionPanel
+              table={catalog.tables.find((x) => x.name === tableDay.table)!}
+              win={win ?? [prof.starts[tableDay.i], prof.ends[tableDay.i]]}
+              tz={tz}
+              seg={seg}
+              onSeg={(sg) => navigate(shapesHash({ table, day, win, seg: sg }), true)}
+            />
+          </>
         ) : (
           <FindingList
             title="Format-shape findings"
