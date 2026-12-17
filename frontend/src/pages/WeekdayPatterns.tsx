@@ -391,16 +391,22 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
       return;
     }
     const key = `${table}.${day}.${hour}`;
-    if (!sel || shown.current === key) return;
+    if (shown.current === key) return;
+    // a table without a day (a link from another page): bring the table to the top, at the same zoom
+    const only = !sel && table ? tables.find((t) => t.name === table) : undefined;
+    if (!sel && !only) return;
     shown.current = key;
-    // fly to the selected week and the weeks around it, all seven weekdays of the table
-    const w = Math.floor(sel.g / 7);
-    const box = { x: Math.max(0, w - 3) * CW - 1, y: sel.t.y - 1, w: Math.min(NW, 7) * CW, h: TB + 2 };
+    let to: Camera;
+    if (sel) {
+      // fly to the selected week and the weeks around it, all seven weekdays of the table
+      const w = Math.floor(sel.g / 7);
+      to = bound(fit({ x: Math.max(0, w - 3) * CW - 1, y: sel.t.y - 1, w: Math.min(NW, 7) * CW, h: TB + 2 }, viewW, viewH, 0.9));
+    } else to = bound({ ...cam, cy: only!.y - PAD + (size.h / 2 - TOP) / cam.s });
     flight.current?.();
     // not the effect's cleanup: the camera changes every frame of the flight, which re-runs this effect
     landsAt.current = performance.now() + 500;
-    flight.current = fly(cam, bound(fit(box, viewW, viewH, 0.9)), setCam, 450);
-  }, [loom, cam, size.w, size.h, sel, target, table, day, hour, tz]); // eslint-disable-line react-hooks/exhaustive-deps
+    flight.current = fly(cam, to, setCam, 450);
+  }, [loom, cam, size.w, size.h, sel, tables, target, table, day, hour, tz]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toS = (x: number, y: number, c: Camera) => [(x - c.cx) * c.s + size.w / 2, (y - c.cy) * c.s + size.h / 2] as const;
   const toW = (px: number, py: number, c: Camera) => [c.cx + (px - size.w / 2) / c.s, c.cy + (py - size.h / 2) / c.s] as const;

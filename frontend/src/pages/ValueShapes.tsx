@@ -18,6 +18,8 @@ const LW = 200; // label column, px
 const AXIS = 16; // the dates along the top, px
 const PIN = 26; // the name of the table at the top, once its own header is scrolled away
 const TH = 32; // table header row
+/** Periods in view after a link flies in: six weeks of days, half a year of weeks, a year of months. */
+const LINK_SPAN: Record<string, number> = { day: 42, week: 26, month: 12 };
 /** Heights of a column: the lane of rare shapes, the river under it, and both. Tall enough to read, so only a few
  * tables are in view and the others are a scroll away. */
 interface Size {
@@ -184,11 +186,14 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     return { list: out, h: y + 12 };
   }, [cols, onlyRare, opened, flagged, table, column]);
 
+  // a link's day may be any day: the period that holds it (on weeks or months, a period's label is its first day)
+  const dayAt = prof && day ? periodOfDay(prof, day) : -1;
   const sel = useMemo(() => {
     const col = cols.find((c) => c.c.table === table && c.c.column === column);
-    const i = prof && day ? prof.labels.indexOf(day) : -1;
-    return col ? { col, i } : null;
-  }, [cols, table, column, day, prof]);
+    return col ? { col, i: dayAt } : null;
+  }, [cols, table, column, dayAt]);
+  /** A table's day without a column (a link from another page): marked on each of its columns, read in the panel. */
+  const tableDay = !sel && table && dayAt >= 0 && cols.some((c) => c.c.table === table) ? { table, i: dayAt } : null;
 
   // first view: everything; a link to a column, period or finding scrolls there
   useEffect(() => {
@@ -196,26 +201,52 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
   }, [prof, size.w, view, n]);
   const target = findingId ? (marks.find((m) => m.f.id === findingId)?.f ?? null) : null;
   const shown = useRef<string | null>(null);
+  const clicked = useRef(false); // the selection comes from a click on the page: keep the zoom
+  const flight = useRef<number | null>(null);
+  const stopFlight = () => {
+    if (flight.current !== null) cancelAnimationFrame(flight.current);
+    flight.current = null;
+  };
+  useEffect(() => stopFlight, []);
+  const flyTo = (from: { x0: number; x1: number; y: number }, to: { x0: number; x1: number; y: number }) => {
+    stopFlight();
+    const t0 = performance.now();
+    const step = (t: number) => {
+      const k = Math.min(1, (t - t0) / 450);
+      const e = 1 - (1 - k) ** 3;
+      setView({ x0: from.x0 + (to.x0 - from.x0) * e, x1: from.x1 + (to.x1 - from.x1) * e, y: from.y + (to.y - from.y) * e });
+      flight.current = k < 1 ? requestAnimationFrame(step) : null;
+    };
+    flight.current = requestAnimationFrame(step);
+  };
   useEffect(() => {
     if (!prof || !view || !size.h) return;
     if (target && (target.table !== table || target.column !== column || dayOf(target.start, tz) !== day)) {
-      const i = periodOf(prof, target.start);
-      navigate(shapesHash({ table: target.table, column: target.column, day: prof.labels[Math.max(0, i)], finding: target.id }), true);
+      navigate(shapesHash({ table: target.table, column: target.column, day: dayOf(target.start, tz), finding: target.id }), true);
       return;
     }
     const k = `${table}.${column}.${day}`;
-    if (!sel || shown.current === k) return;
+    if (!table || shown.current === k) return;
+    // a column; a table without one (a link from another page) scrolls to the table and selects nothing
+    const r = sel ? rows.list.find((x) => x.kind === "col" && x.col === sel.col) : rows.list.find((x) => x.kind === "table" && x.table === table);
+    if (!r) return;
     shown.current = k;
-    const r = rows.list.find((x) => x.kind === "col" && x.col === sel.col);
     let { x0, x1, y } = view;
-    if (r && (r.y - PIN < y || r.y + (r.kind === "col" ? r.size.h : 0) > y + size.h)) y = Math.max(0, r.y - size.h / 3);
-    if (sel.i >= 0 && (sel.i < x0 || sel.i >= x1)) {
-      const w = x1 - x0;
-      x0 = Math.max(0, Math.min(n - w, sel.i - w / 2));
+    if (r.kind !== "col") y = Math.max(0, Math.min(r.y - AXIS, rows.h - size.h));
+    else if (r.y - PIN < y || r.y + r.size.h > y + size.h) y = Math.max(0, r.y - size.h / 3);
+    if (clicked.current) {
+      // a click on the page: the period is in view already
+      clicked.current = false;
+      return setView({ x0, x1, y });
+    }
+    // a link (another page, a finding): fly in to the period and the weeks around it, as Weekday Patterns does
+    if (dayAt >= 0) {
+      const w = Math.min(x1 - x0, LINK_SPAN[prof.grain] ?? 42, n);
+      x0 = Math.max(0, Math.min(n - w, dayAt + 0.5 - w / 2));
       x1 = x0 + w;
     }
-    setView({ x0, x1, y });
-  }, [prof, view, size.h, sel, rows, table, column, day, target, tz, n]);
+    flyTo(view, { x0, x1, y });
+  }, [prof, view, size.h, sel, dayAt, rows, table, column, day, target, tz, n]);
 
   // fewer rows (a group folded, the filter on): don't stay scrolled past the end
   useEffect(() => {
@@ -393,6 +424,12 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
           ctx.strokeStyle = "#ffffff";
           ctx.lineWidth = 1.5;
           ctx.strokeRect(xOf(sel.i) - 1, y - 1, Math.max(2, bw - gap) + 2, CH + 2);
+        } else if (tableDay && col.c.table === tableDay.table) {
+          ctx.strokeStyle = "rgba(255,255,255,0.6)";
+          ctx.lineWidth = 1;
+          ctx.setLineDash([3, 2]);
+          ctx.strokeRect(xOf(tableDay.i) - 1, y - 1, Math.max(2, bw - gap) + 2, CH + 2);
+          ctx.setLineDash([]);
         }
         if (hover?.col === col) {
           ctx.strokeStyle = "rgba(255,255,255,0.5)";
@@ -442,6 +479,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
   const onDown = (e: React.PointerEvent) => {
     if (!view) return;
     (e.target as Element).setPointerCapture(e.pointerId);
+    stopFlight();
     drag.current = { x: e.clientX, y: e.clientY, v: view, moved: false };
   };
   const onMove = (e: React.PointerEvent) => {
@@ -476,7 +514,10 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     }
     const h = hit(e.clientX - r.left, e.clientY - r.top);
     if (!h) return navigate(shapesHash({}), true);
-    navigate(shapesHash({ table: h.col.c.table, column: h.col.c.column, day: prof.labels[h.i] }), true);
+    // the period that holds the day of the link keeps that day: another page goes back to it
+    const to = shapesHash({ table: h.col.c.table, column: h.col.c.column, day: h.i === dayAt && day ? day : prof.labels[h.i] });
+    clicked.current = to !== window.location.hash;
+    navigate(to, true);
   };
   /** Time can't be panned or zoomed past the data's ends. */
   const clampX = (x0: number, w: number) => {
@@ -486,6 +527,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
   };
   const clampY = (y: number) => Math.max(0, Math.min(Math.max(0, rows.h - size.h), y));
   const onWheel = (to: (v: NonNullable<typeof view>) => NonNullable<typeof view>) => {
+    stopFlight();
     setHover(null); // another cell is under the pointer now
     setOverFold(null);
     setView((v) => (v ? to(v) : v));
@@ -695,10 +737,12 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
               marks={marksOf(sel.col)}
               hl={findingId}
               on={selI !== null ? [prof.starts[selI], prof.ends[selI]] : null}
-              onPick={(m) => navigate(shapesHash({ table: m.f.table, column: m.f.column, day: prof.labels[Math.max(0, periodOf(prof, m.f.start))], finding: m.f.id }), true)}
+              onPick={(m) => navigate(shapesHash({ table: m.f.table, column: m.f.column, day: dayOf(m.f.start, tz), finding: m.f.id }), true)}
               tz={tz}
             />
           </section>
+        ) : tableDay && prof ? (
+          <TableDayPanel prof={prof} cols={cols.filter((c) => c.c.table === tableDay.table)} i={tableDay.i} day={day} marks={marks} findingId={findingId} tz={tz} />
         ) : (
           <FindingList
             title="Format-shape findings"
@@ -706,7 +750,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
             hl={findingId}
             on={null}
             tz={tz}
-            onPick={(m) => prof && navigate(shapesHash({ table: m.f.table, column: m.f.column, day: prof.labels[Math.max(0, periodOf(prof, m.f.start))], finding: m.f.id }), true)}
+            onPick={(m) => prof && navigate(shapesHash({ table: m.f.table, column: m.f.column, day: dayOf(m.f.start, tz), finding: m.f.id }), true)}
             empty={scan?.findings.length ? "None: the scan flagged no unusual shapes." : "Run the tests on the Anomalies page to see findings here."}
           />
         )}
@@ -728,6 +772,61 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
 }
 
 /** Index of the period containing ms (the last period starting at or before it). */
+/** A table's period with no column picked: its columns that day, the unusual ones first, each opening the column. */
+function TableDayPanel({ prof, cols, i, day, marks, findingId, tz }: { prof: ShapeProfile; cols: Col[]; i: number; day: string | null; marks: Mark[]; findingId: string | null; tz: string }) {
+  const t = cols[0].c.table;
+  const rows = cols[0].c.rows[i];
+  const list = cols
+    .map((c) => ({ c, nulls: c.c.rows[i] - c.nonnull[i], rare: c.rareAt[i], hold: c.holdAt.has(i) }))
+    .sort((a, b) => b.rare - a.rare || Number(b.hold) - Number(a.hold) || b.nulls - a.nulls);
+  return (
+    <section className="side-sel">
+      <h3>{t}</h3>
+      <p>
+        <b>{prof.grain === "day" ? fmtDay(prof.labels[i]) : `${prof.grain} of ${prof.labels[i]}`}</b> · {fmtNum(rows)} rows. Pick a column to read its shapes.
+      </p>
+      <table className="grid small">
+        <thead>
+          <tr>
+            <th>column</th>
+            <th className="num">rare shape</th>
+            <th className="num">null</th>
+          </tr>
+        </thead>
+        <tbody>
+          {list.map(({ c, nulls, rare, hold }) => (
+            <tr key={c.id}>
+              <td>
+                <a href={shapesHash({ table: t, column: c.c.column, day: day ?? prof.labels[i] })}>{c.c.column}</a>
+                {hold ? <span className="hold-chip">placeholder?</span> : null}
+              </td>
+              <td className="num">{rare ? fmtNum(rare) : ""}</td>
+              <td className="num">{nulls ? fmtNum(nulls) : ""}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <FindingList
+        title="Format-shape findings on this table"
+        marks={marks.filter((m) => m.f.table === t)}
+        hl={findingId}
+        on={[prof.starts[i], prof.ends[i]]}
+        onPick={(m) => navigate(shapesHash({ table: m.f.table, column: m.f.column, day: dayOf(m.f.start, tz), finding: m.f.id }), true)}
+        tz={tz}
+      />
+    </section>
+  );
+}
+
+/** The period that holds a day (YYYY-MM-DD), or -1 outside the profile. */
+function periodOfDay(p: ShapeProfile, day: string): number {
+  let i = -1;
+  while (i + 1 < p.labels.length && p.labels[i + 1] <= day) i++;
+  if (i < 0) return -1;
+  const next = i + 1 < p.labels.length ? p.labels[i + 1] : dayOf(p.ends[i], p.tz);
+  return day < next ? i : -1;
+}
+
 function periodOf(p: ShapeProfile, ms: number): number {
   let lo = 0;
   let hi = p.starts.length - 1;

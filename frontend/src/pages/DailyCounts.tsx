@@ -637,21 +637,29 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   }, [L, size, cam]);
   useEffect(() => setCam((c) => (c ? bound(c) : c)), [L, size.w, size.h, padL]); // eslint-disable-line react-hooks/exhaustive-deps
   const flown = useRef<string | null>(null);
+  const flight = useRef<(() => void) | null>(null);
+  useEffect(() => () => flight.current?.(), []);
+  const daySection = useRef<HTMLElement>(null);
   const target = findingId ? (marks.find((m) => m.f.id === findingId)?.f ?? null) : null;
   useEffect(() => {
     if (!L || !cam || !size.w) return;
     const k = target ? `f:${target.id}` : day ? `d:${day}` : null;
     if (!k || flown.current === k) return;
-    flown.current = k;
     if (target && dayOf(target.start, tz) !== day) {
+      flown.current = k;
       // keep the focus as it is; with every table shown, pick the finding's table inside the day
       navigate(countsHash({ table, day: dayOf(target.start, tz), pick: table ? null : target.table, finding: target.id }), true);
       return;
     }
     const d = dayByKey.get(day ?? "");
-    if (!d) return;
+    if (!d) return; // not laid out yet: try again once it is
+    flown.current = k;
+    // the day's section sits below the page's notes: bring it into view
+    requestAnimationFrame(() => daySection.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
     if ((d.month ? cam.s * D > 40 : cam.s * d.b.w > TILE_READ) && Math.abs((d.b.x - cam.cx) * cam.s) < size.w / 2 && Math.abs((d.b.y - cam.cy) * cam.s) < size.h / 2) return; // already in view
-    return fly(cam, bound(fit(around(d), size.w, size.h, 0.8)), setCam, 550);
+    // not the effect's cleanup: the camera changes every frame of the flight, which re-runs this effect
+    flight.current?.();
+    flight.current = fly(cam, bound(fit(around(d), size.w, size.h, 0.8)), setCam, 550);
   }, [L, cam, size, day, target, table, tz, dayByKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------------------------------------------------------------- values
@@ -1653,7 +1661,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
           </p>
         </details>
         {selDay ? (
-          <section className="side-sel">
+          <section className="side-sel" ref={daySection}>
             <h3>{fmtDay(selDay.key)}</h3>
             {table || pick ? (
               <>
