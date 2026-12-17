@@ -603,7 +603,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
       if (sel && sel.t === t && win && !sweep) {
         const a = Math.max(loom.lo, slotOfMs(win[0]));
         const b = Math.min(loom.hi, slotOfMs(win[1] - 1));
-        if (b > a) fillCells(ctx, t, a, b, cam, "rgba(255,255,255,0.28)");
+        if (b > a) dimOutside(ctx, t, a, b, cam);
       }
       if (sel && sel.t === t) {
         const w = Math.floor(sel.g / 7);
@@ -672,7 +672,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
     if (!ctx || !cam) return;
     ctx.clearRect(0, 0, size.w, size.h);
     const st = sweep ? tables.find((x) => x.name === sweep.t) : undefined;
-    if (sweep && st) fillCells(ctx, st, Math.min(sweep.a, sweep.b), Math.max(sweep.a, sweep.b), cam, "rgba(255,255,255,0.4)");
+    if (sweep && st) dimOutside(ctx, st, Math.min(sweep.a, sweep.b), Math.max(sweep.a, sweep.b), cam);
     if (!hover) return;
     const wd = Math.floor(hover.k / SL) % 7;
     const [x, y] = toS(xOfCell(hover.k), yOfRow(hover.t, wd), cam);
@@ -687,11 +687,13 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
     ctx.lineWidth = 1;
     ctx.strokeRect(x - 0.5, y - 0.5, Math.max(2, cam.s) + 1, RH * cam.s + 1);
   }, [hover, cam, size, sweep]); // eslint-disable-line react-hooks/exhaustive-deps
-  /** Light the cells a..b of a table (in time order: they wrap from one weekday to the next), those in view. */
-  const fillCells = (ctx: CanvasRenderingContext2D, t: T, a: number, b: number, c: Camera, fill: string) => {
-    ctx.fillStyle = fill;
+  /** Show the cells a..b of a table (in time order: they wrap from one weekday to the next) by dimming its other cells in view. */
+  const dimOutside = (ctx: CanvasRenderingContext2D, t: T, a: number, b: number, c: Camera) => {
+    if (!loom) return;
+    ctx.fillStyle = "rgba(15,17,20,0.68)";
     const w = Math.max(1, c.s);
-    for (let k = a; k <= b; k++) {
+    for (let k = loom.lo; k <= loom.hi; k++) {
+      if (k >= a && k <= b) continue;
       const [x, y] = toS(xOfCell(k), yOfRow(t, Math.floor(k / SL) % 7), c);
       if (x + w < LABEL_W || x > size.w - RIGHT_W || y + RH * c.s < 0 || y > size.h) continue;
       ctx.fillRect(x, y, w, RH * c.s);

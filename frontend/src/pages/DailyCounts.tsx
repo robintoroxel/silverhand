@@ -1271,7 +1271,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       const t = table ?? pick;
       const cell = win && t ? nodes.find((n) => (n.kind === "hour" || n.kind === "fine") && n.t === t && n.d === sel && sameWin(nodeWin(n), win)) : undefined;
       if (cell && cell.s.w >= 4) corners(ctx, cell.s);
-      else if (win && t) lightWin(ctx, nodes, win, t, "rgba(255,255,255,0.22)");
+      else if (win && t && !sweep) dimOutside(ctx, nodes, win, t, 0.62);
     }
     // fetch what the view needs (a few at a time)
     for (const t of need.hours) {
@@ -1295,7 +1295,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
         .catch(() => fine.current.delete(fineKey(t, k, s)))
         .finally(() => setTick((x) => x + 1));
     }
-  }, [view, day, pick, win, showFindings, marksByDay, dayByKey, dayTone, events, oddDays, hourMultiple]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [view, day, pick, win, sweep, showFindings, marksByDay, dayByKey, dayTone, events, oddDays, hourMultiple]); // eslint-disable-line react-hooks/exhaustive-deps
   // the time in view, for the header links: the days in view
   useEffect(() => {
     let a = Infinity;
@@ -1313,7 +1313,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     if (!ctx) return;
     ctx.clearRect(0, 0, size.w, size.h);
     const sw = sweep ? sweepOf(sweep) : null;
-    if (sw) lightWin(ctx, view.nodes, sw.win, sw.t, "rgba(255,255,255,0.35)");
+    if (sw) dimOutside(ctx, view.nodes, sw.win, sw.t, 0.62);
     if (!hover) return;
     const s = toScreen(hover.n.b);
     ctx.strokeStyle = "rgba(255,255,255,0.6)";
@@ -1330,21 +1330,24 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     const b = nodeRange(w.to);
     return { win: [Math.min(a[0], b[0]), Math.max(a[1], b[1])], t, one: w.from === w.to || sameWin(a, b) };
   };
-  /** Light a table's cells that lie inside a window: whole days (or their table cell), else the hours and finer cells in view. */
-  const lightWin = (ctx: CanvasRenderingContext2D, nodes: Node[], w: Win, t: string, fill: string) => {
-    const inside = (r: Win) => r[0] >= w[0] - 1000 && r[1] <= w[1] + 1000;
-    ctx.fillStyle = fill;
+  /**
+   * Show a window by stepping back from everything outside it: other days, other tables, and the hours and finer
+   * cells of its own table outside it. Its cells keep their colours. A cell is dimmed once, not again inside its parent.
+   */
+  const dimOutside = (ctx: CanvasRenderingContext2D, nodes: Node[], w: Win, t: string, alpha: number) => {
+    const meets = (r: Win) => r[0] < w[1] - 1000 && r[1] > w[0] + 1000;
+    const dayOut = (n: Node) => !n.d.month || !meets([n.d.start, n.d.end]);
+    const tableOut = (n: Node) => n.t !== t || dayOut(n);
+    ctx.fillStyle = `rgba(7,8,12,${alpha})`;
     for (const n of nodes) {
-      // zoomed out, a day's tables are too small to point at: the day stands for them
-      const small = n.kind === "day" && !n.t && n.s.w < DAY_CELL;
-      if ((n.t !== t && !small) || !onScreen(n.s)) continue;
-      const r = nodeRange(n);
-      if (!inside(r) || r[1] - r[0] < 1) continue;
-      const day = n.kind === "day" || n.kind === "table";
-      // a cell inside a day (or hour) that is lit whole is lit with it
-      if (!day && inside([n.d.start, n.d.end])) continue;
-      if (n.kind === "fine" && inside(hourOfFine(n))) continue;
-      ctx.fillRect(n.s.x, n.s.y, n.s.w, n.s.h);
+      if (!onScreen(n.s)) continue;
+      let out: boolean;
+      if (n.kind === "day" && !n.t) out = dayOut(n);
+      else if (n.kind === "day" || n.kind === "table") out = tableOut(n) && !(n.kind === "table" && dayOut(n));
+      else if (tableOut(n)) out = false; // its table or day is dimmed already
+      else if (n.kind === "hour") out = !meets(nodeWin(n));
+      else out = meets(hourOfFine(n)) && !meets(nodeWin(n));
+      if (out) ctx.fillRect(n.s.x, n.s.y, n.s.w, n.s.h);
     }
   };
   const hourOfFine = (n: Node): Win => {
