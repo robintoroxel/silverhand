@@ -1270,7 +1270,8 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     if (sel) {
       const t = table ?? pick;
       const cell = win && t ? nodes.find((n) => (n.kind === "hour" || n.kind === "fine") && n.t === t && n.d === sel && sameWin(nodeWin(n), win)) : undefined;
-      if (cell && cell.s.w >= 4) selBox(ctx, cell.s);
+      if (win && !t) boxDays(ctx, nodes, win);
+      else if (cell && cell.s.w >= 4) selBox(ctx, cell.s);
       else if (win && t && !cell) {
         if (!sweep) {
           dimOutside(ctx, nodes, win, t, 0.62);
@@ -1319,10 +1320,10 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     if (!ctx) return;
     ctx.clearRect(0, 0, size.w, size.h);
     const sw = sweep ? sweepOf(sweep) : null;
-    if (sw) {
+    if (sw && sw.t) {
       dimOutside(ctx, view.nodes, sw.win, sw.t, 0.62);
       boxWin(ctx, view.nodes, sw.win, sw.t);
-    }
+    } else if (sw) boxDays(ctx, view.nodes, sw.win);
     if (!hover) return;
     const s = toScreen(hover.n.b);
     ctx.strokeStyle = "rgba(255,255,255,0.6)";
@@ -1332,11 +1333,13 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   /** The time of any cell: a day's (or a table's in it), an hour's, a finer cell's. */
   const nodeRange = (n: Node): Win => (n.kind === "hour" || n.kind === "fine" ? nodeWin(n) : [n.d.start, n.d.end]);
   /** What a Ctrl+drag selects: from the earlier cell's start to the later one's end, of the table it started on. */
-  const sweepOf = (w: { from: Node; to: Node }): { win: Win; t: string; one: boolean } | null => {
-    const t = w.from.t ?? table ?? pick;
-    if (!t) return null;
-    const a = nodeRange(w.from);
-    const b = nodeRange(w.to);
+  const sweepOf = (w: { from: Node; to: Node }): { win: Win; t: string | null; one: boolean } | null => {
+    // from a whole day (its edge, or a day too small to show its tables): every table, whole days
+    const all = !table && w.from.kind === "day" && !w.from.t;
+    const t = all ? null : (w.from.t ?? table ?? pick);
+    if (!all && !t) return null;
+    const a = all ? ([w.from.d.start, w.from.d.end] as Win) : nodeRange(w.from);
+    const b = all ? ([w.to.d.start, w.to.d.end] as Win) : nodeRange(w.to);
     return { win: [Math.min(a[0], b[0]), Math.max(a[1], b[1])], t, one: w.from === w.to || sameWin(a, b) };
   };
   /**
@@ -1358,6 +1361,18 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       else out = meets(hourOfFine(n)) && !meets(nodeWin(n));
       if (out) ctx.fillRect(n.s.x, n.s.y, n.s.w, n.s.h);
     }
+  };
+  /** A span of every table: a white box around each of its days, the other days stepping back. */
+  const boxDays = (ctx: CanvasRenderingContext2D, nodes: Node[], w: Win) => {
+    const inside = (d: DayBox) => !!d.month && d.start >= w[0] - 1000 && d.end <= w[1] + 1000;
+    ctx.fillStyle = "rgba(7,8,12,0.62)";
+    const shown = new Set<DayBox>();
+    for (const n of nodes) {
+      if (n.kind !== "day" || shown.has(n.d)) continue;
+      shown.add(n.d);
+      if (!inside(n.d)) ctx.fillRect(n.s.x, n.s.y, n.s.w, n.s.h);
+    }
+    for (const d of shown) if (inside(d)) selBox(ctx, toScreen(dayBox(d)));
   };
   /** A white box around each cell of a window: whole days (or their table cell), else its hours and finer cells. */
   const boxWin = (ctx: CanvasRenderingContext2D, nodes: Node[], w: Win, t: string) => {
@@ -1430,11 +1445,11 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       setSweep(null);
       if (!sw) return;
       const n = sweep.from;
-      // Ctrl+click on one cell extends the selection of the same table to it
-      const cur = sw.one && selWin && (table ?? pick) === sw.t ? selWin : null;
+      // Ctrl+click on one cell extends the selection of the same table (or of every table) to it
+      const cur = sw.one && selWin && (table ?? pick ?? null) === sw.t && (sw.t || win) ? selWin : null;
       const w: Win = cur ? [Math.min(cur[0], sw.win[0]), Math.max(cur[1], sw.win[1])] : sw.win;
       // one cell is a click; more is a window, read from the day it starts on
-      const whole = !cur && sw.one && (n.kind === "day" || n.kind === "table");
+      const whole = !cur && sw.one && (n.kind === "day" || n.kind === "table") && !!sw.t;
       return navigate(countsHash({ table, day: dayOf(w[0], tz), pick: table ? null : sw.t, win: whole ? null : w }), true);
     }
     const g = drag.current;
@@ -1528,6 +1543,27 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   /** the selection's window: the hour or finer cell picked, or the window a link carried, else the day */
   const selWin: Win | null = selDay && selDay.key !== NO_DATE ? (win ?? [selDay.start, selDay.end]) : null;
   const selTable = table ?? pick;
+  /** a span of every table: no table picked, more than its first day */
+  const allSpan = !selTable && !!win && !!selDay;
+  /** each table's rows in that span against its usual (the sum of its days' medians), farthest from usual first */
+  const spanRows = useMemo(() => {
+    if (!allSpan || !L) return [];
+    const ds = L.days.filter((d) => d.month && d.start >= win![0] - 1000 && d.end <= win![1] + 1000);
+    return tables
+      .map((t) => {
+        let n = 0;
+        let med = 0;
+        for (const d of ds) {
+          const x = dayVal(t.name, d.key);
+          if (!x) continue;
+          n += x.n;
+          if (Number.isFinite(x.med)) med += x.med;
+        }
+        return { t: t.name, n, med };
+      })
+      .filter((r) => r.n > 0 || r.med > 0)
+      .sort((a, b) => Math.abs(Math.log((b.n + 1) / (b.med + 1))) - Math.abs(Math.log((a.n + 1) / (a.med + 1))));
+  }, [allSpan, win?.[0], win?.[1], L, days, tables]); // eslint-disable-line react-hooks/exhaustive-deps
   const selInfo = selTable ? catalog.tables.find((x) => x.name === selTable) : undefined;
   const dayMarks = selDay ? (marksByDay.get(selDay.key) ?? []).filter((m) => !table || m.f.table === table).sort((a, b) => Number(b.f.table === pick) - Number(a.f.table === pick)) : [];
   const propose = (t: string) => {
@@ -1814,14 +1850,16 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
         </details>
         {selDay ? (
           <section className="side-sel" ref={daySection}>
-            <h3>{fmtDay(selDay.key)}</h3>
+            <h3>{allSpan ? fmtWin(win!, tz) : fmtDay(selDay.key)}</h3>
             {table || pick ? (
               <>
                 {!table ? <h4>{pick}</h4> : null}
                 <DayTable t={(table ?? pick)!} k={selDay.key} known={defaultDate(selDay)} dayVal={dayVal} days={days[(table ?? pick)!]} event={events.get((table ?? pick)!)?.byDay.get(selDay.key)} onPropose={() => propose((table ?? pick)!)} />
               </>
             ) : null}
-            {table ? null : (
+            {allSpan ? (
+              <SpanTables rows={spanRows} day={selDay.key} win={win!} />
+            ) : table ? null : (
               <table className="grid small">
                 <thead>
                   <tr>
@@ -2228,5 +2266,39 @@ function Tip({ n, x, y, w, tables, dayVal, value, rank, usual }: { n: Node; x: n
         </div>
       ))}
     </div>
+  );
+}
+
+/** A span of every table: each table's rows against its usual; a name opens that table for the same span. */
+function SpanTables({ rows, day, win }: { rows: { t: string; n: number; med: number }[]; day: string; win: Win }) {
+  return (
+    <table className="grid small">
+      <thead>
+        <tr>
+          <th>table</th>
+          <th className="num">rows</th>
+          <th className="num">usual</th>
+          <th className="num">×</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr key={r.t}>
+            <td>
+              <a href={countsHash({ day, pick: r.t, win })} title={`Read ${r.t} in this span`}>
+                {r.t}
+              </a>
+            </td>
+            <td className="num">{fmtNum(r.n)}</td>
+            <td className="num">{fmtNum(r.med)}</td>
+            <td className="num">
+              <span className="mult" style={{ background: countCss(Math.max(-1.3, Math.min(2, Math.log10(Math.max(r.n, 0.05 * Math.max(r.med, 1)) / Math.max(r.med, 1))))) }}>
+                {fmtMult(r.n / Math.max(r.med, 1))}
+              </span>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
