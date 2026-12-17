@@ -501,6 +501,8 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   const [cam, setCam] = useState<Camera | null>(null);
   const [hover, setHover] = useState<{ n: Node; x: number; y: number } | null>(null);
   const [proposal, setProposal] = useState<Proposal | null>(null);
+  /** Shift+drag: the cell it started on and the one under the pointer */
+  const [sweep, setSweep] = useState<{ from: Node; to: Node } | null>(null);
   /** colour by rank among the level's cells ("rows") or by rows ÷ usual */
   const [paint, setPaint] = useState<"rows" | "usual">("rows");
   const [showFindings, setShowFindings] = useState(false);
@@ -1269,6 +1271,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       const t = table ?? pick;
       const cell = win && t ? nodes.find((n) => (n.kind === "hour" || n.kind === "fine") && n.t === t && n.d === sel && sameWin(nodeWin(n), win)) : undefined;
       if (cell && cell.s.w >= 4) corners(ctx, cell.s);
+      else if (win && t) lightWin(ctx, nodes, win, t, "rgba(255,255,255,0.22)");
     }
     // fetch what the view needs (a few at a time)
     for (const t of need.hours) {
@@ -1309,12 +1312,46 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     const ctx = c && size.w ? prepare(c, size.w, size.h) : null;
     if (!ctx) return;
     ctx.clearRect(0, 0, size.w, size.h);
+    const sw = sweep ? sweepOf(sweep) : null;
+    if (sw) lightWin(ctx, view.nodes, sw.win, sw.t, "rgba(255,255,255,0.35)");
     if (!hover) return;
     const s = toScreen(hover.n.b);
     ctx.strokeStyle = "rgba(255,255,255,0.6)";
     ctx.lineWidth = 1;
     ctx.strokeRect(s.x - 0.5, s.y - 0.5, s.w + 1, s.h + 1);
-  }, [hover, cam, size]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hover, cam, size, sweep]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** The time of any cell: a day's (or a table's in it), an hour's, a finer cell's. */
+  const nodeRange = (n: Node): Win => (n.kind === "hour" || n.kind === "fine" ? nodeWin(n) : [n.d.start, n.d.end]);
+  /** What a Shift+drag selects: from the earlier cell's start to the later one's end, of the table it started on. */
+  const sweepOf = (w: { from: Node; to: Node }): { win: Win; t: string; one: boolean } | null => {
+    const t = w.from.t ?? table ?? pick;
+    if (!t) return null;
+    const a = nodeRange(w.from);
+    const b = nodeRange(w.to);
+    return { win: [Math.min(a[0], b[0]), Math.max(a[1], b[1])], t, one: w.from === w.to || sameWin(a, b) };
+  };
+  /** Light a table's cells that lie inside a window: whole days (or their table cell), else the hours and finer cells in view. */
+  const lightWin = (ctx: CanvasRenderingContext2D, nodes: Node[], w: Win, t: string, fill: string) => {
+    const inside = (r: Win) => r[0] >= w[0] - 1000 && r[1] <= w[1] + 1000;
+    ctx.fillStyle = fill;
+    for (const n of nodes) {
+      // zoomed out, a day's tables are too small to point at: the day stands for them
+      const small = n.kind === "day" && !n.t && n.s.w < DAY_CELL;
+      if ((n.t !== t && !small) || !onScreen(n.s)) continue;
+      const r = nodeRange(n);
+      if (!inside(r) || r[1] - r[0] < 1) continue;
+      const day = n.kind === "day" || n.kind === "table";
+      // a cell inside a day (or hour) that is lit whole is lit with it
+      if (!day && inside([n.d.start, n.d.end])) continue;
+      if (n.kind === "fine" && inside(hourOfFine(n))) continue;
+      ctx.fillRect(n.s.x, n.s.y, n.s.w, n.s.h);
+    }
+  };
+  const hourOfFine = (n: Node): Win => {
+    const [y, m, dd] = parseDay(n.d.key);
+    const h = localToUtc(y, m, dd, n.hour!, 0, tz);
+    return [h, h + 3_600_000];
+  };
 
   // ---------------------------------------------------------------- interaction
   /** The deepest cell under the pointer. */
@@ -1328,10 +1365,24 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   const onDown = (e: React.PointerEvent) => {
     if (!cam) return;
     (e.target as Element).setPointerCapture(e.pointerId);
+    if (e.shiftKey) {
+      // Shift+drag: a span from this cell to the one it ends on, not a pan
+      const r = (e.currentTarget as Element).getBoundingClientRect();
+      const n = hitAt(e.clientX - r.left, e.clientY - r.top);
+      drag.current = null;
+      setHover(null);
+      return setSweep(n && n.d.month ? { from: n, to: n } : null);
+    }
     drag.current = { x: e.clientX, y: e.clientY, cam, moved: false };
   };
   const onMove = (e: React.PointerEvent) => {
     const r = (e.currentTarget as Element).getBoundingClientRect();
+    if (sweep) {
+      const n = hitAt(e.clientX - r.left, e.clientY - r.top);
+      // cells of the calendar only: a suspicious date's tile is no part of a span
+      if (n && n.d.month && n !== sweep.to) setSweep({ ...sweep, to: n });
+      return;
+    }
     const g = drag.current;
     if (g) {
       const dx = e.clientX - g.x;
@@ -1348,6 +1399,15 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     setHover(n ? { n, x: e.clientX - r.left, y: e.clientY - r.top } : null);
   };
   const onUp = (e: React.PointerEvent) => {
+    if (sweep) {
+      const sw = sweepOf(sweep);
+      setSweep(null);
+      if (!sw) return;
+      const n = sweep.from;
+      // one cell is a click; more is a window, read from the day it starts on
+      const whole = sw.one && (n.kind === "day" || n.kind === "table");
+      return navigate(countsHash({ table, day: dayOf(sw.win[0], tz), pick: table ? null : sw.t, win: whole ? null : sw.win }), true);
+    }
     const g = drag.current;
     drag.current = null;
     if (!g || g.moved) return;

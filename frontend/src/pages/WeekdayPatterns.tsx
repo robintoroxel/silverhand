@@ -206,6 +206,8 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
   const [overHot, setOverHot] = useState(false);
   const [overClock, setOverClock] = useState<{ g: number; x: number; y: number } | null>(null);
   const [proposal, setProposal] = useState<Proposal | null>(null);
+  /** Shift+drag across a table's cells: the first and the current one, in time order whichever way it goes */
+  const [sweep, setSweep] = useState<{ t: string; a: number; b: number } | null>(null);
   /** "+1 h" beside the notches of the clock changes; a click on any of them switches it for all */
   const [clockLabels, setClockLabels] = useState(() => localStorage.getItem("sh.loom.clock") !== "0");
   useEffect(() => localStorage.setItem("sh.loom.clock", clockLabels ? "1" : "0"), [clockLabels]);
@@ -597,6 +599,12 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
         ctx.fillStyle = CLOCK;
         ctx.fillText(text, tx, ty);
       }
+      // a selected window of more than one cell: every cell in it
+      if (sel && sel.t === t && win && !sweep) {
+        const a = Math.max(loom.lo, slotOfMs(win[0]));
+        const b = Math.min(loom.hi, slotOfMs(win[1] - 1));
+        if (b > a) fillCells(ctx, t, a, b, cam, "rgba(255,255,255,0.28)");
+      }
       if (sel && sel.t === t) {
         const w = Math.floor(sel.g / 7);
         const [x, y] = toS(w * CW + (sel.h ?? 0), yOfRow(t, sel.g % 7), cam);
@@ -657,12 +665,14 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
             ctx.fillText(pad2(h), x + 1, size.h - 10);
           }
         }
-  }, [loom, cam, size, tables, fold, foldOpen, paint, marks, sel, findingId, catalog, tz, clock, clockLabels]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [loom, cam, size, tables, fold, foldOpen, paint, marks, sel, findingId, catalog, tz, clock, clockLabels, win, sweep]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const c = over.current;
     const ctx = c && cam && size.w ? prepare(c, size.w, size.h) : null;
     if (!ctx || !cam) return;
     ctx.clearRect(0, 0, size.w, size.h);
+    const st = sweep ? tables.find((x) => x.name === sweep.t) : undefined;
+    if (sweep && st) fillCells(ctx, st, Math.min(sweep.a, sweep.b), Math.max(sweep.a, sweep.b), cam, "rgba(255,255,255,0.4)");
     if (!hover) return;
     const wd = Math.floor(hover.k / SL) % 7;
     const [x, y] = toS(xOfCell(hover.k), yOfRow(hover.t, wd), cam);
@@ -676,7 +686,17 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
     ctx.strokeStyle = "rgba(255,255,255,0.6)";
     ctx.lineWidth = 1;
     ctx.strokeRect(x - 0.5, y - 0.5, Math.max(2, cam.s) + 1, RH * cam.s + 1);
-  }, [hover, cam, size]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hover, cam, size, sweep]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Light the cells a..b of a table (in time order: they wrap from one weekday to the next), those in view. */
+  const fillCells = (ctx: CanvasRenderingContext2D, t: T, a: number, b: number, c: Camera, fill: string) => {
+    ctx.fillStyle = fill;
+    const w = Math.max(1, c.s);
+    for (let k = a; k <= b; k++) {
+      const [x, y] = toS(xOfCell(k), yOfRow(t, Math.floor(k / SL) % 7), c);
+      if (x + w < LABEL_W || x > size.w - RIGHT_W || y + RH * c.s < 0 || y > size.h) continue;
+      ctx.fillRect(x, y, w, RH * c.s);
+    }
+  };
 
   // ---------------------------------------------------------------- interaction
   const hit = (px: number, py: number): { t: T; k: number } | null => {
@@ -699,6 +719,14 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
     if (!cam) return;
     (e.target as Element).setPointerCapture(e.pointerId);
     stopFlight();
+    if (e.shiftKey) {
+      // Shift+drag: a span of one table's cells, not a pan
+      const r = (e.currentTarget as Element).getBoundingClientRect();
+      const h = hit(e.clientX - r.left, e.clientY - r.top);
+      drag.current = null;
+      setHover(null);
+      return setSweep(h ? { t: h.t.name, a: h.k, b: h.k } : null);
+    }
     drag.current = { x: e.clientX, y: e.clientY, cam, moved: false };
   };
   /** the clock change at a point: a little more than its notch, which is small, and its text */
@@ -706,6 +734,11 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
     cam ? notches(cam).find((m) => (Math.abs(px - m.x) <= m.r + 4 && py >= m.y - 4 && py <= m.y + m.r * 1.3 + 2) || (m.text && px >= m.tx && px <= m.tx + CLOCK_TEXT && py >= m.y && py <= m.y + 14)) : undefined;
   const onMove = (e: React.PointerEvent) => {
     const r = (e.currentTarget as Element).getBoundingClientRect();
+    if (sweep) {
+      const h = hit(e.clientX - r.left, e.clientY - r.top);
+      if (h && h.t.name === sweep.t && h.k !== sweep.b) setSweep({ ...sweep, b: h.k });
+      return;
+    }
     const g = drag.current;
     if (g) {
       const dx = e.clientX - g.x;
@@ -730,6 +763,14 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
     setHover(h ? { ...h, x: e.clientX - r.left, y: e.clientY - r.top } : null);
   };
   const onUp = (e: React.PointerEvent) => {
+    if (sweep) {
+      setSweep(null);
+      const [a, b] = [Math.min(sweep.a, sweep.b), Math.max(sweep.a, sweep.b)];
+      const g0 = Math.floor(a / SL);
+      // one cell is a click; more is a window, read from the day it starts on
+      if (a === b) return navigate(loomHash({ table: sweep.t, day: dayKeyOf(g0), hour: SL === 24 ? a % SL : null }), true);
+      return navigate(loomHash({ table: sweep.t, day: dayKeyOf(g0), win: [cellStart(a), cellStart(b + 1)] }), true);
+    }
     const g = drag.current;
     drag.current = null;
     if (!g || g.moved) return;

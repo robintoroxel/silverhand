@@ -147,6 +147,8 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set()); // tables whose quiet columns are shown
   const [overFold, setOverFold] = useState<string | null>(null);
   const [proposal, setProposal] = useState<Proposal | null>(null);
+  /** Shift+drag across a column's periods: the span it will select */
+  const [sweep, setSweep] = useState<{ col: Col; a: number; b: number } | null>(null);
   useEffect(() => localStorage.setItem("sh.shapes.onlyRare", onlyRare ? "1" : "0"), [onlyRare]);
 
   useEffect(() => {
@@ -195,6 +197,8 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     const col = cols.find((c) => c.c.table === table && c.c.column === column);
     return col ? { col, i: dayAt } : null;
   }, [cols, table, column, dayAt]);
+  /** The periods a selected window covers, where it is more than one. */
+  const winPeriods = prof && win ? ([periodOf(prof, win[0]), periodOf(prof, win[1] - 1)] as const) : null;
   /** A table's day without a column (a link from another page): marked on each of its columns, read in the panel. */
   const tableDay = !sel && table && dayAt >= 0 && cols.some((c) => c.c.table === table) ? { table, i: dayAt } : null;
 
@@ -439,7 +443,16 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
           ctx.fillStyle = m.color;
           ctx.fillRect(xOf(a), y - RG + 1, Math.max(3, xOf(b + 1) - xOf(a) - gap), 4);
         }
-        if (isSel && sel.i >= 0) {
+        // a span of periods: the one selected, or the one Shift+drag is sweeping over
+        const span = sweep?.col === col ? [Math.min(sweep.a, sweep.b), Math.max(sweep.a, sweep.b)] : !sweep && winPeriods && (isSel || tableDay?.table === col.c.table) ? winPeriods : null;
+        if (span) {
+          const [a, b] = span;
+          ctx.fillStyle = "rgba(255,255,255,0.12)";
+          ctx.fillRect(xOf(a) - 1, y - 1, xOf(b + 1) - xOf(a) - gap + 2, CH + 2);
+          ctx.strokeStyle = isSel || sweep ? "#ffffff" : "rgba(255,255,255,0.6)";
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(xOf(a) - 1, y - 1, xOf(b + 1) - xOf(a) - gap + 2, CH + 2);
+        } else if (isSel && sel.i >= 0) {
           ctx.strokeStyle = "#ffffff";
           ctx.lineWidth = 1.5;
           ctx.strokeRect(xOf(sel.i) - 1, y - 1, Math.max(2, bw - gap) + 2, CH + 2);
@@ -499,10 +512,23 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     if (!view) return;
     (e.target as Element).setPointerCapture(e.pointerId);
     stopFlight();
+    if (e.shiftKey) {
+      // Shift+drag: a span of periods of one column, not a pan
+      const r = (e.currentTarget as Element).getBoundingClientRect();
+      const h = hit(e.clientX - r.left, e.clientY - r.top);
+      drag.current = null;
+      setHover(null);
+      return setSweep(h ? { col: h.col, a: h.i, b: h.i } : null);
+    }
     drag.current = { x: e.clientX, y: e.clientY, v: view, moved: false };
   };
   const onMove = (e: React.PointerEvent) => {
     const r = (e.currentTarget as Element).getBoundingClientRect();
+    if (sweep) {
+      const b = Math.max(0, Math.min(n - 1, Math.floor(iOf(e.clientX - r.left))));
+      if (b !== sweep.b) setSweep({ ...sweep, b });
+      return;
+    }
     const g = drag.current;
     if (g) {
       const dx = e.clientX - g.x;
@@ -521,6 +547,13 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     setHover(h ? { ...h, x: e.clientX - r.left, y: e.clientY - r.top } : null);
   };
   const onUp = (e: React.PointerEvent) => {
+    if (sweep && prof) {
+      setSweep(null);
+      const [a, b] = [Math.min(sweep.a, sweep.b), Math.max(sweep.a, sweep.b)];
+      const one = a === b && prof.grain === "day";
+      clicked.current = true;
+      return navigate(shapesHash({ table: sweep.col.c.table, column: sweep.col.c.column, day: prof.labels[a], win: one ? null : [prof.starts[a], prof.ends[b]] }), true);
+    }
     const g = drag.current;
     drag.current = null;
     if (!g || g.moved || !prof) return;

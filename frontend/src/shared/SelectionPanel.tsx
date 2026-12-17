@@ -102,6 +102,7 @@ export function SelectionPanel({ table, win, tz, column, seg, onSeg }: Props) {
           </span>
         ) : null}
       </div>
+      <p className="muted small">Shift+drag across cells to select a span.</p>
       {err ? <p className="err small">{err}</p> : null}
       <RowsVsRef c={c} win={win} table={table} />
       <Columns c={c} column={column ?? null} hide={seg?.column ?? null} />
