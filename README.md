@@ -44,6 +44,8 @@ What the pages load first (catalog, calendar, counts, grains, loom, shapes) is c
 
 For frontend development, run `npm run dev` in `frontend/` (Vite on :5173, proxies `/api` to :8000).
 
+The header links keep your place between Daily Counts, Weekday Patterns and Value Shapes: the same table, day and, where the page shows it, finding (a day lands in the week or month that holds it on Value Shapes, and the table is picked on Daily Counts, never filtered). The hour of Weekday Patterns and the column of Value Shapes come back when you return to their page on the same table. From the Anomalies page they open the selected finding's, group's or anomaly's table and start. A suspicious date or **No date** keeps only the table. The current page's own link still opens it afresh. A link flies in to its day on every page; on Value Shapes a table's day without a column is outlined on each of its columns, and the panel lists them for that day.
+
 The end-to-end loop:
 
 1. **Daily Counts** (`#/counts`, the start page). Rows per cell of a zoomable, nested calendar in the reporting time zone (`Europe/Berlin` by default, from `meta.json`, overridable with `SILVERHAND_TZ`).

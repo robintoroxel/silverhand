@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, settleDataset, type Anomaly, type Catalog } from "./api";
 import { DatasetPicker } from "./shared/DatasetPicker";
 import { ManagePage } from "./manage/ManagePage";
@@ -7,7 +7,8 @@ import { ValueShapes } from "./pages/ValueShapes";
 import { WeekdayPatterns } from "./pages/WeekdayPatterns";
 import { useScan } from "./scan";
 import { findingStatus } from "./shared/findings";
-import { anomalyHash, findingHash, groupHash, navigate, parseRange } from "./links";
+import { anomalyHash, dayOf, findingHash, groupHash, navigate, parseRange } from "./links";
+import { NOWHERE, pageLink, remember, type PlaceContext, type Route } from "./place";
 
 const VERSION = "0.3.2";
 
@@ -27,6 +28,7 @@ export function App() {
   const [anomalies, setAnomalies] = useState<Anomaly[]>([]);
   const [anomaliesLoaded, setAnomaliesLoaded] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [dsTz, setDsTz] = useState<string | null>(null);
 
   const reload = useCallback(() => {
     api
@@ -56,7 +58,10 @@ export function App() {
     let live = true;
     api
       .datasets()
-      .then(settleDataset)
+      .then((list) => {
+        const name = settleDataset(list);
+        setDsTz(list.datasets.find((d) => d.name === name)?.tz ?? null);
+      })
       .catch(() => {})
       .finally(() => {
         if (!live) return;
@@ -71,13 +76,28 @@ export function App() {
   }, [reload]);
 
   const scan = useScan(catalog?.generation);
-  const route = hash.startsWith("#/manage") ? "manage" : hash.startsWith("#/shapes") ? "shapes" : /^#\/(weekdays|loom)/.test(hash) ? "loom" : "counts";
+  const route: Route = hash.startsWith("#/manage") ? "manage" : hash.startsWith("#/shapes") ? "shapes" : /^#\/(weekdays|loom)/.test(hash) ? "loom" : "counts";
   const params = new URLSearchParams(hash.split("?")[1] ?? "");
   const findingId = params.get("finding");
   const linkRange = parseRange(params);
   const linkView = params.get("view");
   const anomalyId = params.get("anomaly");
   const groupId = params.get("group");
+
+  // the table, day and finding the header links carry from page to page (place.ts)
+  const tz = scan.scan?.tz ?? dsTz ?? "UTC";
+  const findings = scan.scan?.findings;
+  const placeCtx = useMemo<PlaceContext>(() => {
+    const ts = catalog?.tables ?? [];
+    const span: [string, string] | null = ts.length ? [dayOf(Math.min(...ts.map((t) => t.x_min)), tz), dayOf(Math.max(...ts.map((t) => t.x_max)), tz)] : null;
+    return { tz, span, findings: findings ?? [], anomalies };
+  }, [catalog, tz, findings, anomalies]);
+  // read again once what a link names has arrived (a finding or anomaly on the Anomalies page); reading twice changes nothing
+  const placeKey = `${hash}|${anomalies.length}|${findings?.length ?? 0}`;
+  const place = useRef({ key: "", at: NOWHERE });
+  if (catalog && place.current.key !== placeKey) place.current = { key: placeKey, at: remember(place.current.at, route, params, placeCtx) };
+  /** The current page's own link opens it afresh, as it always did; the others go to the same place. */
+  const linkTo = (page: Exclude<Route, "manage">, bare: string) => (route === page ? bare : pageLink(page, place.current.at, placeCtx));
   const nOpen = (scan.scan?.findings ?? []).filter((f) => findingStatus(f, anomalies) === "open").length;
 
   return (
@@ -87,13 +107,13 @@ export function App() {
           <span className="logo">✋</span> Silver Hand <span className="version" title="No stable version yet: expect breaking changes">{VERSION}</span>
         </div>
         <nav>
-          <a href="#/counts" className={route === "counts" ? "active" : ""}>
+          <a href={linkTo("counts", "#/counts")} className={route === "counts" ? "active" : ""}>
             Daily Counts
           </a>
-          <a href="#/weekdays" className={route === "loom" ? "active" : ""}>
+          <a href={linkTo("loom", "#/weekdays")} className={route === "loom" ? "active" : ""}>
             Weekday Patterns
           </a>
-          <a href="#/shapes" className={route === "shapes" ? "active" : ""}>
+          <a href={linkTo("shapes", "#/shapes")} className={route === "shapes" ? "active" : ""}>
             Value Shapes
           </a>
           <a href="#/manage" className={route === "manage" ? "active" : ""}>
