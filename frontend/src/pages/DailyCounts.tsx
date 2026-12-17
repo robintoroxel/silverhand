@@ -1001,8 +1001,9 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     const rows = has.slice(0, 2).map((x) => `${x.t} ${fmtNum(x.n)}`).join(" · ") + (has.length > 2 ? ` · +${has.length - 2}` : "");
     return { head: d.key === NO_DATE ? "No date" : d.key, name: farName(d), rows: rows || (table && days[table] ? `no ${table} rows` : ""), off: !has.length };
   };
-  const drawMap = (ctx: CanvasRenderingContext2D, nodes: Node[], outline: (s: Box, ms: Mark[]) => void, marksOf: (n: Node) => Mark[]) => {
-    if (!L || !cam) return;
+  /** Draws the cells; returns the box of the table picked in the selected day, where it is drawn on its own. */
+  const drawMap = (ctx: CanvasRenderingContext2D, nodes: Node[], outline: (s: Box, ms: Mark[]) => void, marksOf: (n: Node) => Mark[]): Box | null => {
+    if (!L || !cam) return null;
     // [text, x, y, px, opacity]
     const labels: [string, number, number, number, number][] = [];
     const names: [Node, string, number][] = []; // a table's cell, its colour ("": a picture), opacity
@@ -1199,7 +1200,6 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     ctx.globalAlpha = 1;
     ctx.shadowBlur = 0;
     ctx.shadowColor = "transparent";
-    if (picked) corners(ctx, picked);
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.lineJoin = "round";
@@ -1219,6 +1219,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     const covered = (c: Caption) => pins.some((p) => c.bottom > p.bottom - p.px - 6 && c.bottom - c.px < p.bottom + 6 && c.s.x < p.s.x + p.s.w && c.s.x + c.s.w > p.s.x && c.s.x < Math.max(p.s.x, p.left ?? 0) + p.px * 6);
     for (const c of captions) if (!c.pinned && !covered(c)) drawCaption(ctx, c);
     for (const c of pins) drawCaption(ctx, c);
+    return picked;
   };
 
   // ---------------------------------------------------------------- draw
@@ -1262,16 +1263,18 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       ctx.lineWidth = Math.max(1.5, Math.min(4, s.w * 0.06));
       ctx.strokeRect(s.x + ctx.lineWidth / 2, s.y + ctx.lineWidth / 2, s.w - ctx.lineWidth, s.h - ctx.lineWidth);
     };
-    drawMap(ctx, nodes, outline, marksOf);
-    // the selected day, and the hour or finer cell selected in it
+    const picked = drawMap(ctx, nodes, outline, marksOf);
+    // the selection has one mark, on the deepest thing selected: an hour or finer cell, else the table picked in the
+    // day, else the day; a span has none, everything outside it steps back instead
     const sel = day ? dayByKey.get(day) : undefined;
     if (sel) {
-      const s = toScreen(dayBox(sel));
-      corners(ctx, s);
       const t = table ?? pick;
       const cell = win && t ? nodes.find((n) => (n.kind === "hour" || n.kind === "fine") && n.t === t && n.d === sel && sameWin(nodeWin(n), win)) : undefined;
       if (cell && cell.s.w >= 4) corners(ctx, cell.s);
-      else if (win && t && !sweep) dimOutside(ctx, nodes, win, t, 0.62);
+      else if (win && t && !cell) {
+        if (!sweep) dimOutside(ctx, nodes, win, t, 0.62);
+      } else if (picked) corners(ctx, picked);
+      else corners(ctx, toScreen(dayBox(sel)));
     }
     // fetch what the view needs (a few at a time)
     for (const t of need.hours) {
