@@ -1407,9 +1407,12 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       setSweep(null);
       if (!sw) return;
       const n = sweep.from;
+      // Shift+click on one cell extends the selection of the same table to it (one Shift press: works with Sticky Keys)
+      const cur = sw.one && selWin && (table ?? pick) === sw.t ? selWin : null;
+      const w: Win = cur ? [Math.min(cur[0], sw.win[0]), Math.max(cur[1], sw.win[1])] : sw.win;
       // one cell is a click; more is a window, read from the day it starts on
-      const whole = sw.one && (n.kind === "day" || n.kind === "table");
-      return navigate(countsHash({ table, day: dayOf(sw.win[0], tz), pick: table ? null : sw.t, win: whole ? null : sw.win }), true);
+      const whole = !cur && sw.one && (n.kind === "day" || n.kind === "table");
+      return navigate(countsHash({ table, day: dayOf(w[0], tz), pick: table ? null : sw.t, win: whole ? null : w }), true);
     }
     const g = drag.current;
     drag.current = null;

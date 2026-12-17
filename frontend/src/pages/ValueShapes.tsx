@@ -549,7 +549,13 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
   const onUp = (e: React.PointerEvent) => {
     if (sweep && prof) {
       setSweep(null);
-      const [a, b] = [Math.min(sweep.a, sweep.b), Math.max(sweep.a, sweep.b)];
+      let [a, b] = [Math.min(sweep.a, sweep.b), Math.max(sweep.a, sweep.b)];
+      // Shift+click on one period extends the selection of the same column to it (one Shift press: works with Sticky Keys)
+      if (a === b && sel?.col === sweep.col && sel.i >= 0) {
+        const cur = winPeriods ?? [sel.i, sel.i];
+        a = Math.min(a, cur[0]);
+        b = Math.max(b, cur[1]);
+      }
       const one = a === b && prof.grain === "day";
       clicked.current = true;
       return navigate(shapesHash({ table: sweep.col.c.table, column: sweep.col.c.column, day: prof.labels[a], win: one ? null : [prof.starts[a], prof.ends[b]] }), true);

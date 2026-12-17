@@ -767,7 +767,12 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
   const onUp = (e: React.PointerEvent) => {
     if (sweep) {
       setSweep(null);
-      const [a, b] = [Math.min(sweep.a, sweep.b), Math.max(sweep.a, sweep.b)];
+      let [a, b] = [Math.min(sweep.a, sweep.b), Math.max(sweep.a, sweep.b)];
+      // Shift+click on one cell extends the selection of the same table to it (one Shift press: works with Sticky Keys)
+      if (a === b && sel && selWin && sel.t.name === sweep.t) {
+        a = Math.min(a, slotOfMs(selWin[0]));
+        b = Math.max(b, slotOfMs(selWin[1] - 1));
+      }
       const g0 = Math.floor(a / SL);
       // one cell is a click; more is a window, read from the day it starts on
       if (a === b) return navigate(loomHash({ table: sweep.t, day: dayKeyOf(g0), hour: SL === 24 ? a % SL : null }), true);
