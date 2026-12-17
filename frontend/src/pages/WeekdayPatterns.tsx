@@ -206,7 +206,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
   const [overHot, setOverHot] = useState(false);
   const [overClock, setOverClock] = useState<{ g: number; x: number; y: number } | null>(null);
   const [proposal, setProposal] = useState<Proposal | null>(null);
-  /** Shift+drag across a table's cells: the first and the current one, in time order whichever way it goes */
+  /** Ctrl+drag across a table's cells: the first and the current one, in time order whichever way it goes */
   const [sweep, setSweep] = useState<{ t: string; a: number; b: number } | null>(null);
   /** "+1 h" beside the notches of the clock changes; a click on any of them switches it for all */
   const [clockLabels, setClockLabels] = useState(() => localStorage.getItem("sh.loom.clock") !== "0");
@@ -721,8 +721,8 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
     if (!cam) return;
     (e.target as Element).setPointerCapture(e.pointerId);
     stopFlight();
-    if (e.shiftKey) {
-      // Shift+drag: a span of one table's cells, not a pan
+    if (e.ctrlKey || e.metaKey) {
+      // Ctrl+drag: a span of one table's cells, not a pan
       const r = (e.currentTarget as Element).getBoundingClientRect();
       const h = hit(e.clientX - r.left, e.clientY - r.top);
       drag.current = null;
@@ -768,7 +768,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
     if (sweep) {
       setSweep(null);
       let [a, b] = [Math.min(sweep.a, sweep.b), Math.max(sweep.a, sweep.b)];
-      // Shift+click on one cell extends the selection of the same table to it (one Shift press: works with Sticky Keys)
+      // Ctrl+click on one cell extends the selection of the same table to it
       if (a === b && sel && selWin && sel.t.name === sweep.t) {
         a = Math.min(a, slotOfMs(selWin[0]));
         b = Math.max(b, slotOfMs(selWin[1] - 1));

@@ -501,7 +501,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   const [cam, setCam] = useState<Camera | null>(null);
   const [hover, setHover] = useState<{ n: Node; x: number; y: number } | null>(null);
   const [proposal, setProposal] = useState<Proposal | null>(null);
-  /** Shift+drag: the cell it started on and the one under the pointer */
+  /** Ctrl+drag: the cell it started on and the one under the pointer */
   const [sweep, setSweep] = useState<{ from: Node; to: Node } | null>(null);
   /** colour by rank among the level's cells ("rows") or by rows ÷ usual */
   const [paint, setPaint] = useState<"rows" | "usual">("rows");
@@ -1322,7 +1322,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   }, [hover, cam, size, sweep]); // eslint-disable-line react-hooks/exhaustive-deps
   /** The time of any cell: a day's (or a table's in it), an hour's, a finer cell's. */
   const nodeRange = (n: Node): Win => (n.kind === "hour" || n.kind === "fine" ? nodeWin(n) : [n.d.start, n.d.end]);
-  /** What a Shift+drag selects: from the earlier cell's start to the later one's end, of the table it started on. */
+  /** What a Ctrl+drag selects: from the earlier cell's start to the later one's end, of the table it started on. */
   const sweepOf = (w: { from: Node; to: Node }): { win: Win; t: string; one: boolean } | null => {
     const t = w.from.t ?? table ?? pick;
     if (!t) return null;
@@ -1368,8 +1368,8 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   const onDown = (e: React.PointerEvent) => {
     if (!cam) return;
     (e.target as Element).setPointerCapture(e.pointerId);
-    if (e.shiftKey) {
-      // Shift+drag: a span from this cell to the one it ends on, not a pan
+    if (e.ctrlKey || e.metaKey) {
+      // Ctrl+drag: a span from this cell to the one it ends on, not a pan
       const r = (e.currentTarget as Element).getBoundingClientRect();
       const n = hitAt(e.clientX - r.left, e.clientY - r.top);
       drag.current = null;
@@ -1407,7 +1407,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       setSweep(null);
       if (!sw) return;
       const n = sweep.from;
-      // Shift+click on one cell extends the selection of the same table to it (one Shift press: works with Sticky Keys)
+      // Ctrl+click on one cell extends the selection of the same table to it
       const cur = sw.one && selWin && (table ?? pick) === sw.t ? selWin : null;
       const w: Win = cur ? [Math.min(cur[0], sw.win[0]), Math.max(cur[1], sw.win[1])] : sw.win;
       // one cell is a click; more is a window, read from the day it starts on

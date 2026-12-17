@@ -147,7 +147,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set()); // tables whose quiet columns are shown
   const [overFold, setOverFold] = useState<string | null>(null);
   const [proposal, setProposal] = useState<Proposal | null>(null);
-  /** Shift+drag across a column's periods: the span it will select */
+  /** Ctrl+drag across a column's periods: the span it will select */
   const [sweep, setSweep] = useState<{ col: Col; a: number; b: number } | null>(null);
   useEffect(() => localStorage.setItem("sh.shapes.onlyRare", onlyRare ? "1" : "0"), [onlyRare]);
 
@@ -443,25 +443,19 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
           ctx.fillStyle = m.color;
           ctx.fillRect(xOf(a), y - RG + 1, Math.max(3, xOf(b + 1) - xOf(a) - gap), 4);
         }
-        // a span of periods: the one selected, or the one Shift+drag is sweeping over
-        const span = sweep?.col === col ? [Math.min(sweep.a, sweep.b), Math.max(sweep.a, sweep.b)] : !sweep && winPeriods && (isSel || tableDay?.table === col.c.table) ? winPeriods : null;
+        // the selection as one band over its periods, a single one too: the one selected, the span Ctrl+drag is
+        // sweeping over, or a table's day marked on each of its columns (lighter)
+        const one = isSel && sel.i >= 0 ? [sel.i, sel.i] : tableDay?.table === col.c.table ? [tableDay.i, tableDay.i] : null;
+        const span = sweep ? (sweep.col === col ? [Math.min(sweep.a, sweep.b), Math.max(sweep.a, sweep.b)] : null) : winPeriods && (isSel || tableDay?.table === col.c.table) ? winPeriods : one;
         if (span) {
           const [a, b] = span;
+          const x = xOf(a) - 1;
+          const w = Math.max(3, xOf(b + 1) - xOf(a) - gap) + 2;
           ctx.fillStyle = "rgba(255,255,255,0.12)";
-          ctx.fillRect(xOf(a) - 1, y - 1, xOf(b + 1) - xOf(a) - gap + 2, CH + 2);
+          ctx.fillRect(x, y - 1, w, CH + 2);
           ctx.strokeStyle = isSel || sweep ? "#ffffff" : "rgba(255,255,255,0.6)";
           ctx.lineWidth = 1.5;
-          ctx.strokeRect(xOf(a) - 1, y - 1, xOf(b + 1) - xOf(a) - gap + 2, CH + 2);
-        } else if (isSel && sel.i >= 0) {
-          ctx.strokeStyle = "#ffffff";
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(xOf(sel.i) - 1, y - 1, Math.max(2, bw - gap) + 2, CH + 2);
-        } else if (tableDay && col.c.table === tableDay.table) {
-          ctx.strokeStyle = "rgba(255,255,255,0.6)";
-          ctx.lineWidth = 1;
-          ctx.setLineDash([3, 2]);
-          ctx.strokeRect(xOf(tableDay.i) - 1, y - 1, Math.max(2, bw - gap) + 2, CH + 2);
-          ctx.setLineDash([]);
+          ctx.strokeRect(x, y - 1, w, CH + 2);
         }
         if (hover?.col === col) {
           ctx.strokeStyle = "rgba(255,255,255,0.5)";
@@ -512,8 +506,8 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     if (!view) return;
     (e.target as Element).setPointerCapture(e.pointerId);
     stopFlight();
-    if (e.shiftKey) {
-      // Shift+drag: a span of periods of one column, not a pan
+    if (e.ctrlKey || e.metaKey) {
+      // Ctrl+drag: a span of periods of one column, not a pan
       const r = (e.currentTarget as Element).getBoundingClientRect();
       const h = hit(e.clientX - r.left, e.clientY - r.top);
       drag.current = null;
@@ -550,7 +544,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     if (sweep && prof) {
       setSweep(null);
       let [a, b] = [Math.min(sweep.a, sweep.b), Math.max(sweep.a, sweep.b)];
-      // Shift+click on one period extends the selection of the same column to it (one Shift press: works with Sticky Keys)
+      // Ctrl+click on one period extends the selection of the same column to it
       if (a === b && sel?.col === sweep.col && sel.i >= 0) {
         const cur = winPeriods ?? [sel.i, sel.i];
         a = Math.min(a, cur[0]);
