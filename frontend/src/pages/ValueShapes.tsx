@@ -464,7 +464,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
         }
       }
       inPlot(() => {
-        for (const s of strips) drawStrip(ctx, col.c, s, y, { x: xOf, i0, i1, w: Math.max(1, bw - gap), left: LW, width: plotW });
+        for (const s of strips) drawStrip(ctx, col.c, s, y, { x: xOf, i0, i1, grain: prof.grain, w: Math.max(1, bw - gap), left: LW, width: plotW });
         for (let i = i0; RH && i < i1; i++) {
           const tot = col.c.rows[i];
           if (!tot) continue;
@@ -747,7 +747,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
             <b>Numbers</b>: the median as a light line, the middle 50 % and 90 % of the values as bands. Values far outside the column's usual range, and numbers in a rare shape, stand in the lane above.
           </p>
           <p>
-            <b>Times</b>: the hour of day ({tz}) and the day of the month, brighter where more values fall; the precision, brighter the less is known (
+            <b>Times</b>: the hour of day ({tz}) and the day of the month, lighter where more values fall, amber where they pile up as they hardly ever do in this column; the precision, stepped back where it is usual for the column (
             {(prof?.precisions ?? []).map((name, k) => (
               <span key={name}>
                 {k ? ", " : ""}

@@ -2,7 +2,7 @@
 // Numbers get bands, timestamps their profiles (hour, day of month, precision, lag), and every column its nulls and
 // distinct values. Laid out, drawn and read here; the page only places them.
 
-import type { Bands, ShapeColumn } from "../api";
+import type { Bands, ShapeColumn, ShapeProfile } from "../api";
 import { fmtNum, fmtPct } from "../format";
 
 export interface Strip {
@@ -18,9 +18,11 @@ const GAP = 5;
 const TRACK = "#15181d";
 const HOT = "#ff5252";
 const BAND = { outer: "#2f3945", inner: "#55657a", mid: "#dfe6ef" };
-/** Precision, fine to coarse: the coarser a time, the less of it is known, the brighter it is. */
+/** Precision, fine to coarse: the coarser a time, the less of it is known, the brighter it is … */
 export const COARSE = ["#282e37", "#48515f", "#7d8a9c", "#b98a3c", "#ffd060"];
-const DISTINCT = "#4d7f86";
+/** … where it is unusual for the column; the same stepped back where it is not */
+const COARSE_QUIET = ["#20252c", "#2d343e", "#3d4653", "#443d31", "#574b33"];
+const DISTINCT = "#31494e";
 const NULLS = "#b4bfcc";
 const UNIQUE = 0.95; // distinct / values, pooled: a column that hardly repeats a value within a period
 const REPEATS = 0.02; // a period misses this share more of its distinct values than usual: it repeats them …
@@ -86,10 +88,47 @@ export function fmtLag(s: number | null): string {
 }
 export const fmtBand = (s: Pick<Strip, "kind">, v: number | null) => (s.kind === "lag" ? fmtLag(v) : fmtNum(v));
 
-/** Share → colour of a profile cell: dark slate to light amber, so that a pile-up glows. */
-function heat(t: number): string {
-  const [a, b, k] = t < 0.5 ? [[24, 28, 34], [93, 107, 126], t * 2] : [[93, 107, 126], [255, 224, 150], t * 2 - 1];
-  return `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * k)).join()})`;
+/** Share → colour of a profile cell: slate, or amber where so much is unusual. */
+function heat(t: number, odd: boolean): string {
+  const a = [24, 28, 34];
+  const b = odd ? [255, 208, 96] : [84, 97, 115];
+  return `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * t)).join()})`;
+}
+
+const PILE = 0.25; // a class needs this share of a period's values to be a pile-up at all
+const ALIKE = 0.8; // another period is like it with this much of its share in the same class
+const OFTEN = 0.02; // a pile-up that this share of the other periods has too is ordinary
+const APART = { day: 21, week: 3, month: 1 }; // periods this close don't count: a fault of some weeks must not excuse itself
+const oddCells = new WeakMap<number[][], Uint8Array[]>();
+/**
+ * The cells of a profile that are pile-ups the column hardly ever has at other times: 1 per class and period. A load
+ * at 02:00 every night is ordinary, and so is a date that moves through the month with the days. `beside`: the classes
+ * next to a cell excuse it too (the 31st, which half of the months lack, and hours when the clocks change).
+ */
+function pileUps(p: number[][], grain: ShapeProfile["grain"], beside: boolean): Uint8Array[] {
+  let out = oddCells.get(p);
+  if (out) return out;
+  const tot = totals(p);
+  const n = tot.length;
+  const apart = APART[grain];
+  const full = tot.map((t) => t >= MIN_VALUES);
+  out = p.map((row, k) => {
+    const near = beside ? p.slice(Math.max(0, k - 1), k + 2) : [row];
+    return Uint8Array.from(row, (v, i) => {
+      const s = v / (tot[i] || 1);
+      if (!full[i] || s < PILE) return 0;
+      let others = 0;
+      let alike = 0;
+      for (let j = 0; j < n; j++) {
+        if (!full[j] || Math.abs(j - i) <= apart) continue;
+        others++;
+        if (near.some((r) => r[j] >= ALIKE * s * tot[j])) alike++;
+      }
+      return others && alike < OFTEN * others ? 1 : 0;
+    });
+  });
+  oddCells.set(p, out);
+  return out;
 }
 const CAP_MIN = 0.4;
 const caps = new WeakMap<number[][], number>();
@@ -118,6 +157,7 @@ interface Place {
   x: (i: number) => number;
   i0: number;
   i1: number;
+  grain: ShapeProfile["grain"];
   /** px a period is wide, as drawn */
   w: number;
   left: number;
@@ -169,10 +209,11 @@ export function drawStrip(ctx: CanvasRenderingContext2D, c: ShapeColumn, s: Stri
     const cap = capOf(prof);
     const rh = s.h / prof.length;
     const tot = totals(prof);
+    const odd = pileUps(prof, p.grain, true);
     prof.forEach((row, k) => {
       each((i, x) => {
         if (!row[i]) return;
-        ctx.fillStyle = heat(Math.sqrt(Math.min(1, row[i] / (tot[i] + FEW) / cap)));
+        ctx.fillStyle = heat(Math.sqrt(Math.min(1, row[i] / (tot[i] + FEW) / cap)), !!odd[k][i]);
         ctx.fillRect(x, top + k * rh, p.w, rh);
       });
     });
@@ -181,12 +222,13 @@ export function drawStrip(ctx: CanvasRenderingContext2D, c: ShapeColumn, s: Stri
   if (s.kind === "precision") {
     const prof = c.times!.precision;
     const tot = totals(prof);
+    const odd = pileUps(prof, p.grain, false);
     each((i, x) => {
       let yy = top + s.h;
       prof.forEach((row, k) => {
         if (!row[i]) return;
         const h = (row[i] / tot[i]) * s.h;
-        ctx.fillStyle = COARSE[k];
+        ctx.fillStyle = (odd[k][i] ? COARSE : COARSE_QUIET)[k];
         ctx.fillRect(x, yy - h, p.w, h);
         yy -= h;
       });
