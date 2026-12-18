@@ -48,7 +48,9 @@ const MAP_BG = "#07080c";
 const MAP_NONE = "#191b25"; // a cell with no data
 const MAP_OUT = "#0e1016"; // a day outside the data
 const DISPLAY = `"Red Hat Display", system-ui, sans-serif`;
-export const EMBER = ["#0a0614", "#2b0f4c", "#6b1d6e", "#b3325f", "#e8613a", "#f9a23f", "#fde7a0"];
+// Ordinary cells are the background: dark and muted from end to end, so that rhythm can be read but the busiest usual
+// hour is still far darker than a spike or a gap, which alone are bright.
+export const EMBER = ["#0d0c13", "#191522", "#281d2f", "#392636", "#4a3138", "#5b4039", "#6c513f"];
 const EMBER_LUT = (() => {
   const st = EMBER.map((h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)));
   const out: string[] = [];
@@ -62,18 +64,16 @@ const EMBER_LUT = (() => {
 })();
 const ember = (u: number) => EMBER_LUT[Math.max(0, Math.min(255, Math.floor(u * 256)))];
 const EMBER_RGB = EMBER_LUT.map((c) => c.slice(4, -1).split(",").map(Number));
-// Far from usual, in the ramp's own terms: a spike is hotter than its top (white-hot, with an ember glow), a gap
-// is gone cold (ash blue, the one cool colour on the map).
+// Far from usual, the only bright colours on the map: a spike is white-hot with an ember glow, a gap is a clear cold blue.
 const SPIKE = "#ffffff";
 const SPIKE_GLOW = "#ff8a3c";
-const GAP = "#9cc9e6";
-const GAP_GLOW = "#4f9fd6";
+const GAP = "#5cc8ff";
+const GAP_GLOW = "#2f9fe8";
 /** a colour as the 32-bit word of its pixel in an image */
 const pixel = (rgb: number[]) => new Uint32Array(Uint8ClampedArray.of(...rgb, 255).buffer)[0];
 const EMBER_PIXEL = EMBER_RGB.map(pixel);
 const emberPixel = (u: number) => EMBER_PIXEL[Math.max(0, Math.min(255, Math.floor(u * 256)))];
 const ODD_PIXEL = [0, ...[SPIKE, GAP].map((c) => pixel([1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16))))]; // by OddCells.cells
-const DIM = 0.4; // how far days with nothing odd step back while the calendar is zoomed out
 const RIM_HOUR = 5; // px an hour needs before it has a rim of its own inside its table's
 const RIM_HOURS = 60; // px a table's day needs before odd hours alone give it a rim (smaller: only its own colour)
 // "All tables": a day always holds its tables, in the same places and colours, so zooming in only adds to them. From
@@ -1007,10 +1007,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     // [text, x, y, px, opacity]
     const labels: [string, number, number, number, number][] = [];
     const names: [Node, string, number][] = []; // a table's cell, its colour ("": a picture), opacity
-    const dimmed: Box[] = [];
     let picked: Box | null = null;
-    // strongest with the whole calendar in view, gone once a day is big enough to read
-    const dim = rankColour ? DIM * Math.max(0, Math.min(1, (160 - cam.s * D) / 100)) : 0;
     const rims: [Box, Odd, boolean, number][] = []; // box, what is odd, inset, opacity; // drawn last: they reach into the gaps between the boxes
     const fitText = (text: string, w: number, px: number) => Math.min(px, (w * 0.86) / (0.56 * Math.max(1, text.length)));
     const captions: Caption[] = [];
@@ -1150,7 +1147,6 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
         rims.push([s, rim, n.kind === "table", shown]);
         for (const [b, o] of hourRims(n)) rims.push([b, o, false, shown]);
       }
-      if (dim > 0 && n.kind === "day" && !(n.t ? [n.t] : tables.map((t) => t.name)).some((t) => oddDays.has(`${t}|${n.d.key}`) || isStray(t, n.d.key))) dimmed.push(s);
       if (showFindings) {
         if (n.kind === "day" && (n.t || small)) {
           outline(s, marksOf(n));
@@ -1165,8 +1161,6 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       if (n.kind === "table" && !small && pick === n.t && day === n.d.key) picked = s;
     }
     ctx.globalAlpha = 1;
-    ctx.fillStyle = `rgba(7,8,12,${dim})`; // MAP_BG
-    for (const s of dimmed) ctx.fillRect(s.x, s.y, s.w, s.h);
     const dpr = window.devicePixelRatio || 1; // shadows are in device px
     for (const [s, o, inset, shown] of rims) {
       // a halo, wider the further from usual, around a fine line that stays findable on a day of a few px
@@ -1762,7 +1756,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
                 </span>
               ) : null}
             </div>
-            <p className="muted small">Each cell is ranked among the cells of its level: a table's days among its days, its hours among its hours. Cells close to their table’s median stay mid-tone, so a steady table is calm. A day holds one cell per table, always in the same place.</p>
+            <p className="muted small">Each cell is ranked among the cells of its level: a table's days among its days, its hours among its hours. Ordinary cells stay dark; only spikes and gaps are bright. A day holds one cell per table, always in the same place.</p>
           </>
         ) : null}
         {paint === "rows" ? (
@@ -1847,7 +1841,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
           </div>
           <p className="muted small">
             Rows per cell ÷ the median of the same weekday (and hour) in the weeks around it. Cyan: nothing arrived.{" "}
-            A glowing rim marks a box with a spike or gap inside (by rows: white-hot for a spike, ash blue for a gap): a brighter, wider glow means further from usual, days with nothing to see step back while zoomed out, and rims nest, from the day to the table to the hour, down to the cell itself. Days get one by the count rule (over {dayMultiple}×, or empty) or a row-count finding of the scan; spikes of single hours (over {hourMultiple}×) show in their own cell and, zoomed in, around their hour and table. The sliders set both multiples; empty cells and findings are marked at any setting. A finding on one group of rows, such as one carrier, only has the rim: the table's total hides it.{" "}
+            A glowing rim marks a box with a spike or gap inside (by rows: white-hot for a spike, bright blue for a gap): a brighter, wider glow means further from usual, ordinary cells stay dark, and rims nest, from the day to the table to the hour, down to the cell itself. Days get one by the count rule (over {dayMultiple}×, or empty) or a row-count finding of the scan; spikes of single hours (over {hourMultiple}×) show in their own cell and, zoomed in, around their hour and table. The sliders set both multiples; empty cells and findings are marked at any setting. A finding on one group of rows, such as one carrier, only has the rim: the table's total hides it.{" "}
             Hatched tiles behind a dashed line are suspicious dates: rows far outside their table's span, mostly placeholder timestamps such as 1970-01-01. They are not part of the calendar and have no usual, so only their rows are counted. <b>No date</b> is the tile of the rows whose time is empty. Ctrl+scroll or pinch to zoom, scroll or drag to pan, double-click to dive, click a day to read it.
           </p>
         </details>
