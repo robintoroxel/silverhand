@@ -56,6 +56,19 @@ export function ratioValue(n: number, b: number | null): number | null {
   if (calm) return 0;
   return Math.max(-1.3, Math.min(2, Math.log10(Math.max(n, 0.05 * Math.max(b, 1)) / Math.max(b, 1))));
 }
+/** How sure it is that a slot is off at all, 0…1: from 3 to 6 steps of counting noise. The square roots make the steps
+ * even for small counts, where 4 rows with none usual are 3 steps, and 3,000 with 1,000 usual are 46. */
+const SURE: [number, number] = [3, 6];
+function sureness(n: number, b: number): number {
+  const z = 2 * Math.abs(Math.sqrt(n + 0.375) - Math.sqrt(b + 0.375));
+  return Math.max(0, Math.min(1, (z - SURE[0]) / (SURE[1] - SURE[0])));
+}
+/** The ratio a slot is coloured by: pulled towards usual while so few rows may be chance, so that a small table's
+ * stray hours are not as loud as a real spike. What is listed and written about a slot is its plain ratio. */
+const paintValue = (n: number, b: number | null): number | null => {
+  const v = ratioValue(n, b);
+  return v === null || b === null ? v : v * sureness(n, b);
+};
 /** A day or hour far from usual: at least this many times more or fewer rows. */
 const FAR = 5;
 /** A span from a link is kept while it shows at most this many times the weeks a flight to a selection shows (7). */
@@ -293,7 +306,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
         base.map((t): [string, { css: string[]; img: HTMLCanvasElement | null }] => {
           const css = t.n.map((n, k) => {
             if (!loom || k < loom.lo || k > loom.hi) return OUT;
-            const v = mode === "ratio" ? ratioValue(n, t.b[k]) : null;
+            const v = mode === "ratio" ? paintValue(n, t.b[k]) : null;
             const u = Math.sqrt(Math.min(1, n / t.p99));
             return mode === "rows" ? flow(u) : v == null ? flow(u * 0.35) : rgb(countColor(v));
           });
@@ -956,7 +969,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
           <summary>How to read this</summary>
           <p>
             Weeks across, weekdays down, {SL === 24 ? "each day split into its 24 hours" : "one cell per day (the data spans years)"}, in {tz}. The same {SL === 24 ? "hour of the same weekday" : "weekday"} lines up in a row: the scan
-            judges a slot against the median of that slot in the previous {loom?.baseline_weeks ?? 6} weeks (the next ones while history is short). A slot within a quarter of usual, or within counting noise, stays calm.
+            judges a slot against the median of that slot in the previous {loom?.baseline_weeks ?? 6} weeks (the next ones while history is short). A slot within a quarter of usual, or within counting noise, stays calm, and the colour grows with how unlikely chance is: a few stray rows in a small table stay faint.
           </p>
           <p>
             Row-count and duplicate-row findings are outlined in their status colour. A white notch with +1 h or −1 h (click it to hide or show the text) marks a clock change: that {SL === 24 ? "hour is skipped or counted twice" : "day is an hour shorter or longer"}. Tables with findings come first, the worst at the top, then tables with a day, or hours, at least {FAR}× off that the scan did not flag. Once the tests have
