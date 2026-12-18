@@ -56,19 +56,39 @@ export function ratioValue(n: number, b: number | null): number | null {
   if (calm) return 0;
   return Math.max(-1.3, Math.min(2, Math.log10(Math.max(n, 0.05 * Math.max(b, 1)) / Math.max(b, 1))));
 }
-/** How sure it is that a slot is off at all, 0…1: from 3 to 6 steps of counting noise. The square roots make the steps
- * even for small counts, where 4 rows with none usual are 3 steps, and 3,000 with 1,000 usual are 46. */
+/** How sure it is that a slot is off at all, 0…1: from 3 to 6 standard deviations. */
 const SURE: [number, number] = [3, 6];
-function sureness(n: number, b: number): number {
-  const z = 2 * Math.abs(Math.sqrt(n + 0.375) - Math.sqrt(b + 0.375));
-  return Math.max(0, Math.min(1, (z - SURE[0]) / (SURE[1] - SURE[0])));
+/** … and from where a slot that is FAR off is listed: that is past counting noise already, so only its weeks' spread decides */
+const SURE_LISTED = 2;
+/**
+ * By how many standard deviations a count is off its baseline. Counting noise alone is measured on square roots, which
+ * make the steps even for small counts: 4 rows with none usual are 3, 3,000 with 1,000 usual are 46. Where the weeks
+ * the baseline comes from (`ref`) differ by more than that, as while a table starts up, their own spread counts too.
+ */
+function deviations(n: number, b: number, ref: number[]): number {
+  if (n === b || !ref.length) return 0;
+  const noise = 2 * (Math.sqrt(n + 0.375) - Math.sqrt(b + 0.375));
+  const spread = ref.length > 1 ? 1.4826 * median(ref.map((x) => Math.abs(x - b))) : 0;
+  const extra = Math.max(0, spread ** 2 - (b + 1)) / (n - b) ** 2;
+  return 1 / Math.sqrt(1 / noise ** 2 + extra);
 }
-/** The ratio a slot is coloured by: pulled towards usual while so few rows may be chance, so that a small table's
- * stray hours are not as loud as a real spike. What is listed and written about a slot is its plain ratio. */
-const paintValue = (n: number, b: number | null): number | null => {
+/** The weeks a baseline is the median of, as the scan takes them: the same slot in the previous weeks, the next ones
+ * while history is short; none where that can't tell a gap from a table that is starting up. `step`: slots a week; outside [lo, hi] nothing is known. */
+function refWeeks(n: number[], k: number, step: number, lo: number, hi: number, loom: Loom): number[] {
+  const take = (dir: 1 | -1) => Array.from({ length: loom.baseline_weeks }, (_, i) => k + dir * step * (i + 1)).filter((x) => x >= lo && x <= hi).map((x) => n[x]);
+  const past = take(-1);
+  if (past.length >= loom.min_history) return past;
+  const next = take(1);
+  // the table's first weeks: fewer rows than later, and never more until then, is a table starting up, not a gap
+  return next.length && !(n[k] < median(next) && past.every((x) => x < median(next))) ? next : [];
+}
+/** The ratio a slot is coloured by: pulled towards usual while it may be chance, or the slot varies as much by itself.
+ * What is written about a slot is its plain ratio. */
+function paintValue(n: number, b: number | null, ref: () => number[]): number | null {
   const v = ratioValue(n, b);
-  return v === null || b === null ? v : v * sureness(n, b);
-};
+  if (!v || b === null) return v;
+  return v * Math.max(0, Math.min(1, (deviations(n, b, ref()) - SURE[0]) / (SURE[1] - SURE[0])));
+}
 /** A day or hour far from usual: at least this many times more or fewer rows. */
 const FAR = 5;
 /** A span from a link is kept while it shows at most this many times the weeks a flight to a selection shows (7). */
@@ -99,29 +119,27 @@ function oddSlots(t: Loom["tables"][number], loom: Loom): Odd[] {
   const g0 = Math.floor(loom.lo / SL) + 1;
   const g1 = Math.floor(loom.hi / SL) - 1;
   const out: Odd[] = [];
-  const far = (g: number, h: number | null, n: number, b: number | null): Odd | null => {
+  const far = (g: number, h: number | null, n: number, b: number | null, ref: () => number[]): Odd | null => {
     const v = ratioValue(n, b);
-    return b != null && v != null && Math.abs(v) >= Math.log10(FAR) ? { g, h, n, b, v } : null;
+    return b != null && v != null && Math.abs(v) >= Math.log10(FAR) && deviations(n, b, ref()) >= SURE_LISTED ? { g, h, n, b, v } : null;
   };
+  const hourRef = (k: number) => () => refWeeks(t.n, k, 7 * SL, loom.lo, loom.hi, loom);
   const worst = (a: Odd, b: Odd) => (Math.abs(b.v) > Math.abs(a.v) ? b : a);
   if (SL === 1 || t.scan_grain === "hour") {
     for (let k = g0 * SL; k < (g1 + 1) * SL; k++) {
-      const o = far(Math.floor(k / SL), SL === 1 ? null : k % SL, t.n[k], t.b[k]);
+      const o = far(Math.floor(k / SL), SL === 1 ? null : k % SL, t.n[k], t.b[k], hourRef(k));
       if (o) out.push(o);
     }
   } else {
     // the scan's baseline, over days: the same weekday in the previous weeks, the next ones while history is short
     const days = Array.from({ length: g1 + 1 }, (_, g) => (g < g0 ? 0 : t.n.slice(g * SL, g * SL + SL).reduce((a, b) => a + b, 0)));
-    const near = (g: number, dir: 1 | -1) => Array.from({ length: loom.baseline_weeks }, (_, i) => g + dir * 7 * (i + 1)).filter((x) => x >= g0 && x <= g1).map((x) => days[x]);
     for (let g = g0; g <= g1; g++) {
-      const past = near(g, -1);
-      const next = near(g, 1);
-      const from = past.length >= loom.min_history || !next.length ? past : next;
-      const day = far(g, null, days[g], from.length ? median(from) : null);
+      const ref = refWeeks(days, g, 7, g0, g1, loom);
+      const day = far(g, null, days[g], ref.length ? median(ref) : null, () => ref);
       let run: Odd[] = [];
       let longest: Odd[] = [];
       for (let h = 0; h < SL; h++) {
-        const o = far(g, h, t.n[g * SL + h], t.b[g * SL + h]);
+        const o = far(g, h, t.n[g * SL + h], t.b[g * SL + h], hourRef(g * SL + h));
         run = o ? [...run, o] : [];
         if (run.length > longest.length) longest = run;
       }
@@ -306,7 +324,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
         base.map((t): [string, { css: string[]; img: HTMLCanvasElement | null }] => {
           const css = t.n.map((n, k) => {
             if (!loom || k < loom.lo || k > loom.hi) return OUT;
-            const v = mode === "ratio" ? paintValue(n, t.b[k]) : null;
+            const v = mode === "ratio" ? paintValue(n, t.b[k], () => refWeeks(t.n, k, 7 * SL, loom.lo, loom.hi, loom)) : null;
             const u = Math.sqrt(Math.min(1, n / t.p99));
             return mode === "rows" ? flow(u) : v == null ? flow(u * 0.35) : rgb(countColor(v));
           });
@@ -969,7 +987,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
           <summary>How to read this</summary>
           <p>
             Weeks across, weekdays down, {SL === 24 ? "each day split into its 24 hours" : "one cell per day (the data spans years)"}, in {tz}. The same {SL === 24 ? "hour of the same weekday" : "weekday"} lines up in a row: the scan
-            judges a slot against the median of that slot in the previous {loom?.baseline_weeks ?? 6} weeks (the next ones while history is short). A slot within a quarter of usual, or within counting noise, stays calm, and the colour grows with how unlikely chance is: a few stray rows in a small table stay faint.
+            judges a slot against the median of that slot in the previous {loom?.baseline_weeks ?? 6} weeks (the next ones while history is short). A slot within a quarter of usual, or within counting noise, stays calm, and the colour grows with how sure the difference is: a few stray rows in a small table stay faint, and so does a slot whose own earlier weeks differ as much, as while a table starts up.
           </p>
           <p>
             Row-count and duplicate-row findings are outlined in their status colour. A white notch with +1 h or −1 h (click it to hide or show the text) marks a clock change: that {SL === 24 ? "hour is skipped or counted twice" : "day is an hour shorter or longer"}. Tables with findings come first, the worst at the top, then tables with a day, or hours, at least {FAR}× off that the scan did not flag. Once the tests have
