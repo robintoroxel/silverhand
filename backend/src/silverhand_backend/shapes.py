@@ -22,6 +22,7 @@ import re
 
 import pandas as pd
 
+from . import values
 from .store import ColumnInfo, Store, TableInfo, q
 
 USUAL_SHARE = 0.05
@@ -30,6 +31,8 @@ FIXED_COVER = 0.99  # top FIXED_TOP exact shapes cover this share: keep digit co
 FIXED_TOP = 3
 MAX_SHAPES = 40  # per column on the page; the rest are folded into OTHER
 OTHER = "(other rare shapes)"
+ABOVE = "above the usual range"  # numbers in a usual shape, far outside the column's range
+BELOW = "below the usual range"
 
 
 def shape_sql(expr: str, exact: bool) -> str:
@@ -202,58 +205,117 @@ def _ms(local: pd.DatetimeIndex, tz: str) -> list[float]:
     return (local.tz_localize(tz, ambiguous=False, nonexistent="shift_forward").tz_convert("UTC").as_unit("ms").asi8.astype(float)).tolist()
 
 
+def _extremes(store: Store, t: TableInfo, c: ColumnInfo, rule: Rule, r: values.Range, g: values.Grid) -> pd.DataFrame:
+    """The numbers beyond the column's usual range that have a usual shape, so that no shape shows them: i, s, side, n, ex."""
+    v, text = f"CAST({q(c.name)} AS DOUBLE)", f"CAST({q(c.name)} AS VARCHAR)"
+    df = store.df(
+        f"SELECT b, s, up, count(*) n, CASE WHEN up THEN arg_max(ex, v) ELSE arg_min(ex, v) END ex FROM ("
+        f"SELECT {g.sql} b, {rule.sql(q(c.name))} s, {v} > {r.hi!r} up, {v} v, {text} ex "
+        f"FROM {q(t.name)} WHERE isfinite({v}) AND ({v} < {r.lo!r} OR {v} > {r.hi!r})) GROUP BY 1, 2, 3"
+    )
+    df["i"] = g.index(df["b"])
+    return df[(df["i"] >= 0) & df["s"].isin(rule.usual)]
+
+
 def profile(store: Store, tz: str) -> dict[str, Any]:
-    """Shapes per period for every shape column of every table, on one period grid."""
+    """Every column of every table on one period grid: its shapes (text, numbers, booleans), and what else fits its type."""
     if not store.tables:
         return {"grain": "day", "tz": tz, "starts": [], "ends": [], "labels": [], "columns": []}
     grain = page_grain(store)
     loc = periods(store, tz, grain)
     step = {"day": pd.DateOffset(days=1), "week": pd.DateOffset(days=7), "month": pd.DateOffset(months=1)}[grain]
     starts, ends = _ms(loc, tz), _ms(loc + step, tz)
-    bin_sql = f"date_trunc('{grain}', timezone('{tz}', to_timestamp(_x / 1000)))"
+    g = values.Grid(f"date_trunc('{grain}', timezone('{tz}', to_timestamp(_x / 1000)))", loc)
     out = []
     for name in sorted(store.tables, key=lambda n: store.tables[n].order):
         t = store.table(name)
-        tot = store.df(f"SELECT {bin_sql} b, count(*) n FROM {q(name)} GROUP BY 1")
-        tix = loc.get_indexer(pd.DatetimeIndex(tot["b"]))
+        tot = store.df(f"SELECT {g.sql} b, count(*) n FROM {q(name)} GROUP BY 1")
         rows = [0] * len(loc)
-        for i, n in zip(tix, tot["n"]):
+        for i, n in zip(g.index(tot["b"]), tot["n"]):
             if i >= 0:
                 rows[i] = int(n)
-        for c in columns(t):
-            rule = learn(store, t, c, tz)
-            df = daily(store, t, c, tz).copy()
-            df["s"] = df["s"].map(rule.of)
-            dd = pd.DatetimeIndex(df["d"])
-            if grain == "week":
-                dd = dd - pd.to_timedelta(dd.dayofweek, unit="D")
-            elif grain == "month":
-                dd = dd.to_period("M").to_timestamp()
-            df["i"] = loc.get_indexer(dd)
-            df = df[df["i"] >= 0]
-            keep = list(rule.shares)[:MAX_SHAPES]
-            df.loc[~df["s"].isin(keep), "s"] = OTHER
-            shapes = []
-            for s, d in df.groupby("s", sort=False):
-                d = d.groupby("i", as_index=False).agg(n=("n", "sum"), ex=("ex", "first")).sort_values("i")
-                shapes.append({
-                    "shape": s,
-                    "usual": s in rule.usual,
-                    "share": round(sum(rule.shares.get(k, 0.0) for k in rule.shares if (k == s or (s == OTHER and k not in keep))), 6),
-                    "count": int(d["n"].sum()),
-                    "first": int(d["i"].iloc[0]),
-                    "last": int(d["i"].iloc[-1]),
-                    "example": str(d["ex"].iloc[0]),
-                    "cells": [[int(i), int(n), str(e)] for i, n, e in zip(d["i"], d["n"], d["ex"])],
-                })
-            shapes.sort(key=lambda x: -x["count"])
-            out.append({
-                "table": name, "column": c.name, "kind": c.kind,
-                "digits": "exact" if rule.exact else "runs",
-                "usual": rule.usual, "rows": rows, "shapes": shapes,
-                "placeholders": placeholders(store, t, c, rule, sum(s["count"] for s in shapes), bin_sql, loc),
-            })
+        filled = values.filled(store, t, g)
+        exprs = {c.name: e for c in t.columns if c.role != "id" and (e := values.time_expr(store, t, c))}
+        stamps = sorted((c for c in t.columns if c.kind == "timestamp" and c.name in exprs), key=lambda c: c.role != "x")
+        shaped = {c.name for c in columns(t)}
+        for c in t.columns:
+            nonnull, distinct = filled[c.name]
+            col: dict[str, Any] = {
+                "table": name, "column": c.name, "kind": c.kind, "role": c.role, "digits": "runs", "usual": [], "rows": rows,
+                "nonnull": nonnull, "distinct": distinct, "distinct_exact": t.rows <= values.EXACT_DISTINCT_ROWS, "shapes": [], "placeholders": [], "bands": None, "times": None,
+            }
+            if c.name in shaped:
+                col.update(_shapes(store, t, c, tz, grain, g))
+            elif c.kind == "boolean" and c.role == "value":
+                col.update(_flags(store, t, c, g))
+            if c.name in exprs:
+                # each pair of timestamps once: to the ones before it, the time axis first
+                before = [o for o in stamps if o.name != c.name and (c not in stamps or stamps.index(o) < stamps.index(c))]
+                col["times"] = values.times(store, t, c, exprs[c.name], [(o.name, exprs[o.name]) for o in before], g, grain, tz)
+            out.append(col)
     return {
-        "grain": grain, "tz": tz, "usual_share": USUAL_SHARE,
+        "grain": grain, "tz": tz, "usual_share": USUAL_SHARE, "precisions": values.PRECISIONS,
         "starts": starts, "ends": ends, "labels": [d.strftime("%Y-%m-%d") for d in loc], "columns": out,
     }
+
+
+def _flags(store: Store, t: TableInfo, c: ColumnInfo, g: values.Grid) -> dict[str, Any]:
+    """A boolean's two values, as if they were shapes."""
+    cq = q(c.name)
+    df = store.df(f"SELECT {g.sql} i, CAST({cq} AS VARCHAR) s, count(*) n, any_value(CAST({cq} AS VARCHAR)) ex FROM {q(t.name)} WHERE {cq} IS NOT NULL GROUP BY 1, 2")
+    df["i"] = g.index(df["i"])
+    df = df[df["i"] >= 0]
+    by = df.groupby("s")["n"].sum().sort_values(ascending=False)
+    usual = [str(s) for s in by.index]
+    return {"usual": usual, "shapes": _entries(df, usual, {s: float(n) / max(float(by.sum()), 1) for s, n in by.items()})}
+
+
+def _entries(df: pd.DataFrame, usual: list[str], shares: dict[str, float]) -> list[dict[str, Any]]:
+    """The shapes of i, s, n, ex, the most common first."""
+    out = []
+    for s, d in df.groupby("s", sort=False):
+        d = d.groupby("i", as_index=False).agg(n=("n", "sum"), ex=("ex", "first")).sort_values("i")
+        out.append({
+            "shape": s,
+            "usual": s in usual,
+            "share": round(shares[s], 6),
+            "count": int(d["n"].sum()),
+            "first": int(d["i"].iloc[0]),
+            "last": int(d["i"].iloc[-1]),
+            "example": str(d["ex"].iloc[0]),
+            "cells": [[int(i), int(n), str(e)] for i, n, e in zip(d["i"], d["n"], d["ex"])],
+        })
+    return sorted(out, key=lambda x: -x["count"])
+
+
+def _shapes(store: Store, t: TableInfo, c: ColumnInfo, tz: str, grain: str, g: values.Grid) -> dict[str, Any]:
+    """The shapes of a text or number column; for numbers also the bands, with extreme values split off their shape."""
+    rule = learn(store, t, c, tz)
+    df = daily(store, t, c, tz).copy()
+    df["s"] = df["s"].map(rule.of)
+    dd = pd.DatetimeIndex(df["d"])
+    if grain == "week":
+        dd = dd - pd.to_timedelta(dd.dayofweek, unit="D")
+    elif grain == "month":
+        dd = dd.to_period("M").to_timestamp()
+    df["i"] = g.loc.get_indexer(dd)
+    df = df.loc[df["i"] >= 0, ["i", "s", "n", "ex"]]
+    keep = list(rule.shares)[:MAX_SHAPES]
+    df.loc[~df["s"].isin(keep), "s"] = OTHER
+    shares = {s: rule.shares[s] for s in keep}
+    shares[OTHER] = sum(v for s, v in rule.shares.items() if s not in shares)
+    bands = None
+    if c.kind == "numeric" and (r := values.usual_range(store, t, f"CAST({q(c.name)} AS DOUBLE)", g, c.log)):
+        bands = values.bands(store, t, f"CAST({q(c.name)} AS DOUBLE)", g, r)
+        far = _extremes(store, t, c, rule, r, g)
+        if len(far):
+            df = df.groupby(["i", "s"], as_index=False, sort=False).agg(n=("n", "sum"), ex=("ex", "first"))
+            df = df.merge(far.groupby(["i", "s"], as_index=False)["n"].sum(), on=["i", "s"], how="left", suffixes=("", "_far"))
+            df["n"] -= df.pop("n_far").fillna(0).astype("int64")
+            df = pd.concat([df[df["n"] > 0], far.assign(s=far["up"].map({True: ABOVE, False: BELOW}))[["i", "s", "n", "ex"]]], ignore_index=True)
+            all_n = max(int(df["n"].sum()), 1)
+            for s in (ABOVE, BELOW):
+                shares[s] = int(df.loc[df["s"] == s, "n"].sum()) / all_n
+    total = int(df["n"].sum())
+    return {"digits": "exact" if rule.exact else "runs", "usual": rule.usual, "shapes": _entries(df, rule.usual, shares), "bands": bands,
+            "placeholders": placeholders(store, t, c, rule, total, g.sql, g.loc)}

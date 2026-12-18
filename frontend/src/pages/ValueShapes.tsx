@@ -1,5 +1,5 @@
-// Value Shapes: every value of a column reduced to its shape (A capitals, a lower case, 9 digits), one river per
-// column, one stacked bar per period (day, week or month, from the data's span). The river shows true shares and
+// Value Shapes: every column over time, drawn as fits its type (strips of numbers and timestamps: valueStrips.ts).
+// Text: each value reduced to its shape (A capitals, a lower case, 9 digits), one river per column, one stacked bar per period (day, week or month, from the data's span). The river shows true shares and
 // stays quiet: usual shapes in dark slate, nulls as darker gaps on top. Rare shapes have a lane of their own above
 // it, in hot colours (one hue per shape) and on a log scale, so a single value shows too. Click a bar to read that period,
 // see the scan's format-shape findings on it, and propose an anomaly.
@@ -14,6 +14,7 @@ import { countsHash, dayOf, findingHash, fitsShapes, navigate, shapesHash, type 
 import { fmtWin, SelectionPanel, selPredicate } from "../shared/SelectionPanel";
 import { brief, fmtNum, fmtPct, isoNoZ, longDecimals, shapeName } from "../format";
 import { fmtDay } from "./time";
+import { COARSE, drawStrip, layStrips, readStrip, repeatsAt, scaleOf, type Strip } from "./valueStrips";
 
 const LW = 200; // label column, px
 const AXIS = 16; // the dates along the top, px
@@ -28,10 +29,20 @@ const SPAN_KEEP = 2.5;
 interface Size {
   lane: number;
   river: number;
+  /** what is under them: numbers, timestamps, nulls, distinct values */
+  strips: Strip[];
   h: number;
 }
-const SMALL: Size = { lane: 20, river: 36, h: 56 }; // usual shapes only
-const BIG: Size = { lane: 48, river: 44, h: 92 }; // has a rare shape or a finding
+const SMALL = { lane: 20, river: 36 }; // usual shapes only
+const BIG = { lane: 48, river: 44 }; // has a rare shape or a finding
+const NAME_H = 34; // the name and what is under it, where a column has neither lane nor river
+function sizeOf(col: Col, loud: boolean): Size {
+  const s = loud ? BIG : SMALL;
+  const lane = col.c.shapes.length ? s.lane : 0;
+  const river = col.c.shapes.length && !col.c.bands ? s.river : 0; // a number's shapes are in its lane and its panel
+  const { strips, h } = layStrips(col.c, lane + river);
+  return { lane, river, strips, h: Math.max(h, NAME_H) };
+}
 const RG = 10; // gap above a column (finding ticks live here)
 const FH = 22; // the line that stands for a table's quiet columns
 const RARE_W = 3; // px a rare bar is wide at least
@@ -52,6 +63,9 @@ interface Col {
   quiet: string[]; // the same, with the usual shapes stepped back
   rareAt: Float64Array; // values in a rare shape, per period
   rare: boolean; // has a rare shape anywhere
+  /** everything odd per period: rare shapes, numbers and lags far outside their usual range, repeated ids */
+  oddAt: Float64Array;
+  odd: boolean;
   order: number[]; // drawing order: usual by size, then rare
   hold: ReadonlySet<string>; // values that are likely placeholders
   holdAt: Set<number>; // the periods with one
@@ -65,8 +79,7 @@ function prepCols(p: ShapeProfile): Col[] {
       for (const [i, k] of s.cells) a[i] = k;
       return a;
     });
-    const nonnull = new Float64Array(n);
-    counts.forEach((a) => a.forEach((v, i) => (nonnull[i] += v)));
+    const nonnull = Float64Array.from(c.nonnull);
     let u = 0;
     let r = 0;
     const color = c.shapes.map((s) => (s.usual ? SLATE[u++ % SLATE.length] : HOT[r++ % HOT.length]));
@@ -74,11 +87,14 @@ function prepCols(p: ShapeProfile): Col[] {
     const quiet = c.shapes.map((s, i) => (s.usual ? QUIET[u++ % QUIET.length] : color[i]));
     const rareAt = new Float64Array(n);
     c.shapes.forEach((s, j) => s.usual || counts[j].forEach((k, i) => (rareAt[i] += k)));
+    const oddAt = rareAt.slice();
+    for (const l of c.times?.lags ?? []) for (const [i, k] of [...l.below, ...l.above]) oddAt[i] += k;
+    for (const [i, k] of repeatsAt(c)) oddAt[i] += k;
     const idx = c.shapes.map((_, i) => i);
     const order = [...idx.filter((i) => c.shapes[i].usual), ...idx.filter((i) => !c.shapes[i].usual)];
     const hold = new Set(c.placeholders.map((p) => p.value));
     const holdAt = new Set(c.placeholders.flatMap((p) => p.cells.map(([i]) => i)));
-    return { c, id: `${c.table}.${c.column}`, counts, nonnull, color, quiet, rareAt, rare: c.shapes.some((s) => !s.usual), order, hold, holdAt };
+    return { c, id: `${c.table}.${c.column}`, counts, nonnull, color, quiet, rareAt, rare: c.shapes.some((s) => !s.usual), oddAt, odd: oddAt.some((k) => k > 0), order, hold, holdAt };
   });
 }
 
@@ -93,14 +109,14 @@ function written(v: string): string {
 /** A placeholder as written: quoted where nothing of it would show. */
 const holdText = (v: string) => (v.trim() === "" ? "empty text" : written(v));
 
-/** The line of a table's quiet columns (no rare shape, placeholder or finding): `cols` are the ones it stands for. */
+/** The line of a table's quiet columns (ids, flags and text with nothing odd): `cols` are the ones it stands for. */
 type Fold = { kind: "fold"; table: string; cols: Col[]; open: boolean; y: number };
 type Row = { kind: "table"; table: string; y: number } | Fold | { kind: "col"; col: Col; size: Size; y: number };
 
 /** What a fold line says. Nulls are named: they are gaps in a river, and folding must not hide them. */
 function foldText(r: Fold): string {
   const nulls = r.cols.filter((c) => c.c.rows.some((n, i) => n > c.nonnull[i])).map((c) => c.c.column);
-  const what = `${r.open ? "▾" : "▸"} ${r.cols.length} ${r.cols.length === 1 ? "column" : "columns"} with usual shapes only`;
+  const what = `${r.open ? "▾" : "▸"} ${r.cols.length} ${r.cols.length === 1 ? "column" : "columns"} with nothing odd`;
   return `${what}${nulls.length ? ` (some nulls in ${nulls.join(", ")})` : ""}${r.open ? "" : `: ${r.cols.map((c) => c.c.column).join(", ")}`}`;
 }
 
@@ -141,7 +157,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
   const size = useSize(wrap);
   const cv = useRef<HTMLCanvasElement>(null);
   const [view, setView] = useState<{ x0: number; x1: number; y: number } | null>(null);
-  const [hover, setHover] = useState<{ col: Col; i: number; x: number; y: number } | null>(null);
+  const [hover, setHover] = useState<{ col: Col; i: number; strip: Strip | null; f: number; x: number; y: number } | null>(null);
   const [bright, setBright] = useState(false);
   const [onlyRare, setOnlyRare] = useState(() => localStorage.getItem("sh.shapes.onlyRare") === "1");
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set()); // tables whose quiet columns are shown
@@ -169,7 +185,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     const out: Row[] = [];
     let y = AXIS;
     const add = (col: Col) => {
-      const size = col.rare || col.hold.size || flagged.has(col.id) ? BIG : SMALL;
+      const size = sizeOf(col, col.rare || col.hold.size > 0 || flagged.has(col.id));
       out.push({ kind: "col", col, size, y: y + RG });
       y += RG + size.h;
     };
@@ -177,7 +193,8 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
       const open = !onlyRare && opened.has(name);
       const all = cols.filter((c) => c.c.table === name);
       // the selected column is never folded away; in an open group it keeps its place
-      const loud = all.filter((c) => c.rare || c.hold.size > 0 || flagged.has(c.id) || (!open && c.id === `${table}.${column}`));
+      const isOdd = (c: Col) => c.odd || c.hold.size > 0 || flagged.has(c.id);
+      const loud = all.filter((c) => isOdd(c) || (!onlyRare && (c.c.bands || c.c.times)) || (!open && c.id === `${table}.${column}`));
       const quiet = all.filter((c) => !loud.includes(c));
       if (onlyRare && !loud.length) continue;
       out.push({ kind: "table", table: name, y });
@@ -203,7 +220,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
   const tableDay = !sel && table && dayAt >= 0 && cols.some((c) => c.c.table === table) ? { table, i: dayAt } : null;
   /** A span of every table, carried from another page: a window and its first day, no table. */
   const allSpan = !table && dayAt >= 0 && !!winPeriods;
-  /** each table's rows and rare shapes in that span, the most rare shapes first */
+  /** each table's rows and odd values in that span, the most odd values first */
   const spanTables = useMemo(() => {
     if (!allSpan || !winPeriods) return [];
     const [a, b] = winPeriods;
@@ -215,7 +232,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
         for (let i = a; i <= b; i++) r.rows += c.c.rows[i] ?? 0;
         by.set(c.c.table, r);
       }
-      for (let i = a; i <= b; i++) r.rare += c.rareAt[i] ?? 0;
+      for (let i = a; i <= b; i++) r.rare += c.oddAt[i] ?? 0;
     }
     return [...by.values()].sort((x, y) => y.rare - x.rare || y.rows - x.rows);
   }, [allSpan, winPeriods?.[0], winPeriods?.[1], cols]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -303,7 +320,8 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
    * The rare shapes of a column: a bar per period, as high as the log of their number, split among the shapes.
    * The biggest one in view has its value written beside it, or on the river where the lane is taken.
    */
-  const drawLane = (ctx: CanvasRenderingContext2D, col: Col, { lane: LH, river: RH }: Size, y: number, i0: number, i1: number, bw: number, gap: number) => {
+  const drawLane = (ctx: CanvasRenderingContext2D, col: Col, { lane: LH, river }: Size, y: number, i0: number, i1: number, bw: number, gap: number) => {
+    const RH = river || 36; // a number has bands under its lane
     const base = y + LH - 3; // clear of the river
     ctx.fillStyle = "rgba(255,255,255,0.1)";
     ctx.fillRect(LW, base, plotW, 1);
@@ -414,29 +432,45 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
         continue;
       }
       const col = r.col;
-      const { lane: LH, river: RH, h: CH } = r.size;
+      const { lane: LH, river: RH, strips, h: CH } = r.size;
+      const mid = Math.max(16, (LH + RH) / 2); // the name stands beside the lane and river, or at the top
       const isSel = sel?.col === col;
       ctx.fillStyle = isSel ? "#ffffff" : "#b5bcc7";
       ctx.font = `${isSel ? 600 : 400} 14px system-ui, sans-serif`;
       ctx.textAlign = "left";
       const up = col.hold.size ? 9 : 0; // room for a third line
-      ctx.fillText(col.c.column, 16, y + CH / 2 - 8 - up);
+      const nameW = LW - 20;
+      ctx.fillText(cutText(ctx, col.c.column, nameW), 16, y + mid - 8 - up);
       ctx.fillStyle = "#6c7480";
       ctx.font = "11px system-ui, sans-serif";
-      ctx.fillText(`${col.c.shapes.length} shapes · ${col.c.usual.length} usual${col.c.digits === "exact" ? " · fixed digits" : ""}`, 16, y + CH / 2 + 9 - up);
+      ctx.fillText(cutText(ctx, aboutCol(col.c), strips.length && !(LH + RH) ? 96 : nameW), 16, y + mid + 9 - up);
       if (up) {
-        const w = drawChip(ctx, 16, y + CH / 2 + 20);
+        const w = drawChip(ctx, 16, y + mid + 20);
         ctx.fillStyle = HOLD;
         ctx.font = "600 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-        ctx.fillText(cutText(ctx, col.c.placeholders.map((p) => holdText(p.value)).join(", "), LW - 16 - w - 12), 16 + w + 6, y + CH / 2 + 20.5);
+        ctx.fillText(cutText(ctx, col.c.placeholders.map((p) => holdText(p.value)).join(", "), LW - 16 - w - 12), 16 + w + 6, y + mid + 20.5);
+      }
+      // each strip's name, and the ends of its scale where it is tall enough for them
+      for (const s of strips) {
+        ctx.textAlign = "right";
+        ctx.font = "10px system-ui, sans-serif";
+        ctx.fillStyle = "#8a919c";
+        const ends = scaleOf(col.c, s);
+        ctx.fillText(cutText(ctx, s.name, LW - 108), LW - 6, y + s.y + s.h / 2 + 0.5);
+        if (ends) {
+          ctx.fillStyle = "#5f6773";
+          ctx.fillText(ends[0], LW - 6, y + s.y + 5);
+          ctx.fillText(ends[1], LW - 6, y + s.y + s.h - 5);
+        }
       }
       inPlot(() => {
-        for (let i = i0; i < i1; i++) {
+        for (const s of strips) drawStrip(ctx, col.c, s, y, { x: xOf, i0, i1, w: Math.max(1, bw - gap), left: LW, width: plotW });
+        for (let i = i0; RH && i < i1; i++) {
           const tot = col.c.rows[i];
           if (!tot) continue;
           const x = xOf(i);
           const w = Math.max(1, bw - gap);
-          let yy = y + CH;
+          let yy = y + LH + RH;
           for (const s of col.order) {
             const k = col.counts[s][i];
             if (!k) continue;
@@ -452,7 +486,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
         }
         // periods with a likely placeholder: a light cap on the river
         ctx.fillStyle = HOLD;
-        for (const i of col.holdAt) if (i >= i0 && i < i1) ctx.fillRect(xOf(i), y + LH - 2, Math.max(3, bw - gap), 4);
+        for (const i of col.holdAt) if (LH && i >= i0 && i < i1) ctx.fillRect(xOf(i), y + LH - 2, Math.max(3, bw - gap), 4);
         if (col.rare) drawLane(ctx, col, r.size, y, i0, i1, bw, gap);
         // findings: a bar above the river over the finding's periods, in its status colour
         for (const m of marksOf(col)) {
@@ -505,13 +539,14 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
   });
 
   // ---------------------------------------------------------------- interaction
-  const hit = (px: number, py: number): { col: Col; i: number } | null => {
+  const hit = (px: number, py: number): { col: Col; i: number; strip: Strip | null; f: number } | null => {
     if (!view || !prof || px < LW) return null;
     const y = py + view.y;
     const r = rows.list.find((x) => x.kind === "col" && y >= x.y - RG && y < x.y + x.size.h);
     if (!r || r.kind !== "col") return null;
     const i = Math.floor(iOf(px));
-    return i >= 0 && i < n ? { col: r.col, i } : null;
+    const strip = r.size.strips.find((s) => y >= r.y + s.y && y < r.y + s.y + s.h) ?? null;
+    return i >= 0 && i < n ? { col: r.col, i, strip, f: strip ? (y - r.y - strip.y) / strip.h : 0 } : null;
   };
   const foldAt = (py: number): Fold | null => {
     if (!view) return null;
@@ -651,7 +686,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
     setProposal({
       table: t.name,
       predicate: { table: t.name, time: { column: t.x, start: isoNoZ(prof.starts[selI]), end: isoNoZ(prof.ends[selI]) } },
-      title: rare.length ? `${t.name}.${sel.col.c.column}: ${fmtNum(nRare)} values in an unusual shape (${rare.map((x) => shapeName(x.s.shape)).slice(0, 3).join("; ")}) on ${when}` : `${t.name}.${sel.col.c.column} on ${when}`,
+      title: rare.length ? `${t.name}.${sel.col.c.column}: ${fmtNum(nRare)} odd values (${rare.map((x) => shapeName(x.s.shape)).slice(0, 3).join("; ")}) on ${when}` : `${t.name}.${sel.col.c.column} on ${when}`,
       columns: [sel.col.c.column],
       snapshot: {
         source: "value-shapes",
@@ -686,26 +721,48 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
             }}
           />
         ) : null}
-        {!prof ? <div className="canvas-note">Reading the shape of every value…</div> : null}
-        {hover && prof ? <ShapeTip col={hover.col} i={hover.i} x={hover.x} y={hover.y} w={size.w} prof={prof} shapesAt={shapesAt} /> : null}
+        {!prof ? <div className="canvas-note">Reading every value…</div> : null}
+        {hover && prof ? <ShapeTip col={hover.col} i={hover.i} strip={hover.strip} f={hover.f} x={hover.x} y={hover.y} w={size.w} prof={prof} shapesAt={shapesAt} /> : null}
       </div>
       <aside className="side">
         <div className="side-row">
           <label className="check" title="Draw the usual shapes in lighter tones, to tell them apart">
             <input type="checkbox" checked={bright} onChange={(e) => setBright(e.target.checked)} /> bright rivers
           </label>
-          <label className="check" title="Hide columns that never had a rare shape or a finding, and the lines they are folded into">
-            <input type="checkbox" checked={onlyRare} onChange={(e) => setOnlyRare(e.target.checked)} /> only columns with rare shapes
+          <label className="check" title="Hide columns that never had a rare shape, a value far outside their range, repeated ids or a finding">
+            <input type="checkbox" checked={onlyRare} onChange={(e) => setOnlyRare(e.target.checked)} /> only columns with something odd
           </label>
         </div>
         <p className="muted small">
-          Each value is reduced to its shape: <b>A</b> for a run of capitals, <b>a</b> for lower case, <b>9</b> for digits (each run of digits is one 9, unless the column has a fixed layout).
-          One bar per {prof?.grain ?? "day"}
-          {prof ? ` (decided from the data's span)` : ""}. Usual shapes (≥ {fmtPct(prof?.usual_share ?? 0.05)} of the column's values, or seen on at least half of its days) in{" "}
-          <span className="dot" style={{ background: (bright ? SLATE : QUIET)[0] }} /> slate, rare ones in hot colours <span className="dot" style={{ background: HOT[0] }} />
-          <span className="dot" style={{ background: HOT[1] }} />, nulls as dark gaps. Rare shapes also have the lane above their river, on a log scale shared by all columns: a single value shows, and 10× as many is a fixed step higher. The biggest one in view has an example beside it, with how many there were. A bar above a lane marks a scan finding on format shapes, in its status colour. Columns without a rare shape, placeholder or finding are folded into one line per table: click it to show them. <span className="hold-chip">placeholder?</span> names values that probably stand for a missing one (-999999, N/A, 1900-01-01), with a light cap on the periods that have them: numbers of nines outside the column's usual range, rare words and default dates. Scroll for more columns, Ctrl+scroll or pinch to zoom time,
-          drag to pan, click a bar to read it.
+          Every column over time, one bar per {prof?.grain ?? "day"}. Hover to read it, click to select it. Scroll for more columns, Ctrl+scroll or pinch to zoom time, drag to pan.
         </p>
+        <details className="muted small">
+          <summary>How to read it</summary>
+          <p>
+            <b>Text</b> is reduced to its shape: <b>A</b> for a run of capitals, <b>a</b> for lower case, <b>9</b> for digits. Usual shapes (≥ {fmtPct(prof?.usual_share ?? 0.05)} of the values, or seen on at least half of the days) are{" "}
+            <span className="dot" style={{ background: (bright ? SLATE : QUIET)[0] }} /> slate, nulls dark gaps. Rare shapes stand in the lane above in hot colours <span className="dot" style={{ background: HOT[0] }} />
+            <span className="dot" style={{ background: HOT[1] }} />, on a log scale shared by all columns, the biggest one with an example.
+          </p>
+          <p>
+            <b>Numbers</b>: the median as a light line, the middle 50 % and 90 % of the values as bands. Values far outside the column's usual range, and numbers in a rare shape, stand in the lane above.
+          </p>
+          <p>
+            <b>Times</b>: the hour of day ({tz}) and the day of the month, brighter where more values fall; the precision, brighter the less is known (
+            {(prof?.precisions ?? []).map((name, k) => (
+              <span key={name}>
+                {k ? ", " : ""}
+                <span className="dot" style={{ background: COARSE[k] }} /> {name}
+              </span>
+            ))}
+            ); and the time since the table's other timestamps, with red ticks for values far outside its usual range.
+          </p>
+          <p>
+            <b>Every column</b>: nulls, and distinct values. For ids that is the share that is distinct: red where values repeat that usually don't.
+          </p>
+          <p>
+            <span className="hold-chip">placeholder?</span> names values that probably stand for a missing one (-999999, N/A, 1900-01-01), with a light cap on the periods that have them. A bar above a column marks a scan finding on format shapes. Ids, flags and text with nothing odd are folded into one line per table: click it to show them.
+          </p>
+        </details>
         {sel && prof ? (
           <section className="side-sel">
             <h3>
@@ -716,6 +773,8 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
                 <p>
                   <b>{prof.grain === "day" ? fmtDay(prof.labels[selI]) : `${prof.grain} of ${prof.labels[selI]}`}</b> · {fmtNum(sel.col.c.rows[selI])} rows, {fmtNum(sel.col.c.rows[selI] - sel.col.nonnull[selI])} null
                 </p>
+                <Facts col={sel.col} i={selI} prof={prof} />
+                {sel.col.c.shapes.length ? (
                 <table className="grid small">
                   <thead>
                     <tr>
@@ -744,6 +803,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
                     ))}
                   </tbody>
                 </table>
+                ) : null}
                 <button className="primary" onClick={propose}>
                   Propose anomaly…
                 </button>
@@ -792,6 +852,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
                 </table>
               </>
             ) : null}
+            {sel.col.c.shapes.length ? (
             <details>
               <summary className="small">Shape inventory ({sel.col.c.shapes.length})</summary>
               <table className="grid small">
@@ -826,6 +887,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
                 </tbody>
               </table>
             </details>
+            ) : null}
             <FindingList
               title="Format-shape findings on this column"
               marks={marksOf(sel.col)}
@@ -849,13 +911,13 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
         ) : allSpan && win ? (
           <section className="side-sel">
             <h3>{fmtWin(win, tz)}</h3>
-            <p className="muted small">Every table in this span, the most rare shapes first. Pick a table to read it.</p>
+            <p className="muted small">Every table in this span, the most odd values first. Pick a table to read it.</p>
             <table className="grid small">
               <thead>
                 <tr>
                   <th>table</th>
                   <th className="num">rows</th>
-                  <th className="num">rare shapes</th>
+                  <th className="num">odd values</th>
                 </tr>
               </thead>
               <tbody>
@@ -904,25 +966,51 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
   );
 }
 
-/** Index of the period containing ms (the last period starting at or before it). */
+/** The line under a column's name. */
+function aboutCol(c: ShapeColumn): string {
+  if (c.role === "x") return "time axis";
+  if (c.role === "id") return "id";
+  if (c.bands) return `number${c.bands.log ? " · log scale" : ""}`;
+  if (c.kind === "boolean") return "flag";
+  if (c.kind === "timestamp") return c.times?.day_only ? "date" : "time";
+  return `${c.times ? "dates as text · " : ""}${c.shapes.length} shapes · ${c.usual.length} usual${c.digits === "exact" && !c.times ? " · fixed digits" : ""}`;
+}
+
+/** What the strips say about the selected period. */
+function Facts({ col, i, prof }: { col: Col; i: number; prof: ShapeProfile }) {
+  const rows = layStrips(col.c, 0).strips.filter((s) => s.kind !== "nulls").flatMap((s) => readStrip(col.c, s, i, prof.precisions));
+  return (
+    <table className="grid small">
+      <tbody>
+        {rows.map(([k, v], j) => (
+          <tr key={j}>
+            <td>{k}</td>
+            <td className="num">{v}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 /** A table's period with no column picked: its columns that day, the unusual ones first, each opening the column. */
 function TableDayPanel({ prof, cols, i, day, marks, findingId, tz }: { prof: ShapeProfile; cols: Col[]; i: number; day: string | null; marks: Mark[]; findingId: string | null; tz: string }) {
   const t = cols[0].c.table;
   const rows = cols[0].c.rows[i];
   const list = cols
-    .map((c) => ({ c, nulls: c.c.rows[i] - c.nonnull[i], rare: c.rareAt[i], hold: c.holdAt.has(i) }))
+    .map((c) => ({ c, nulls: c.c.rows[i] - c.nonnull[i], rare: c.oddAt[i], hold: c.holdAt.has(i) }))
     .sort((a, b) => b.rare - a.rare || Number(b.hold) - Number(a.hold) || b.nulls - a.nulls);
   return (
     <section className="side-sel">
       <h3>{t}</h3>
       <p>
-        <b>{prof.grain === "day" ? fmtDay(prof.labels[i]) : `${prof.grain} of ${prof.labels[i]}`}</b> · {fmtNum(rows)} rows. Pick a column to read its shapes.
+        <b>{prof.grain === "day" ? fmtDay(prof.labels[i]) : `${prof.grain} of ${prof.labels[i]}`}</b> · {fmtNum(rows)} rows. Pick a column to read it.
       </p>
       <table className="grid small">
         <thead>
           <tr>
             <th>column</th>
-            <th className="num">rare shape</th>
+            <th className="num">odd values</th>
             <th className="num">null</th>
           </tr>
         </thead>
@@ -1003,8 +1091,9 @@ function FindingList({ title, marks, hl, on, onPick, tz, empty }: { title: strin
   );
 }
 
-function ShapeTip({ col, i, x, y, w, prof, shapesAt }: { col: Col; i: number; x: number; y: number; w: number; prof: ShapeProfile; shapesAt: (c: Col, i: number) => { s: ShapeColumn["shapes"][number]; j: number; k: number; ex: string }[] }) {
-  const at = shapesAt(col, i);
+function ShapeTip({ col, i, strip, f, x, y, w, prof, shapesAt }: { col: Col; i: number; strip: Strip | null; f: number; x: number; y: number; w: number; prof: ShapeProfile; shapesAt: (c: Col, i: number) => { s: ShapeColumn["shapes"][number]; j: number; k: number; ex: string }[] }) {
+  // over a strip, what it says; over the lane or river, the shapes
+  const at = strip && strip.kind !== "bands" ? [] : shapesAt(col, i).filter((s) => !strip || !s.s.usual);
   const tot = col.c.rows[i];
   return (
     <div className="tip" style={{ left: Math.min(x + 14, w - 300), top: y + 14 }}>
@@ -1014,6 +1103,14 @@ function ShapeTip({ col, i, x, y, w, prof, shapesAt }: { col: Col; i: number; x:
       <div className="muted small">
         {fmtNum(tot)} rows · {fmtNum(tot - col.nonnull[i])} null
       </div>
+      {strip && tot
+        ? readStrip(col.c, strip, i, prof.precisions, f).map(([k, v]) => (
+            <div key={k} className="tip-row">
+              <span>{k}</span>
+              <span>{v}</span>
+            </div>
+          ))
+        : null}
       {at.slice(0, 8).map((s) => (
         <div key={s.j} className="tip-row">
           <span>
