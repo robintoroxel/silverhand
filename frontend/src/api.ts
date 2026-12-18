@@ -429,14 +429,47 @@ export interface Placeholder {
   cells: [number, number][];
 }
 
+/** Quantiles of a number (or of a lag, in seconds) per period, on a scale most periods fit. */
+export interface Bands {
+  log: boolean;
+  axis: [number, number];
+  /** beyond it a value is extreme */
+  range: [number, number];
+  median: number;
+  /** 5 %, 25 %, 50 %, 75 %, 95 %: one value per period, null without values */
+  q: (number | null)[][];
+  /** values beyond the range: [period, values, the farthest] */
+  below: [number, number, number][];
+  above: [number, number, number][];
+}
+
+/** Profiles of a timestamp column (or of text that holds dates): values per class and period. */
+export interface TimeProfile {
+  /** nearly every value is at midnight: a date */
+  day_only: boolean;
+  hours: number[][] | null;
+  days: number[][] | null;
+  /** classes: ShapeProfile.precisions */
+  precision: number[][];
+  lags: (Bands & { to: string })[];
+}
+
 export interface ShapeColumn {
   table: string;
   column: string;
   kind: string;
+  role: string;
+  /** values that are not null, and distinct values, per period */
+  nonnull: number[];
+  distinct: number[];
+  /** false: distinct values are estimates (± 2 %) */
+  distinct_exact: boolean;
+  bands: Bands | null;
+  times: TimeProfile | null;
   /** exact: digit counts kept (fixed layouts); runs: each run of digits is one 9 */
   digits: "exact" | "runs";
   usual: string[];
-  /** the table's rows per period (nulls are rows minus the shapes' values) */
+  /** the table's rows per period (nulls are rows minus nonnull) */
   rows: number[];
   shapes: ShapeInfo[];
   /** values that probably stand for a missing one, most first; cells: [period, values] */
@@ -459,11 +492,12 @@ export interface Loom {
   tables: { name: string; scan_grain: "hour" | "day"; n: number[]; b: (number | null)[] }[];
 }
 
-/** Value shapes per period for every shape column (GET /api/shapes). */
+/** Every column per period: its shapes, and what else fits its type (GET /api/shapes). */
 export interface ShapeProfile {
   grain: "day" | "week" | "month";
   tz: string;
   usual_share: number;
+  precisions: string[];
   starts: number[];
   ends: number[];
   labels: string[];

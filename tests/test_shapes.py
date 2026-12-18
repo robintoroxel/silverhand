@@ -85,7 +85,7 @@ def test_placeholders_are_rare_or_out_of_range(tmp_path: Path) -> None:
     d.to_parquet(tmp_path / "silver" / "t.parquet")
     (tmp_path / "meta.json").write_text('{"tables": {"t": {"x": "ts"}}}')
     p = shapes.profile(Store(tmp_path), TZ)
-    got = {c["column"]: {x["value"]: x["count"] for x in c["placeholders"]} for c in p["columns"]}
+    got = {c["column"]: {x["value"]: x["count"] for x in c["placeholders"]} for c in p["columns"] if c["role"] == "value"}
     assert got == {"country": {}, "city": {"N/A": 3, " ": 1}, "discount": {}, "born": {"1900-01-01": 1}, "score": {"-99.0": 1}}
 
 
