@@ -156,6 +156,9 @@
 .map-seg.three {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
+.map-seg.four {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
 .map-keys {
   display: flex;
   flex-wrap: wrap;
@@ -170,12 +173,17 @@
   height: 11px;
   margin-right: 3px;
 }
-.map-keys i:not(.rim, .stray) {
+.map-keys i:not(.rim, .stray, .hole) {
   border-radius: 1px;
 }
 .map-keys i.rim {
   border: 1.5px solid #fff;
   box-shadow: 0 0 6px 1px #ff8a3c;
+}
+.map-keys i.hole {
+  background: #07080c;
+  border: 1.5px dashed #5cc8ff;
+  box-shadow: inset -2px -2px 3px rgba(92, 200, 255, 0.35);
 }
 .map-keys i.stray,
 .map-events i.stray {

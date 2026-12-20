@@ -191,6 +191,39 @@ FINE_MIN_ROWS = 5
 FINE_GAP_BASELINE = 3
 
 
+# A finer cell only tells more than its hour when the cells of an hour differ by more than counting alone would make
+# them: rows that arrive at random differ by about the square root of their count (Poisson: variance = mean).
+NOISE_RATIO = 2.0
+
+
+def within_hour_dispersion(n: np.ndarray, per: int) -> float:
+    """How far the cells of each hour differ, against counting noise: the variance of an hour's cells summed over the
+    hours, over the sum of their means. About 1: rows arrive at random and the cells only show noise; far above 1: a
+    pattern inside the hour (bursts, loads at a fixed minute)."""
+    cells = n.reshape(-1, per).astype(float)
+    mean = cells.mean(axis=1)
+    busy = mean > 0
+    if not busy.any():
+        return 0.0
+    return float(cells[busy].var(axis=1, ddof=1).sum() / mean[busy].sum())
+
+
+def telling_step(store: Store, t: TableInfo, tz: str, steps: list[int]) -> int | None:
+    """The finest of a table's steps whose cells tell more than counting noise: hours (60) when none does, None for
+    a table with days only."""
+    fine = sorted(s for s in steps if s < 60)
+    if not fine:
+        return 60 if 60 in steps else None
+    finest = fine[0]
+    n = np.asarray(grain_cells(store, t, tz, finest)["n"], dtype=np.int64)
+    for s in fine:
+        per = 60 // s
+        cells = n.reshape(-1, s // finest).sum(axis=1)  # the finest cells summed into this step's
+        if within_hour_dispersion(cells, per) >= NOISE_RATIO:
+            return s
+    return 60
+
+
 def plan(store: Store, tz: str = "UTC") -> dict[str, Any]:
     tables = sorted(store.tables.values(), key=lambda t: t.order)
     if not tables:
@@ -201,7 +234,7 @@ def plan(store: Store, tz: str = "UTC") -> dict[str, Any]:
         active = store.df(f"SELECT count(DISTINCT date_trunc('hour', to_timestamp(_x / 1000))) h FROM {q(t.name)}").iloc[0]["h"]
         per_hour = t.rows / max(int(active), 1)
         steps = [s for s in FINE_STEPS if per_hour * s / 60 >= FINE_MIN_ROWS]
-        out[t.name] = {"rows_per_active_hour": round(per_hour, 2), "steps": steps}
+        out[t.name] = {"rows_per_active_hour": round(per_hour, 2), "steps": steps, "telling": telling_step(store, t, tz, steps)}
     # days with rows outside their table's span: the calendar draws them as their own months, next to the rest
     strays = [{"table": t.name, **c} for t in tables for c in stray_cells(store, t, "day", tz)]
     undated = [{"table": t.name, "n": t.undated} for t in tables if t.undated]  # on no day: one tile of their own

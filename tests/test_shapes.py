@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
@@ -110,3 +111,18 @@ def test_endpoints(data_dir: Path) -> None:
     assert c.get("/api/counts/orders/fine", params={"day": "2026-11-10", "step": 60}).status_code == 200
     assert c.get("/api/counts/orders/fine", params={"day": "2026-11-10", "step": 7}).status_code == 400
     assert c.get("/api/shapes").json()["columns"]
+
+
+def test_within_hour_dispersion_tells_noise_from_pattern() -> None:
+    rng = np.random.default_rng(0)
+    noise = rng.poisson(8, 12 * 2000)  # rows at random: cells differ only by counting
+    burst = np.tile([90, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6], 2000)  # a load at a fixed minute of every hour
+    assert 0.8 < counts.within_hour_dispersion(noise, 12) < 1.2
+    assert counts.within_hour_dispersion(burst, 12) > 50
+    assert counts.within_hour_dispersion(np.zeros(24, dtype=int), 12) == 0
+
+
+def test_calendar_plan_names_the_telling_grain(store: Store) -> None:
+    for name, t in counts.plan(store)["tables"].items():
+        steps = t["steps"]
+        assert t["telling"] is None if not steps else t["telling"] in steps, name
