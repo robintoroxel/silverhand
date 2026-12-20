@@ -50,7 +50,8 @@ const MAP_OUT = "#0e1016"; // a day outside the data
 const DISPLAY = `"Red Hat Display", system-ui, sans-serif`;
 // Ordinary cells are the background: dark and muted from end to end, so that rhythm can be read but the busiest usual
 // hour is still far darker than a spike or a gap, which alone are bright.
-export const EMBER = ["#0d0c13", "#191522", "#281d2f", "#392636", "#4a3138", "#5b4039", "#6c513f"];
+// its floor stays clear of the page (MAP_BG, a gap's hole): a cell with rows never looks like a hole
+export const EMBER = ["#16131e", "#191522", "#281d2f", "#392636", "#4a3138", "#5b4039", "#6c513f"];
 const EMBER_LUT = (() => {
   const st = EMBER.map((h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)));
   const out: string[] = [];
@@ -64,8 +65,10 @@ const EMBER_LUT = (() => {
 })();
 const ember = (u: number) => EMBER_LUT[Math.max(0, Math.min(255, Math.floor(u * 256)))];
 const EMBER_RGB = EMBER_LUT.map((c) => c.slice(4, -1).split(",").map(Number));
-// Far from usual, the only bright colours on the map: a spike is white-hot with an ember glow, a gap is a clear cold blue.
-const SPIKE = "#ffffff";
+// Far from usual. A spike is the ramp pushed past its top: white-hot cream with an ember glow (pure white is the
+// selection's and the pointer's). A gap is a hole: the cell cut out to the page behind the map, darker than any cell,
+// with a dashed cold-blue edge (GAP), the one cool colour on the map; its rims and glow are that blue too.
+const SPIKE = "#fff4d6";
 const SPIKE_GLOW = "#ff8a3c";
 const GAP = "#5cc8ff";
 const GAP_GLOW = "#2f9fe8";
@@ -73,7 +76,8 @@ const GAP_GLOW = "#2f9fe8";
 const pixel = (rgb: number[]) => new Uint32Array(Uint8ClampedArray.of(...rgb, 255).buffer)[0];
 const EMBER_PIXEL = EMBER_RGB.map(pixel);
 const emberPixel = (u: number) => EMBER_PIXEL[Math.max(0, Math.min(255, Math.floor(u * 256)))];
-const ODD_PIXEL = [0, ...[SPIKE, GAP].map((c) => pixel([1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16))))]; // by OddCells.cells
+const HOLE = MAP_BG;
+const ODD_PIXEL = [0, ...[SPIKE, HOLE].map((c) => pixel([1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16))))]; // by OddCells.cells
 const RIM_HOUR = 5; // px an hour needs before it has a rim of its own inside its table's
 const RIM_HOURS = 60; // px a table's day needs before odd hours alone give it a rim (smaller: only its own colour)
 // "All tables": a day always holds its tables, in the same places and colours, so zooming in only adds to them. From
@@ -266,7 +270,7 @@ function grainPic(gr: Grain, k: string): { x: number; y: number; w: number; h: n
   return { x: (i % gr.across) * w, y: Math.floor(i / gr.across) * h, w, h };
 }
 
-type GrainLevel = "finest" | "coarser" | "days";
+type GrainLevel = "auto" | "finest" | "coarser" | "days";
 const GRAIN_KEY = "silverhand.counts.grain";
 const DAY_MULTIPLE_KEY = "silverhand.counts.dayMultiple";
 const HOUR_MULTIPLE_KEY = "silverhand.counts.hourMultiple";
@@ -514,7 +518,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
    */
   const [grainLevel, setGrainLevelState] = useState<GrainLevel>(() => {
     const g = localStorage.getItem(GRAIN_KEY);
-    return g === "finest" || g === "days" ? g : "coarser";
+    return g === "finest" || g === "coarser" || g === "days" ? g : "auto";
   });
   const setGrainLevel = (g: GrainLevel) => {
     localStorage.setItem(GRAIN_KEY, g);
@@ -522,6 +526,8 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   };
   const stepFor = (t: string): number | null => {
     const steps = plan?.tables[t]?.steps ?? [];
+    // auto: the finest grain whose cells tell more than counting noise (finer, they only flicker)
+    if (grainLevel === "auto") return plan?.tables[t]?.telling ?? steps[steps.length - 1] ?? null;
     const i = grainLevel === "days" ? -1 : steps.length - 1 - (grainLevel === "coarser" ? 1 : 0);
     return i >= 0 ? steps[i] : null;
   };
@@ -1054,7 +1060,28 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       }
       const u = toneOf(n);
       const o = oddAt(n);
-      return o ? (o.kind === "gap" ? GAP : SPIKE) : u === undefined ? MAP_NONE : ember(u);
+      return o ? (o.kind === "gap" ? HOLE : SPIKE) : u === undefined ? MAP_NONE : ember(u);
+    };
+    /** the cells drawn as holes, by run: the cells of one table's day at one level, on its grid of hours (4 × 6) or finer cells */
+    const holes = new Map<string, Map<string, Box>>();
+    const hole = (n: Node, s: Box) => {
+      let key = `${n.t}|${n.d.key}|${n.kind}`;
+      let col = 0;
+      let row = 0;
+      if (n.kind === "hour" || n.kind === "fine") {
+        const [c, r] = n.kind === "fine" ? FINE_GRID[n.step!] : [1, 1];
+        col = (n.hour! % 4) * c + (n.slot ?? 0) % c;
+        row = Math.floor(n.hour! / 4) * r + Math.floor((n.slot ?? 0) / c);
+      } else key += `|${n.s.x}|${n.s.y}`;
+      if (!holes.has(key)) holes.set(key, new Map());
+      holes.get(key)!.set(`${col},${row}`, s);
+    };
+    /** an hour drawn as its block of the picture, with every cell of it a gap */
+    const hourIsHole = (n: Node, gr: Grain) => {
+      const di = grainDay(gr, n.d.key);
+      const per = 60 / gr.step;
+      const at = (di * 24 + n.hour!) * per;
+      return di >= 0 && gr.odd.cells.subarray(at, at + per).every((c) => c === 2);
     };
     /** a table's day in one colour, its odd hours marked where they will be once its hours are drawn */
     const drawFlat = (n: Node, gr: Grain, fill: string) => {
@@ -1068,7 +1095,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
         if (!o) continue;
         const w = Math.max(2, s.w / 4);
         const hh = Math.max(2, s.h / 6);
-        ctx.fillStyle = o === 2 ? GAP : SPIKE;
+        ctx.fillStyle = o === 2 ? HOLE : SPIKE;
         ctx.fillRect(Math.min(s.x + ((h % 4) * s.w) / 4, s.x + s.w - w), Math.min(s.y + (Math.floor(h / 4) * s.h) / 6, s.y + s.h - hh), w, hh);
       }
     };
@@ -1123,6 +1150,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
           ctx.fillStyle = fill;
           ctx.fillRect(s.x, s.y, s.w, s.h);
         }
+        if (rankColour && (fill === HOLE || (n.kind === "hour" && pic && gr && hourIsHole(n, gr)))) hole(n, s);
         if (n.kind === "table" && pic && gr && !fill && !isStray(n.t!, n.d.key) && hoursIn(s.w) < 1) {
           // its hours on their way in, under the one colour
           const over = flat(n);
@@ -1161,11 +1189,14 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       if (n.kind === "table" && !small && pick === n.t && day === n.d.key) picked = s;
     }
     ctx.globalAlpha = 1;
+    drawHoles(ctx, holes);
     const dpr = window.devicePixelRatio || 1; // shadows are in device px
     for (const [s, o, inset, shown] of rims) {
       // a halo, wider the further from usual, around a fine line that stays findable on a day of a few px
       const far = 0.5 + 0.5 * Math.min(2, o.strength);
-      const lw = Math.max(1, Math.min(2.5, s.w * 0.04));
+      // once the box is large enough to show its cells, the cells mark what is odd: the rim steps back to a hint
+      const quiet = ramp(s.w, 48, 140);
+      const lw = Math.max(1, Math.min(2.5, s.w * 0.04) * (1 - 0.5 * quiet));
       const gap = o.kind === "gap";
       if (inset) {
         // a dark line between the rim and its cell: a busy cell is cream or white itself and would merge with it
@@ -1176,7 +1207,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
         ctx.lineWidth = k;
         ctx.strokeRect(s.x + k / 2, s.y + k / 2, s.w - k, s.h - k);
       }
-      ctx.globalAlpha = shown * Math.min(1, 0.5 + 0.5 * o.strength); // a finding on part of the rows: fainter than a count event
+      ctx.globalAlpha = shown * Math.min(1, 0.5 + 0.5 * o.strength) * (1 - 0.55 * quiet); // a finding on part of the rows: fainter than a count event
       ctx.strokeStyle = gap ? GAP : rankColour ? SPIKE : countCss(1.2);
       ctx.shadowColor = gap ? GAP_GLOW : SPIKE_GLOW;
       ctx.shadowBlur = Math.max(3, Math.min(26, s.w * 0.25)) * far * dpr; // small boxes inside others: a small glow
@@ -1745,7 +1776,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
                 <i style={{ background: SPIKE }} /> spike
               </span>
               <span>
-                <i style={{ background: GAP }} /> gap
+                <i className="hole" /> gap
               </span>
               <span>
                 <i className="rim" /> one inside
@@ -1762,9 +1793,10 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
         {paint === "rows" ? (
           <>
             <div className="map-lab">Grain inside each day</div>
-            <div className="map-seg three">
+            <div className="map-seg four">
               {(
                 [
+                  ["auto", "Auto"],
                   ["finest", "Finest"],
                   ["coarser", "One coarser"],
                   ["days", "Days"],
@@ -1841,7 +1873,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
           </div>
           <p className="muted small">
             Rows per cell ÷ the median of the same weekday (and hour) in the weeks around it. Cyan: nothing arrived.{" "}
-            A glowing rim marks a box with a spike or gap inside (by rows: white-hot for a spike, bright blue for a gap): a brighter, wider glow means further from usual, ordinary cells stay dark, and rims nest, from the day to the table to the hour, down to the cell itself. Days get one by the count rule (over {dayMultiple}×, or empty) or a row-count finding of the scan; spikes of single hours (over {hourMultiple}×) show in their own cell and, zoomed in, around their hour and table. The sliders set both multiples; empty cells and findings are marked at any setting. A finding on one group of rows, such as one carrier, only has the rim: the table's total hides it.{" "}
+            A glowing rim marks a box with a spike or gap inside (by rows: white-hot for a spike, blue for a gap; the empty cells themselves are holes in the map, edged in dashed blue): a brighter, wider glow means further from usual, ordinary cells stay dark, and rims nest, from the day to the table to the hour, down to the cell itself. Days get one by the count rule (over {dayMultiple}×, or empty) or a row-count finding of the scan; spikes of single hours (over {hourMultiple}×) show in their own cell and, zoomed in, around their hour and table. The sliders set both multiples; empty cells and findings are marked at any setting. A finding on one group of rows, such as one carrier, only has the rim: the table's total hides it.{" "}
             Hatched tiles behind a dashed line are suspicious dates: rows far outside their table's span, mostly placeholder timestamps such as 1970-01-01. They are not part of the calendar and have no usual, so only their rows are counted. <b>No date</b> is the tile of the rows whose time is empty. Ctrl+scroll or pinch to zoom, scroll or drag to pan, double-click to dive, click a day to read it.
           </p>
         </details>
@@ -2080,6 +2112,63 @@ function drawCaption(ctx: CanvasRenderingContext2D, { text, rest, s, bottom, px,
       ctx.fillStyle = "#8d93a3";
       ctx.fillText(rest, x + w1 + gap, y);
     }
+  }
+  ctx.restore();
+}
+
+/**
+ * Gaps as holes: each run of empty cells is one hole, the lines between its cells (and between its hours) filled in,
+ * with a dashed cold-blue edge around the run only and a cold light just inside it, stronger on the far walls (bottom
+ * and right) so that it sits below the cells around it. Runs are keyed "col,row" on their table's day grid.
+ */
+function drawHoles(ctx: CanvasRenderingContext2D, holes: Map<string, Map<string, Box>>) {
+  // x1, y1, x2, y2, the inward normal (dx, dy), the cell's size
+  const edges: [number, number, number, number, number, number, number][] = [];
+  ctx.fillStyle = HOLE;
+  for (const run of holes.values()) {
+    for (const [k, s] of run) {
+      const [c, r] = k.split(",").map(Number);
+      const at = (dc: number, dr: number) => run.get(`${c + dc},${r + dr}`);
+      const R = at(1, 0);
+      const D = at(0, 1);
+      const x2 = R ? R.x : s.x + s.w;
+      const y2 = D ? D.y : s.y + s.h;
+      // bridge the lines to the right and below, and the crossing when the run fills it
+      ctx.fillRect(s.x, s.y, x2 - s.x, s.h);
+      ctx.fillRect(s.x, s.y, s.w, y2 - s.y);
+      if (R && D && at(1, 1)) ctx.fillRect(s.x, s.y, x2 - s.x, y2 - s.y);
+      const size = Math.min(s.w, s.h);
+      if (!at(0, -1)) edges.push([s.x, s.y, x2, s.y, 0, 1, size]);
+      if (!at(-1, 0)) edges.push([s.x, s.y, s.x, y2, 1, 0, size]);
+      if (!D) edges.push([s.x, s.y + s.h, x2, s.y + s.h, 0, -1, size]);
+      if (!R) edges.push([s.x + s.w, s.y, s.x + s.w, y2, -1, 0, size]);
+    }
+  }
+  if (!edges.length) return;
+  ctx.save();
+  // a cold light along the inside of its edges, stronger on the far walls (bottom, right): dark cells of the ramp
+  // are nearly as dark as a hole, but only a hole holds this blue
+  for (const [x1, y1, x2, y2, dx, dy, size] of edges) {
+    const d = Math.max(2, Math.min(22, size * 0.22));
+    const a = dx < 0 || dy < 0 ? 0.34 : 0.2;
+    const g = ctx.createLinearGradient(x1, y1, x1 + dx * d, y1 + dy * d);
+    g.addColorStop(0, `rgba(92, 200, 255, ${a})`); // GAP
+    g.addColorStop(1, "rgba(92, 200, 255, 0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(Math.min(x1, x2, x1 + dx * d), Math.min(y1, y2, y1 + dy * d), Math.abs(x2 - x1) + Math.abs(dx * d), Math.abs(y2 - y1) + Math.abs(dy * d));
+  }
+  // the edge: dashed where a cell has room for dashes, its phase set by the position so that a run's dashes line up
+  ctx.lineCap = "butt";
+  ctx.strokeStyle = GAP;
+  for (const [x1, y1, x2, y2, , , size] of edges) {
+    const dash = Math.max(2, Math.min(5, size * 0.14));
+    ctx.lineWidth = size < 10 ? 1 : 1.5;
+    ctx.setLineDash(size < 8 ? [] : [dash, dash * 0.8]);
+    ctx.lineDashOffset = y1 === y2 ? x1 : y1;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
   }
   ctx.restore();
 }

@@ -382,7 +382,7 @@ export interface CalendarPlan {
   end: number;
   tz: string;
   /** per table: cell sizes below a day, in minutes, coarse to fine ([] = days only) */
-  tables: Record<string, { rows_per_active_hour: number; steps: number[] }>;
+  tables: Record<string, { rows_per_active_hour: number; steps: number[]; /** the finest step whose cells tell more than counting noise */ telling: number | null }>;
   /** days with rows far outside their table's span (1970-01-01, 1900-01-01 …): drawn as tiles outside the calendar */
   strays: (StrayCell & { table: string })[];
   /** tables with rows whose time is empty: one tile for all of them */
