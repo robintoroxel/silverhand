@@ -1118,7 +1118,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
         // its children carry the colour; only a dark ground marks the block
         ctx.fillStyle = "#0d0f15";
         ctx.fillRect(s.x, s.y, s.w, s.h);
-        if (!captionCell(n) && n.kind === "table") names.push([n, "", 1]); // no room above it yet: over its hours
+        if (!captionCell(n) && n.kind === "table" && !oddAt(n)) names.push([n, "", 1]); // no room above it yet: over its hours
       } else {
         const gr = n.t ? grainOf(n.t) : null;
         const pic = gr && (n.kind === "day" || n.kind === "table" || (n.kind === "hour" && gr.step < 60)) ? grainPic(gr, n.d.key) : null;
@@ -1161,7 +1161,8 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
         }
         if (n.kind === "table") {
           // every table's name in its corner, small: the colour comes first
-          if (!(pic && captionCell(n))) names.push([n, fill, ramp(s.w, 28, 36)]);
+          // not over a spike or a hole: its rim and the tooltip name it, and the mark comes first
+          if (!(pic && captionCell(n)) && !oddAt(n)) names.push([n, fill, ramp(s.w, 28, 36)]);
         }
         // a name goes across a plain cell, but not across a picture that has room above it
         else if (s.w >= 46 && s.h >= 22 && !(pic && captionCell(n))) {
@@ -1237,7 +1238,9 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       ctx.strokeText(text, x, y);
       ctx.fillText(text, x, y);
     }
-    for (const [n, fill, shown] of names) drawName(ctx, n.s, n.t!, value(n)?.n, fill, shown);
+    // every day holds its tables in the same places: names go in every day only once they fit whole, small against
+    // their cell; before that only in the selected day, and in the hovered one (drawn with the hover)
+    for (const [n, fill, shown] of names) drawName(ctx, n.s, n.t!, value(n)?.n, fill, shown, n.d.key === day);
     ctx.globalAlpha = 1;
     // what is pinned lies over the cells; a caption it would half cover is left out
     const pins = captions.filter((c) => c.pinned);
@@ -1350,11 +1353,14 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       boxWin(ctx, view.nodes, sw.win, sw.t);
     } else if (sw) boxDays(ctx, view.nodes, sw.win);
     if (!hover) return;
+    if (!table && hover.n.d.key !== day)
+      for (const n of view.nodes)
+        if (n.kind === "table" && n.d.key === hover.n.d.key && !oddAt(n) && !nameFits(ctx, n.s, n.t!)) drawName(ctx, n.s, n.t!, undefined, "", ramp(n.s.w, 28, 36), true);
     const s = toScreen(hover.n.b);
     ctx.strokeStyle = "rgba(255,255,255,0.6)";
     ctx.lineWidth = 1;
     ctx.strokeRect(s.x - 0.5, s.y - 0.5, s.w + 1, s.h + 1);
-  }, [hover, cam, size, sweep]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hover, cam, size, sweep, view, day, table]); // eslint-disable-line react-hooks/exhaustive-deps
   /** The time of any cell: a day's (or a table's in it), an hour's, a finer cell's. */
   const nodeRange = (n: Node): Win => (n.kind === "hour" || n.kind === "fine" ? nodeWin(n) : [n.d.start, n.d.end]);
   /** What a Ctrl+drag selects: from the earlier cell's start to the later one's end, of the table it started on. */
@@ -2005,26 +2011,34 @@ function hatch(ctx: CanvasRenderingContext2D, s: Box, alpha = 1) {
 }
 
 /** A table's name in the top left corner of its cell, and its rows below once there is room. `fill`: the cell's colour, "" for a picture. */
-function drawName(ctx: CanvasRenderingContext2D, s: Box, name: string, rows: number | undefined, fill: string, alpha: number) {
+const namePx = (s: Box) => Math.max(9, Math.min(14, s.w * 0.1));
+const namePad = (s: Box) => Math.max(3, Math.min(8, s.w * 0.06));
+/** a table's name fits its cell whole, and small against it (a fifth of its height at most) */
+function nameFits(ctx: CanvasRenderingContext2D, s: Box, name: string): boolean {
+  const px = namePx(s);
+  if (px > s.h * 0.2) return false;
+  ctx.font = `500 ${px}px ${DISPLAY}`;
+  return ctx.measureText(name).width <= s.w - 2 * namePad(s);
+}
+/** A table's name in the corner of its cell, quiet: the spikes and gaps are the brightest things on the map. Only
+ * where it fits whole, unless `always` (the selected or hovered day), where it may be cut short. */
+function drawName(ctx: CanvasRenderingContext2D, s: Box, name: string, rows: number | undefined, fill: string, alpha: number, always: boolean) {
   if (s.w < 30 || s.h < 16) return;
-  const px = Math.max(9, Math.min(14, s.w * 0.1));
-  const pad = Math.max(3, Math.min(8, s.w * 0.06));
+  if (!always && !nameFits(ctx, s, name)) return;
+  const px = namePx(s);
+  const pad = namePad(s);
   const dark = !!fill && isLight(fill);
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
-  ctx.lineJoin = "round";
-  ctx.lineWidth = 2.5;
-  ctx.strokeStyle = "rgba(7,8,12,0.75)";
   const line = (text: string, y: number, ink: number) => {
-    if (!fill) ctx.strokeText(text, s.x + pad, y); // over a picture: the hours behind it are of any colour
     ctx.fillStyle = dark ? `rgba(20,8,20,${ink})` : `rgba(255,255,255,${ink})`;
     ctx.fillText(text, s.x + pad, y);
   };
   ctx.font = `500 ${px}px ${DISPLAY}`;
-  line(cutText(ctx, name, s.w - 2 * pad), s.y + pad, 0.88);
-  if (rows !== undefined && s.w >= 90 && s.h >= 2 * pad + 2.4 * px) line(cutText(ctx, `${fmtNum(rows)} rows`, s.w - 2 * pad), s.y + pad + px * 1.3, 0.7);
+  line(cutText(ctx, name, s.w - 2 * pad), s.y + pad, 0.6);
+  if (rows !== undefined && s.w >= 90 && s.h >= 2 * pad + 2.4 * px) line(cutText(ctx, `${fmtNum(rows)} rows`, s.w - 2 * pad), s.y + pad + px * 1.3, 0.42);
   ctx.restore();
 }
 /** whether dark text reads better on the colour (#rrggbb or rgb()) */
