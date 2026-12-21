@@ -1,0 +1,124 @@
+# Changelog
+
+What each version of Silver Hand changed, newest first. There is no stable version yet: expect breaking changes. The app shows this file when you click the version in its header.
+
+## 0.8.0 · 2026-12-21
+
+The version in the header opens this changelog.
+
+- The version opens the changelog
+
+## 0.7.2 · 2026-12-21
+
+Loaded tables are kept on disk; a bar shows while tables load. Every PR now gets a version and a release.
+
+- 0.7.2: a version and a release for every PR (#50)
+- Keep loaded tables on disk; show a bar while tables load (#51)
+
+## 0.7.1 · 2026-12-21
+
+Daily Counts: one zoom-out button, controls list, settings modal.
+
+- Daily Counts: one zoom-out button, controls list, settings modal (#48)
+
+## 0.7.0 · 2026-12-21
+
+Proposals as GitHub issues, countermeasures as rule files, GitHub marks on the diagrams.
+
+- Proposals as GitHub issues, countermeasures as rule files (#45)
+- GitHub marks on the diagrams: proposals and what became of them (#46)
+- GitHub marks on the diagrams (#46, onto main) (#47)
+
+## 0.6.0 · 2026-12-21
+
+Split by and usual on every page, pages stand on their own, Anomalies page removed.
+
+- Split by and only: a table's segments on every diagram page (#41)
+- Usual is: one reference on every page (#42)
+- Pages stand on their own: Odd in view, no scan findings on the pages (#43)
+- Remove the Anomalies page and the generic statistical tests (#44)
+
+## 0.5.1 · 2026-12-21
+
+Daily Counts refinements: holes for gaps, white spike days, Auto grain.
+
+- Daily Counts: gaps as holes, cream spikes, Auto grain (#37)
+- Daily Counts: table names only where they help (#38)
+- Daily Counts: drop × usual and the grain options (#39)
+- Daily Counts: spike days fill white, glow grows with the multiple (#40)
+
+## 0.5.0 · 2026-12-18
+
+One selection panel, Value Shapes statistics, colour only what is odd.
+
+- One selection and one selection panel on every diagram page (#28)
+- Value Shapes: numbers, timestamps, nulls and distinct values (#31)
+- Daily Counts: ordinary cells step back, only spikes and gaps are bright (#32)
+- Weekday Patterns: colour only what is surely odd (#33)
+- Value Shapes: what is ordinary for a column stays muted in its strips (#34)
+
+## 0.4.2 · 2026-12-17
+
+Anomaly catalogue; table, day and finding are kept across pages.
+
+- Add anomaly catalogue and prior-art notes (#22)
+- Keep table, day and finding when switching pages (#25)
+
+## 0.4.1 · 2026-12-16
+
+Captions, solid calendar, folding quiet tables, one zoom gesture.
+
+- Daily Counts: captions instead of watermarks (#12)
+- Daily Counts: a solid calendar that blends its tables when zoomed out (#13)
+- Value Shapes: fold quiet columns, more room for rare shapes (#14)
+- Weekday Patterns (was Week Loom): readable rows and weekday labels (#15)
+- CLAUDE.md: one worktree and one app server per session (#16)
+- Weekday Patterns: what's odd comes first, quiet tables fold (#17)
+- No-date tile, placeholder hints and clock-change notches (#18)
+- Weekday Patterns and Value Shapes: fewer, larger tables and a scrollbar (#19)
+- Daily Counts: one table layout at every zoom; labelled clock changes (#20)
+- One zoom gesture on every canvas page (#21)
+
+## 0.4.0 · 2026-12-16
+
+Four new datasets: snapshots & history, 15-minute meters, Excel uploads, SaaS tenants with CDC.
+
+- Four new datasets: snapshots & history, 15-minute meters, Excel uploads, SaaS tenants with CDC (#11)
+
+## 0.3.3 · 2026-12-15
+
+Spike sliders, Classic look removed, rare-shape lane, suspicious-date tiles.
+
+- Daily Counts: sliders for how far from usual makes a spike (#7)
+- Daily Counts: remove the Classic look (#8)
+- Value Shapes: a lane for rare shapes above each river (#9)
+- Daily Counts: suspicious dates are tiles outside the calendar (#10)
+
+## 0.3.2 · 2026-12-15
+
+Spikes and gaps stand out in the Daily Counts map.
+
+- Silver Hand 0.3.2: spikes and gaps stand out in the Daily Counts map (#6)
+
+## 0.3.1 · 2026-12-15
+
+New pages, alternative datasets, rule-learning tests; fast page loads, no more UI freezes.
+
+- Silver Hand 0.2–0.3: new pages, alternative datasets, rule-learning tests (#4)
+- Silver Hand 0.3.1: fast page loads, no more UI freezes (#5)
+
+## 0.2.1 · 2026-12-14
+
+Stray timestamps, fixed views, status pills.
+
+- Silver Hand 0.2.1: stray timestamps, fixed views, status pills (#3)
+
+## 0.2.0 · 2026-12-14
+
+Daily Counts, Week Loom and Value Shapes pages replace 0.1's Explore page.
+
+- Silver Hand 0.2: Daily Counts, Week Loom and Value Shapes (#2)
+
+## 0.1.0 · 2026-12-11
+
+The first version: an anomaly scan, with Explore and Anomalies pages.

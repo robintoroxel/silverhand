@@ -8,8 +8,9 @@ import { dayOf, navigate, parseSeg, parseSpan, parseWin, type Win } from "./link
 import { NOWHERE, pageLink, remember, type PlaceContext, type Route } from "./place";
 import { parseRef } from "./shared/reference";
 import { LoadingNote } from "./shared/LoadingNote";
+import { ChangelogDialog } from "./shared/ChangelogDialog";
 
-const VERSION = "0.7.2";
+const VERSION = "0.8.0";
 
 function useHash() {
   const [hash, setHash] = useState(window.location.hash || "#/counts");
@@ -26,6 +27,8 @@ export function App() {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [dsTz, setDsTz] = useState<string | null>(null);
+  const [changelog, setChangelog] = useState(false);
+  const closeChangelog = useCallback(() => setChangelog(false), []);
 
   useEffect(() => {
     let gen = -1;
@@ -91,7 +94,9 @@ export function App() {
     <div className="app">
       <header>
         <div className="brand">
-          <span className="logo">✋</span> Silver Hand <span className="version" title="No stable version yet: expect breaking changes">{VERSION}</span>
+          <span className="logo">✋</span> Silver Hand <button className="version" title="What changed in each version" onClick={() => setChangelog(true)}>
+            {VERSION}
+          </button>
         </div>
         <nav>
           <a href={linkTo("counts", "#/counts")} onClick={follow("counts", "#/counts")} className={route === "counts" ? "active" : ""}>
@@ -107,6 +112,7 @@ export function App() {
         <span className="spacer" />
         <DatasetPicker catalog={catalog} />
       </header>
+      {changelog ? <ChangelogDialog current={VERSION} onClose={closeChangelog} /> : null}
       {err && !catalog ? (
         <div className="empty">
           Can't reach the API ({err}). Start it with <code>uv run silverhand-api</code>, and generate data with <code>uv run silverhand-synth</code>.

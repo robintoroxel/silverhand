@@ -1016,13 +1016,90 @@ h3.tabs button.active {
 
 /* ------------------------------------------------------------------ Daily Counts, Value Shapes */
 .brand .version {
+  font: inherit;
   font-size: 11px;
   font-weight: 600;
   color: var(--muted);
+  background: none;
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 0 6px;
   margin-left: 4px;
+  cursor: pointer;
+}
+.brand .version:hover {
+  color: var(--text);
+  border-color: var(--muted);
+}
+
+/* ---------------------------------------------------------------- changelog */
+.modal.changelog {
+  width: min(640px, 94vw);
+  padding-top: 14px;
+}
+.changelog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.changelog-head h2 {
+  margin: 0;
+}
+.changelog-close {
+  background: none;
+  border: none;
+  color: var(--muted);
+  font-size: 20px;
+  line-height: 1;
+  padding: 2px 6px;
+}
+.changelog-close:hover {
+  color: var(--text);
+}
+.changelog-note {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 4px 0 8px;
+}
+.changelog-entry {
+  border-top: 1px solid var(--line);
+  padding: 10px 0 6px;
+  font-size: 13px;
+}
+.changelog-entry h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+.changelog-entry p {
+  margin: 0 0 4px;
+}
+.changelog-entry ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  color: var(--muted);
+}
+.changelog-entry li {
+  margin: 2px 0;
+}
+.changelog-entry a {
+  color: var(--blue);
+}
+.changelog-tag {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  padding: 0 6px;
+}
+.changelog-date {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
 }
 .page-canvas {
   flex: 1;
