@@ -82,6 +82,8 @@ const ODD_PIXEL = [0, ...[SPIKE, HOLE].map((c) => pixel([1, 3, 5].map((i) => par
 // GLOW_PER_TENFOLD px per power of ten, so that a day of a few px far off stands out from one just over the rule.
 const STRENGTH_MAX = 3;
 const GLOW_PER_TENFOLD = 6;
+const FAR_RING = "#ff3b3b"; // a thin circle around a day this far over usual (FAR_RING_FROM powers of ten: 100×)
+const FAR_RING_FROM = 2;
 const RIM_HOUR = 5; // px an hour needs before it has a rim of its own inside its table's
 const RIM_HOURS = 60; // px a table's day needs before odd hours alone give it a rim (smaller: only its own colour)
 // "All tables": a day always holds its tables, in the same places and colours, so zooming in only adds to them. From
@@ -1221,6 +1223,18 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     ctx.globalAlpha = 1;
     ctx.shadowBlur = 0;
     ctx.shadowColor = "transparent";
+    // a day over 100× by the day rule also gets a thin red circle around it, at any zoom: past the top of the glow
+    ctx.strokeStyle = FAR_RING;
+    ctx.lineWidth = 1.25;
+    for (const n of nodes) {
+      if (n.kind !== "day" || !n.d.inData || !n.d.month || (n.t ?? null) !== table) continue;
+      const ts = n.t ? [n.t] : tables.map((t) => t.name);
+      if (!ts.some((t) => { const o = dayIsOdd(t, n.d.key); return o?.kind === "spike" && o.strength >= FAR_RING_FROM; })) continue;
+      const s = n.s;
+      ctx.beginPath();
+      ctx.arc(s.x + s.w / 2, s.y + s.h / 2, Math.hypot(s.w, s.h) / 2 + Math.max(4, s.w * 0.08), 0, 2 * Math.PI);
+      ctx.stroke();
+    }
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.lineJoin = "round";
