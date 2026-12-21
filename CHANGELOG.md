@@ -6,7 +6,7 @@ What each version of Silver Hand changed, newest first. There is no stable versi
 
 The version in the header opens this changelog.
 
-- The version opens the changelog
+- 0.8.0: the version in the header opens a changelog (#52)
 
 ## 0.7.2 · 2026-12-21
 
