@@ -22,6 +22,8 @@ import json
 import os
 import re
 import subprocess
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -225,8 +227,10 @@ def _fmt(v: Any) -> str:
     return str(v)
 
 
-def meta_comment(*, dataset: str, table: str, predicate: dict[str, Any], scope: str, rule_id: str | None) -> str:
-    m = {"v": 1, "dataset": dataset, "table": table, "scope": scope, "predicate": predicate, "rule_id": rule_id}
+def meta_comment(*, dataset: str, table: str, columns: list[str], predicate: dict[str, Any], scope: str,
+                 rule_id: str | None) -> str:
+    m = {"v": 1, "dataset": dataset, "table": table, "columns": columns, "scope": scope, "predicate": predicate,
+         "rule_id": rule_id}
     # "--" would end the comment early
     return "<!-- silverhand " + json.dumps(m, ensure_ascii=False).replace("--", "\\u002d\\u002d") + " -->"
 
@@ -259,7 +263,7 @@ def issue_body(
         lines += ["### Rows", "", "No countermeasure proposed yet: to fix these rows, open a pull request that adds a "
                   f"rule file under `{settings.rules_path}/{dataset}/{table}/` with this predicate.", "",
                   "```yaml", to_yaml({"predicate": pred}).rstrip(), "```"]
-    lines += ["", meta_comment(dataset=dataset, table=table, predicate=predicate, scope=scope,
+    lines += ["", meta_comment(dataset=dataset, table=table, columns=columns, predicate=predicate, scope=scope,
                                rule_id=rule["id"] if rule else None)]
     return "\n".join(lines) + "\n"
 
@@ -395,3 +399,174 @@ def open_rule_pull(gh: GitHub, rule: dict[str, Any], *, title: str, issue: int, 
             raise
         p = gh.request("POST", "/pulls", pr)  # drafts need a paid plan on private repos
     return p["number"], p["html_url"]
+
+
+# ------------------------------------------------------------------------------------- what became of them
+# Where each proposal stands, from its issue and the pull request with its rule:
+#   proposed   the issue is open, no rule (or its pull request was closed unmerged)
+#   in-review  the issue is open, the rule's pull request too
+#   deployed   the rule's pull request is merged
+#   dismissed  the issue was closed as not planned: not an anomaly
+#   closed     the issue was closed otherwise, without a merged rule
+STATUSES = ("proposed", "in-review", "deployed", "dismissed", "closed")
+TTL = 30.0  # seconds a listing is reused: the pages ask every minute, and after each proposal
+
+_cache: dict[tuple[str, str, Settings], tuple[float, list[dict[str, Any]]]] = {}
+_cache_lock = threading.Lock()
+# issues filed from here that GitHub's (label-filtered) listing may not show yet: it lags a moment behind
+_recent: dict[tuple[str, str], set[int]] = {}
+
+
+def _pages(gh: GitHub, path: str, most: int = 10) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for page in range(1, most + 1):
+        got = gh.request("GET", f"{path}&per_page=100&page={page}") or []
+        out += got
+        if len(got) < 100:
+            break
+    return out
+
+
+_YAML_BLOCK = re.compile(r"```yaml\n(.*?)```", re.S)
+_COLUMNS_ROW = re.compile(r"^\| Columns \| (.*) \|$", re.M)
+
+
+def meta_of(body: str | None, labels: list[str], settings: Settings) -> dict[str, Any]:
+    """Where an issue's proposal sits: from its hidden comment, else (issues filed before it) from its YAML block,
+    its Columns row and its labels."""
+    body = body or ""
+    m = META.search(body)
+    if m:
+        try:
+            return json.loads(m.group(1))
+        except ValueError:
+            pass
+    own = [x for x in (settings.unlabel(n) for n in labels) if x]
+    meta: dict[str, Any] = {
+        "table": next((x.split(":", 1)[1] for x in own if x.startswith("table:")), None),
+        "dataset": next((x.split(":", 1)[1] for x in own if x.startswith("dataset:")), None),
+        "scope": "standing" if "standing" in own else "one-off" if "one-off" in own else None,
+        "columns": [], "predicate": {}, "rule_id": None,
+    }
+    b = _YAML_BLOCK.search(body)
+    if b:
+        try:
+            doc = yaml.safe_load(b.group(1)) or {}
+        except yaml.YAMLError:
+            doc = {}
+        if isinstance(doc, dict):
+            meta["predicate"] = doc.get("predicate") or {}
+            meta["rule_id"] = doc.get("id")
+            meta["table"] = doc.get("table") or meta["table"]
+    c = _COLUMNS_ROW.search(body)
+    if c:
+        meta["columns"] = re.findall(r"`([^`]+)`", c.group(1))
+    return meta
+
+
+def status_of(issue: dict[str, Any], pull: dict[str, Any] | None) -> str:
+    if pull and pull.get("merged_at"):
+        return "deployed"
+    if issue["state"] == "open":
+        return "in-review" if pull and pull["state"] == "open" else "proposed"
+    return "dismissed" if issue.get("state_reason") == "not_planned" else "closed"
+
+
+def _ms(v: Any) -> float | None:
+    if v in (None, ""):
+        return None
+    try:
+        from silverhand.predicate import to_ts
+
+        return to_ts(v).value / 1e6
+    except (ValueError, TypeError):
+        return None
+
+
+def window(predicate: dict[str, Any], x: str | None) -> tuple[float | None, float | None]:
+    """The time a predicate covers, ms (naive UTC): its time window, or an equality on the table's time column
+    (a placeholder date), as one second."""
+    t = predicate.get("time") or {}
+    if t.get("start") is not None or t.get("end") is not None:
+        return _ms(t.get("start")), _ms(t.get("end"))
+    for w in predicate.get("where") or []:
+        if x and w.get("column") == x and w.get("op") == "eq":
+            a = _ms(w.get("value"))
+            if a is not None:
+                return a, a + 1000
+    return None, None
+
+
+def proposals(gh: GitHub, dataset: str, *, fresh: bool = False) -> list[dict[str, Any]]:
+    """Every proposal of the dataset in the rules repo, newest first, with its status and its pull request."""
+    key = (gh.repo, dataset, gh.settings)
+    with _cache_lock:
+        hit = _cache.get(key)
+    if hit and not fresh and time.monotonic() - hit[0] < TTL:
+        return hit[1]
+    s = gh.settings
+    q = _labels_q(s.label("anomaly"), s.label(f"dataset:{dataset}"))
+    issues = [i for i in _pages(gh, f"/issues?state=all&labels={q}") if "pull_request" not in i]
+    listed = {i["number"] for i in issues}
+    with _cache_lock:
+        missing = sorted(_recent.get((gh.repo, dataset), set()) - listed)
+        _recent.get((gh.repo, dataset), set()).difference_update(listed)
+    for n in missing:
+        try:
+            i = gh.request("GET", f"/issues/{n}")
+        except GitHubError:
+            continue
+        if i and "pull_request" not in i:
+            issues.append(i)
+    pulls: dict[str, dict[str, Any]] = {}
+    if issues:
+        for p in _pages(gh, "/pulls?state=all"):
+            ref = (p.get("head") or {}).get("ref", "")
+            if ref.startswith(s.branch_prefix):
+                rid = ref[len(s.branch_prefix):]
+                # a rule's newest pull request counts (a closed one may have been replaced)
+                if rid not in pulls or p["number"] > pulls[rid]["number"]:
+                    pulls[rid] = p
+    out = []
+    for i in issues:
+        labels = [lab["name"] for lab in i.get("labels", [])]
+        meta = meta_of(i.get("body"), labels, s)
+        pull = pulls.get(meta.get("rule_id") or "")
+        out.append({
+            "number": i["number"],
+            "title": i["title"],
+            "url": i["html_url"],
+            "status": status_of(i, pull),
+            "created_at": i["created_at"],
+            "closed_at": i.get("closed_at"),
+            "table": meta.get("table"),
+            "columns": meta.get("columns") or [],
+            "scope": meta.get("scope"),
+            "predicate": meta.get("predicate") or {},
+            "rule_id": meta.get("rule_id"),
+            "pull": None if pull is None else {
+                "number": pull["number"], "url": pull["html_url"], "state": pull["state"],
+                "draft": bool(pull.get("draft")), "merged": bool(pull.get("merged_at")),
+            },
+        })
+    out.sort(key=lambda p: -p["number"])
+    with _cache_lock:
+        _cache[key] = (time.monotonic(), out)
+    return out
+
+
+def forget(gh: GitHub, dataset: str | None = None, issue: int | None = None) -> None:
+    """After filing one: the next listing asks GitHub again, and includes the new issue even before GitHub's
+    listing does."""
+    with _cache_lock:
+        for k in [k for k in _cache if k[0] == gh.repo]:
+            del _cache[k]
+        if dataset is not None and issue is not None:
+            _recent.setdefault((gh.repo, dataset), set()).add(issue)
+
+
+def known_statuses(repo: str, dataset: str, settings: Settings) -> dict[int, str]:
+    """The statuses last fetched, by issue number, without asking GitHub (for callers that must stay fast)."""
+    with _cache_lock:
+        hit = _cache.get((repo, dataset, settings))
+    return {p["number"]: p["status"] for p in hit[1]} if hit else {}

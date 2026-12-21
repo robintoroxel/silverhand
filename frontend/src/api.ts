@@ -416,6 +416,25 @@ export interface Filed {
   impact: { rows: number; matches: number; touched: number | null; kind: string | null } | null;
 }
 
+/** a proposal filed as an issue in the rules repo, and what became of it */
+export interface ProposalInfo {
+  number: number;
+  title: string;
+  url: string;
+  status: "proposed" | "in-review" | "deployed" | "dismissed" | "closed";
+  created_at: string;
+  closed_at: string | null;
+  table: string | null;
+  columns: string[];
+  scope: "standing" | "one-off" | null;
+  predicate: Partial<Predicate>;
+  rule_id: string | null;
+  pull: { number: number; url: string; state: string; draft: boolean; merged: boolean } | null;
+  /** the time it covers, ms; null: open at that end (both null: no time) */
+  start: number | null;
+  end: number | null;
+}
+
 export interface OpenIssue {
   number: number;
   title: string;
@@ -524,6 +543,9 @@ export const api = {
     ),
   createAnomaly: (body: unknown) =>
     fetch("/api/anomalies", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => json<Anomaly & { github: Filed | null }>(r)),
+  /** every proposal of this dataset in the rules repo (none without one); fresh: not the server's last listing */
+  proposals: (fresh = false) =>
+    fetch(`/api/proposals${fresh ? "?fresh=true" : ""}`).then((r) => json<{ repo: string | null; proposals: ProposalInfo[]; error?: string }>(r)),
   /** the rules repo proposals go to (null: recorded locally only), and its open proposals on this table */
   issues: (table: string) => fetch(`/api/issues?table=${encodeURIComponent(table)}`).then((r) => json<{ repo: string | null; open: OpenIssue[]; error?: string }>(r)),
   counts: (table: string, grain: Grain, where?: WhereClause[]) => fetch(`/api/counts/${encodeURIComponent(table)}?grain=${grain}${whereQ(where)}`).then((r) => json<Counts>(r)),

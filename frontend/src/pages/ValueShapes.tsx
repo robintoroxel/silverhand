@@ -7,6 +7,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Catalog, type ShapeColumn, type ShapeProfile } from "../api";
 import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
+import { ProposalList } from "../shared/ProposalList";
+import { MarkCard, type Card } from "../shared/MarkCard";
+import { drawMark, hitMark, markTitle, overlaps, shown as shownProposal, useProposals, winOf, type Mark, type ProposalInfo } from "../shared/proposals";
 import { cutText, prepare, useSize, useWheel } from "../shared/canvas";
 import { Scrollbar } from "../shared/Scrollbar";
 import { countsHash, dayOf, fmtSeg, navigate, segText, shapesHash, type SharedProps, type Win } from "../links";
@@ -189,6 +192,10 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
   const [onlyRare, setOnlyRare] = useState(() => localStorage.getItem("sh.shapes.onlyRare") === "1");
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set()); // tables whose quiet columns are shown
   const [overFold, setOverFold] = useState<string | null>(null);
+  const [overMark, setOverMark] = useState(false);
+  const { list: proposals } = useProposals();
+  const marks = useRef<Mark[]>([]); // the GitHub marks drawn, for clicks
+  const [card, setCard] = useState<Card | null>(null); // a clicked mark's proposals, read before leaving for GitHub
   const [proposal, setProposal] = useState<Proposal | null>(null);
   /** Ctrl+drag across a column's periods: the span it will select */
   const [sweep, setSweep] = useState<{ col: Col; a: number; b: number } | null>(null);
@@ -545,6 +552,46 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
       ctx.fillText(cutText(ctx, tableLabel(top.table), LW - 16), 8, PIN / 2);
     }
     // date axis labels at the top edge
+    // the proposals filed on GitHub: a mark on each of their columns where their time starts in view (on the
+    // table's line when they name no column, or none of theirs is shown)
+    marks.current = [];
+    const live = proposals.filter((p) => shownProposal(p) && p.table && winOf(p));
+    if (live.length)
+      inPlot(() => {
+        const firstIn = (p: ProposalInfo) => {
+          const w = winOf(p)!;
+          for (let i = i0; i < i1; i++) if (overlaps(w, prof.starts[i], prof.ends[i])) return i;
+          return -1;
+        };
+        const at = new Map<string, { x: number; y: number; ps: ProposalInfo[] }>();
+        const put = (p: ProposalInfo, i: number, y: number) => {
+          const x = xOf(i) + bw / 2;
+          const key = `${Math.round(x)} ${Math.round(y)}`;
+          const cur = at.get(key);
+          if (cur) cur.ps.push(p);
+          else at.set(key, { x, y, ps: [p] });
+        };
+        const placed = new Set<number>();
+        const heads = new Map<string, number>(); // a table's line, y
+        for (const r of rows.list) {
+          const y = r.y - view.y;
+          if (r.kind === "table") heads.set(r.table, y);
+          if (r.kind !== "col") continue;
+          for (const p of live) {
+            if (p.table !== r.col.c.table || !p.columns.includes(r.col.c.column)) continue;
+            placed.add(p.number);
+            const i = firstIn(p);
+            if (i >= 0 && y + r.size.lane > AXIS && y < size.h) put(p, i, Math.max(AXIS + 10, y + 10));
+          }
+        }
+        for (const p of live) {
+          const y = heads.get(p.table!);
+          if (placed.has(p.number) || y == null || y + TH < AXIS || y > size.h) continue;
+          const i = firstIn(p);
+          if (i >= 0) put(p, i, y + TH / 2 + 2);
+        }
+        marks.current = [...at.values()].map(({ x, y, ps }) => drawMark(ctx, x, y, 16, ps));
+      });
     ctx.fillStyle = "rgba(15,17,20,0.85)";
     ctx.fillRect(LW, 0, plotW + 12, AXIS);
     ctx.fillStyle = "#8a919c";
@@ -608,6 +655,9 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
       }
     }
     setOverFold(foldAt(e.clientY - r.top)?.table ?? null);
+    const m = hitMark(marks.current, e.clientX - r.left, e.clientY - r.top);
+    setOverMark(!!m);
+    (e.currentTarget as HTMLCanvasElement).title = m ? markTitle(m) : "";
     const h = hit(e.clientX - r.left, e.clientY - r.top);
     setHover(h ? { ...h, x: e.clientX - r.left, y: e.clientY - r.top } : null);
   };
@@ -629,6 +679,8 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
     drag.current = null;
     if (!g || g.moved || !prof) return;
     const r = (e.currentTarget as Element).getBoundingClientRect();
+    const m = hitMark(marks.current, e.clientX - r.left, e.clientY - r.top);
+    if (m) return setCard({ m, x: e.clientX, y: e.clientY });
     const fold = foldAt(e.clientY - r.top);
     if (fold) {
       const next = new Set(opened);
@@ -741,7 +793,8 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
       </div>
       <div className="page-canvas">
         <div className="canvas-wrap" ref={setWrap}>
-          <canvas ref={cv} style={overFold ? { cursor: "pointer" } : undefined} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => (setHover(null), setOverFold(null))} />
+          <canvas ref={cv} style={overFold || overMark ? { cursor: "pointer" } : undefined} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => (setHover(null), setOverFold(null))} />
+          {card ? <MarkCard card={card} tz={tz} onClose={() => setCard(null)} /> : null}
           {prof && view ? (
             <Scrollbar
               total={rows.h}
@@ -835,6 +888,13 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
                   <button className="primary" onClick={propose}>
                     Propose anomaly…
                   </button>
+                  <ProposalList
+                    list={proposals.filter((p) => {
+                      const w = winOf(p);
+                      const [a, b] = win ?? [prof.starts[selI], prof.ends[selI]];
+                      return p.table === sel.col.c.table && (!p.columns.length || p.columns.includes(sel.col.c.column)) && !!w && overlaps(w, a, b);
+                    })}
+                  />
                   <SelectionPanel
                     table={catalog.tables.find((x) => x.name === sel.col.c.table)!}
                     win={win ?? [prof.starts[selI], prof.ends[selI]]}
