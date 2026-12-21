@@ -36,7 +36,7 @@ from typing import Any, Callable
 from silverhand import Control
 
 from .pages import PageCache, code_version
-from .store import Store, signature
+from .store import Loading, Store, signature
 
 MAX_LOADED = int(os.environ.get("SILVERHAND_MAX_LOADED", "2"))
 WATCH_SECONDS = float(os.environ.get("SILVERHAND_WATCH", "2"))
@@ -62,6 +62,7 @@ class Dataset:
     lock: threading.Lock = field(default_factory=threading.Lock)
     load_lock: threading.Lock = field(default_factory=threading.Lock)  # held while the tables load, which can take long
     check_lock: threading.Lock = field(default_factory=threading.Lock)
+    loading: Loading = field(default_factory=Loading)  # how far the tables are in loading, for the pages
     published: tuple[str, tuple | None] = ("", None)  # the version, and the files behind it
     _describe: tuple[tuple, dict[str, Any], str] | None = None  # files' stamps, dataset.json, time zone
 
@@ -81,7 +82,7 @@ class Dataset:
             self.before_load(self)
         with self.load_lock:
             if self._store is None:
-                self._store = Store(self.dir)
+                self._store = Store(self.dir, self.loading)
             return self._store
 
     def check(self) -> bool:

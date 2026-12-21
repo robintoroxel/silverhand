@@ -24,6 +24,7 @@ import "@fontsource/red-hat-display/800.css";
 import "@fontsource/red-hat-text/400.css";
 import "@fontsource/red-hat-text/600.css";
 import "./countsMap.css";
+import { LoadingNote } from "../shared/LoadingNote";
 
 // ------------------------------------------------------------------ layout (world units)
 const D = 10; // day cell
@@ -1881,7 +1882,7 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
           <canvas ref={cv} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => setHover(null)} onDoubleClick={onDouble} />
           {card ? <MarkCard card={card} tz={tz} onClose={() => setCard(null)} /> : null}
           <canvas ref={over} className="over" />
-          {!plan || !Object.keys(days).length ? <div className="canvas-note">Counting rows per day…</div> : null}
+          {!plan || !Object.keys(days).length ? <LoadingNote>Counting rows per day…</LoadingNote> : null}
           {hover ? <Tip n={hover.n} x={hover.x} y={hover.y} w={size.w} tables={tables.map((t) => t.name)} name={labelOf} dayVal={dayVal} value={value} rank={rankFor(hover.n)} usual={usualOf(hover.n)} /> : null}
           {crumb ? (
             <div className="map-crumb">

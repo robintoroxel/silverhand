@@ -7,6 +7,7 @@ import { WeekdayPatterns } from "./pages/WeekdayPatterns";
 import { dayOf, navigate, parseSeg, parseSpan, parseWin, type Win } from "./links";
 import { NOWHERE, pageLink, remember, type PlaceContext, type Route } from "./place";
 import { parseRef } from "./shared/reference";
+import { LoadingNote } from "./shared/LoadingNote";
 
 const VERSION = "0.7.2";
 
@@ -109,6 +110,11 @@ export function App() {
       {err && !catalog ? (
         <div className="empty">
           Can't reach the API ({err}). Start it with <code>uv run silverhand-api</code>, and generate data with <code>uv run silverhand-synth</code>.
+        </div>
+      ) : null}
+      {!err && !catalog ? (
+        <div className="app-wait">
+          <LoadingNote>Opening the dataset…</LoadingNote>
         </div>
       ) : null}
       {catalog && catalog.tables.length === 0 ? (

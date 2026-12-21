@@ -513,9 +513,20 @@ async function json<T>(r: Response): Promise<T> {
   return r.json() as Promise<T>;
 }
 
+/** GET /api/loading: the dataset's tables while they load into the server */
+export interface Loading {
+  /** share done, by bytes of the tables' files */
+  fraction: number;
+  table: string | null;
+  tables_done: number;
+  tables: number;
+}
+
 export const api = {
   datasets: () => window.fetch("/api/datasets").then((r) => json<{ default: string | null; datasets: DatasetInfo[] }>(r)),
   catalog: () => fetch("/api/catalog").then((r) => json<Catalog>(r)),
+  /** how far the dataset's tables are in loading (null: they are not); answers at once */
+  loading: () => fetch("/api/loading").then((r) => json<{ loading: Loading | null }>(r)),
   sample: (table: string, start: number, end: number, first: string[] = [], o: { where?: WhereClause[]; limit?: number; cols?: number } = {}) =>
     fetch(
       `/api/sample/${encodeURIComponent(table)}?${new URLSearchParams({
