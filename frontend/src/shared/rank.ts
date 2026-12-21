@@ -28,23 +28,3 @@ export function ranker(values: ArrayLike<number>): (x: number) => number {
     return (below[lo] - 1 + (x - a[lo - 1]) / (a[lo] - a[lo - 1])) / (n - 1);
   };
 }
-
-/**
- * A rank to colour by: pulled to the middle (0.5) while x is hardly off the median of the values, by ratio or by
- * counting noise, so that a table that is level doesn't spread its noise over the whole ramp. The pull is gone at
- * 3 Poisson standard deviations and about a quarter off. An empty cell keeps its rank, and so does every cell where
- * most are empty: nothing at all is not "about usual". Keeps the order of the ranks.
- */
-export function calmRanker(values: ArrayLike<number>, rank: (x: number) => number): (x: number) => number {
-  const sorted = Float64Array.from(values).filter(Number.isFinite).sort();
-  const med = sorted.length ? sorted[sorted.length >> 1] : 0;
-  const ramp = (x: number, from: number, to: number) => Math.max(0, Math.min(1, (x - from) / (to - from)));
-  return (x) => {
-    const u = rank(x);
-    if (!med || !x) return u;
-    const noise = Math.abs(x - med) / Math.sqrt(med + 1);
-    const ratio = Math.abs(Math.log2((x + 1) / (med + 1)));
-    const far = Math.min(ramp(noise, 1, 3), ramp(ratio, 0.05, 0.32));
-    return 0.5 + (u - 0.5) * far;
-  };
-}
