@@ -39,11 +39,22 @@ export function useProposals(): { repo: string | null; list: ProposalInfo[] } {
       );
     load();
     const again = () => load(true);
+    // back from GitHub (an issue closed, a rule merged): ask again at once, past the server's last listing
+    let asked = 0;
+    const back = () => {
+      if (document.visibilityState !== "visible" || Date.now() - asked < 2000) return; // focus and visibility come together
+      asked = Date.now();
+      load(true);
+    };
     window.addEventListener(PROPOSALS_CHANGED, again);
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener("focus", back);
     const every = window.setInterval(() => load(), 60_000);
     return () => {
       live = false;
       window.removeEventListener(PROPOSALS_CHANGED, again);
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("focus", back);
       window.clearInterval(every);
     };
   }, []);
