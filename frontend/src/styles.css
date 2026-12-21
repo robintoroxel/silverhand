@@ -2174,3 +2174,28 @@ td.seg-pick:hover {
   cursor: pointer;
   font-size: inherit;
 }
+
+/* What changes the main view, under the page tabs: the page's own switches, the table's segments and the reference */
+.view-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 22px;
+  padding: 6px 14px;
+  background: #121418;
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+}
+.view-bar label {
+  font-size: 11px;
+}
+.view-bar .seg-control,
+.view-bar .ref-picker {
+  margin: 0;
+}
+.view-ctl {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}

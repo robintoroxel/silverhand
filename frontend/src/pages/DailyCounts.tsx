@@ -1827,72 +1827,9 @@ export function DailyCounts({ catalog: cat, scan, anomalies, table: tableUrl, da
   };
 
   return (
-    <div className="page-canvas map">
-      <div className="canvas-wrap" ref={setWrap}>
-        <canvas ref={cv} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => setHover(null)} onDoubleClick={onDouble} />
-        <canvas ref={over} className="over" />
-        {!plan || !Object.keys(days).length ? <div className="canvas-note">Counting rows per day…</div> : null}
-        {hover ? <Tip n={hover.n} x={hover.x} y={hover.y} w={size.w} tables={tables.map((t) => t.name)} name={labelOf} dayVal={dayVal} value={value} rank={rankFor(hover.n)} usual={usualOf(hover.n)} /> : null}
-        {crumb ? (
-          <div className="map-crumb">
-            {crumb}
-            <small>cells are {cellsAre}</small>
-          </div>
-        ) : null}
-      </div>
-      <aside className={`side map-panel${panelMin ? " min" : ""}`}>
-        <div className="map-head">
-          <h1>Daily Counts</h1>
-          <button type="button" onClick={() => setPanelMin(!panelMin)}>
-            {panelMin ? "Show" : "Hide"}
-          </button>
-        </div>
-        <section className="usual">
-          <h4>Far from usual</h4>
-          <MultipleSlider label="Days" value={dayMultiple} initial={DAY_MULTIPLE} onChange={setDayMultiple} />
-          <MultipleSlider label="Hours" value={hourMultiple} initial={HOUR_MULTIPLE} onChange={setHourMultiple} />
-        </section>
-        {Object.keys(days).length ? <EventList title="Spikes and gaps" empty={`None: no day is over ${dayMultiple}× or empty, and the scan has no row-count findings here.`} items={eventList} spike={SPIKE} day={day} pick={table ?? pick} name={labelOf} onPick={goTo} /> : null}
-        {strayList.length ? <EventList title="Suspicious dates" items={strayList} spike={SPIKE} day={day} pick={table ?? pick} name={labelOf} onPick={goTo} /> : null}
-        <div className="map-lab">Colour</div>
-        <div className="legend-bar" style={{ background: `linear-gradient(90deg, ${EMBER.join(", ")})` }} />
-        <div className="map-ends">
-          <span>fewest rows</span>
-          <span>most</span>
-        </div>
-        <div className="map-keys">
-          <span>
-            <i style={{ background: SPIKE }} /> spike
-          </span>
-          <span>
-            <i className="hole" /> gap
-          </span>
-          <span>
-            <i className="rim" /> one inside
-          </span>
-          {strayList.length ? (
-            <span>
-              <i className="stray" /> suspicious date
-            </span>
-          ) : null}
-        </div>
-        <p className="muted small">Each cell is ranked among the cells of its level: a table's days among its days, its hours among its hours. Ordinary cells stay dark; only spikes and gaps are bright. A day holds one cell per table, always in the same place.</p>
-        <label className="map-check">
-          <input type="checkbox" checked={showFindings} onChange={(e) => setShowFindings(e.target.checked)} /> Scan findings, in their status colour
-        </label>
-        <div className="map-bar">
-          <button type="button" onClick={() => zoomBy(2.5)}>
-            Zoom in
-          </button>
-          <button type="button" onClick={() => zoomBy(1 / 2.5)}>
-            Zoom out
-          </button>
-          <button type="button" onClick={home}>
-            Whole span
-          </button>
-        </div>
-        <p className="muted small">Ctrl+scroll or pinch zooms, scroll or drag pans.</p>
-        <label className="side-row">
+    <>
+      <div className="view-bar">
+        <label className="view-ctl small">
           <span className="muted small">Table</span>
           <select value={tableUrl ?? ""} onChange={(e) => navigate(countsHash({ table: e.target.value || null, day }), true)}>
             <option value="">All tables, nested in each day</option>
@@ -1913,130 +1850,198 @@ export function DailyCounts({ catalog: cat, scan, anomalies, table: tableUrl, da
             onChange={(sp, sg) => navigate(countsHash({ table: tableUrl, pick: tableUrl ? null : pickUrl, day, win, seg: sg, split: sp }), true)}
           />
         ) : null}
+        {!segTable ? <span className="muted small">Select a table to split it or keep to a segment.</span> : null}
         {plan ? (
           <RefPicker against={against} tz={tz} selWin={selWin} onChange={(r) => navigate(go({ table, day, pick, win, against: r }), true)} />
         ) : null}
-        <details className="map-about">
-          <summary>How to read it</summary>
-          <p className="muted small">
-            Levels: <b>{levels}</b>
-            {table && plan ? (
-              <> · decided from the data: {fmtNum(plan.tables[table]?.rows_per_active_hour)} rows per active hour on average, finer cells only while they still average 5 rows.</>
-            ) : plan ? (
-              <>
-                {" "}
-                · every day holds one cell per table (rows per database), in the same places at every zoom. Zoom in for the names, then each table’s hours (4 across, 6 down) and as deep as its data goes:{" "}
-                {tables.map((t, i) => (
-                  <span key={t.name}>
-                    {i ? ", " : ""}
-                    {t.name} {stepsOf(t.name).length ? unit(stepsOf(t.name)[stepsOf(t.name).length - 1]) : "days"}
-                  </span>
-                ))}
-                .
-              </>
-            ) : null}
-          </p>
-          <p className="muted small">
-            Each cell is ranked among its table's cells of its level, from the fewest rows (dark) to the most; ordinary cells stay muted. Usual is {refText(against, tz)}{against.kind === "earlier" ? " (their median; the next weeks while there are fewer than 3)" : ""}: the choice above, the same on every page.{" "}
-            A glowing rim marks a box with a spike or gap inside (by rows: white-hot for a spike, blue for a gap; the empty cells themselves are holes in the map, edged in dashed blue): a brighter, wider glow means further from usual, ordinary cells stay dark, and rims nest, from the day to the table to the hour, down to the cell itself. Days get one by the count rule (over {dayMultiple}×, or empty) or a row-count finding of the scan; spikes of single hours (over {hourMultiple}×) show in their own cell and, zoomed in, around their hour and table. The sliders set both multiples; empty cells and findings are marked at any setting. A finding on one group of rows, such as one carrier, only has the rim: the table's total hides it.{" "}
-            Hatched tiles behind a dashed line are suspicious dates: rows far outside their table's span, mostly placeholder timestamps such as 1970-01-01. They are not part of the calendar and have no usual, so only their rows are counted. <b>No date</b> is the tile of the rows whose time is empty. Ctrl+scroll or pinch to zoom, scroll or drag to pan, double-click to dive, click a day to read it.
-          </p>
-        </details>
-        {selDay ? (
-          <section className="side-sel" ref={daySection}>
-            <h3>{allSpan ? fmtWin(win!, tz) : fmtDay(selDay.key)}</h3>
-            {table || pick ? (
-              <>
-                {!table ? <h4>{labelOf(pick!)}</h4> : null}
-                <DayTable t={(table ?? pick)!} k={selDay.key} known={defaultDate(selDay)} dayVal={dayVal} days={days[(table ?? pick)!]} event={events.get((table ?? pick)!)?.byDay.get(selDay.key)} onPropose={() => propose((table ?? pick)!)} />
-              </>
-            ) : null}
-            {allSpan ? (
-              <SpanTables rows={spanRows} name={labelOf} href={(t) => go({ day: selDay.key, pick: t, win })} />
-            ) : table ? null : (
-              <table className="grid small">
-                <thead>
-                  <tr>
-                    <th>table</th>
-                    <th className="num">rows</th>
-                    <th className="num">usual</th>
-                    <th className="num">×</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {tables.map((t) => {
-                    const x = dayVal(t.name, selDay.key);
-                    return (
-                      <tr key={t.name} className={pick === t.name ? "picked" : ""}>
-                        <td>
-                          <a href={go({ day: selDay.key, pick: t.name })} title="Pick this table's day">
-                            {labelOf(t.name)}
-                          </a>{" "}
-                          <a className="muted" href={go({ table: t.name, day: selDay.key })} title={`Show only ${labelOf(t.name)}, every day filled with it`}>
-                            ⤢
-                          </a>
-                        </td>
-                        <td className="num">{x ? fmtNum(x.n) : "–"}</td>
-                        <td className="num">{x && Number.isFinite(x.med) ? fmtNum(x.med) : "–"}</td>
-                        <td className="num">
-                          {x && x.v != null ? (
-                            <span className="mult" style={{ background: countCss(x.v) }}>
-                              {fmtMult(x.n / Math.max(x.med, 1))}
-                            </span>
-                          ) : (
-                            "–"
-                          )}
-                        </td>
-                        <td>
-                          <button className="small" onClick={() => propose(t.name)} title={`Propose an anomaly on ${labelOf(t.name)} for this day`}>
-                            Propose…
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
-            {selInfo && selWin && win && !table ? (
-              <a className="small" href={countsHash({ day, win: [Math.min(...spanDays(win).map((d) => d.start)), Math.max(...spanDays(win).map((d) => d.end))] })} title="The same days, every table">
-                Every table in this span
-              </a>
-            ) : null}
-            {selInfo && selWin ? (
-              <SelectionPanel table={selInfo} win={selWin} tz={tz} seg={seg} against={against} onSeg={(sg) => navigate(go({ table, day, pick, win, seg: sg, split: split && sg && sg.column !== split ? null : undefined }), true)} />
-            ) : null}
-            {allSpan ? (
-              <FindingList title="Scan findings in this span" marks={marks.filter((m) => m.f.start < win![1] && m.f.end > win![0])} tz={tz} hl={findingId} />
-            ) : (
-              <FindingList title="Scan findings on this day" marks={dayMarks} tz={tz} hl={findingId} />
-            )}
+        <label className="check small">
+          <input type="checkbox" checked={showFindings} onChange={(e) => setShowFindings(e.target.checked)} /> Scan findings, in their status colour
+        </label>
+      </div>
+      <div className="page-canvas map">
+        <div className="canvas-wrap" ref={setWrap}>
+          <canvas ref={cv} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => setHover(null)} onDoubleClick={onDouble} />
+          <canvas ref={over} className="over" />
+          {!plan || !Object.keys(days).length ? <div className="canvas-note">Counting rows per day…</div> : null}
+          {hover ? <Tip n={hover.n} x={hover.x} y={hover.y} w={size.w} tables={tables.map((t) => t.name)} name={labelOf} dayVal={dayVal} value={value} rank={rankFor(hover.n)} usual={usualOf(hover.n)} /> : null}
+          {crumb ? (
+            <div className="map-crumb">
+              {crumb}
+              <small>cells are {cellsAre}</small>
+            </div>
+          ) : null}
+        </div>
+        <aside className={`side map-panel${panelMin ? " min" : ""}`}>
+          <div className="map-head">
+            <h1>Daily Counts</h1>
+            <button type="button" onClick={() => setPanelMin(!panelMin)}>
+              {panelMin ? "Show" : "Hide"}
+            </button>
+          </div>
+          <section className="usual">
+            <h4>Far from usual</h4>
+            <MultipleSlider label="Days" value={dayMultiple} initial={DAY_MULTIPLE} onChange={setDayMultiple} />
+            <MultipleSlider label="Hours" value={hourMultiple} initial={HOUR_MULTIPLE} onChange={setHourMultiple} />
           </section>
-        ) : (
-          <FindingList
-            title="Row-count findings"
-            marks={marks.filter((m) => !table || m.f.table === baseOf(table)).sort((a, b) => a.f.start - b.f.start)}
-            tz={tz}
-            hl={findingId}
-            onPick={(m) => navigate(go({ table, day: dayOf(m.f.start, tz), pick: table ? null : m.f.table, finding: m.f.id }), true)}
-            empty={scan?.findings.length ? "None: the scan flagged no spikes or gaps here." : "Run the tests on the Anomalies page to see findings here."}
+          {Object.keys(days).length ? <EventList title="Spikes and gaps" empty={`None: no day is over ${dayMultiple}× or empty, and the scan has no row-count findings here.`} items={eventList} spike={SPIKE} day={day} pick={table ?? pick} name={labelOf} onPick={goTo} /> : null}
+          {strayList.length ? <EventList title="Suspicious dates" items={strayList} spike={SPIKE} day={day} pick={table ?? pick} name={labelOf} onPick={goTo} /> : null}
+          <div className="map-lab">Colour</div>
+          <div className="legend-bar" style={{ background: `linear-gradient(90deg, ${EMBER.join(", ")})` }} />
+          <div className="map-ends">
+            <span>fewest rows</span>
+            <span>most</span>
+          </div>
+          <div className="map-keys">
+            <span>
+              <i style={{ background: SPIKE }} /> spike
+            </span>
+            <span>
+              <i className="hole" /> gap
+            </span>
+            <span>
+              <i className="rim" /> one inside
+            </span>
+            {strayList.length ? (
+              <span>
+                <i className="stray" /> suspicious date
+              </span>
+            ) : null}
+          </div>
+          <p className="muted small">Each cell is ranked among the cells of its level: a table's days among its days, its hours among its hours. Ordinary cells stay dark; only spikes and gaps are bright. A day holds one cell per table, always in the same place.</p>
+          <div className="map-bar">
+            <button type="button" onClick={() => zoomBy(2.5)}>
+              Zoom in
+            </button>
+            <button type="button" onClick={() => zoomBy(1 / 2.5)}>
+              Zoom out
+            </button>
+            <button type="button" onClick={home}>
+              Whole span
+            </button>
+          </div>
+          <p className="muted small">Ctrl+scroll or pinch zooms, scroll or drag pans.</p>
+          <details className="map-about">
+            <summary>How to read it</summary>
+            <p className="muted small">
+              Levels: <b>{levels}</b>
+              {table && plan ? (
+                <> · decided from the data: {fmtNum(plan.tables[table]?.rows_per_active_hour)} rows per active hour on average, finer cells only while they still average 5 rows.</>
+              ) : plan ? (
+                <>
+                  {" "}
+                  · every day holds one cell per table (rows per database), in the same places at every zoom. Zoom in for the names, then each table’s hours (4 across, 6 down) and as deep as its data goes:{" "}
+                  {tables.map((t, i) => (
+                    <span key={t.name}>
+                      {i ? ", " : ""}
+                      {t.name} {stepsOf(t.name).length ? unit(stepsOf(t.name)[stepsOf(t.name).length - 1]) : "days"}
+                    </span>
+                  ))}
+                  .
+                </>
+              ) : null}
+            </p>
+            <p className="muted small">
+              Each cell is ranked among its table's cells of its level, from the fewest rows (dark) to the most; ordinary cells stay muted. Usual is {refText(against, tz)}{against.kind === "earlier" ? " (their median; the next weeks while there are fewer than 3)" : ""}: the choice above, the same on every page.{" "}
+              A glowing rim marks a box with a spike or gap inside (by rows: white-hot for a spike, blue for a gap; the empty cells themselves are holes in the map, edged in dashed blue): a brighter, wider glow means further from usual, ordinary cells stay dark, and rims nest, from the day to the table to the hour, down to the cell itself. Days get one by the count rule (over {dayMultiple}×, or empty) or a row-count finding of the scan; spikes of single hours (over {hourMultiple}×) show in their own cell and, zoomed in, around their hour and table. The sliders set both multiples; empty cells and findings are marked at any setting. A finding on one group of rows, such as one carrier, only has the rim: the table's total hides it.{" "}
+              Hatched tiles behind a dashed line are suspicious dates: rows far outside their table's span, mostly placeholder timestamps such as 1970-01-01. They are not part of the calendar and have no usual, so only their rows are counted. <b>No date</b> is the tile of the rows whose time is empty. Ctrl+scroll or pinch to zoom, scroll or drag to pan, double-click to dive, click a day to read it.
+            </p>
+          </details>
+          {selDay ? (
+            <section className="side-sel" ref={daySection}>
+              <h3>{allSpan ? fmtWin(win!, tz) : fmtDay(selDay.key)}</h3>
+              {table || pick ? (
+                <>
+                  {!table ? <h4>{labelOf(pick!)}</h4> : null}
+                  <DayTable t={(table ?? pick)!} k={selDay.key} known={defaultDate(selDay)} dayVal={dayVal} days={days[(table ?? pick)!]} event={events.get((table ?? pick)!)?.byDay.get(selDay.key)} onPropose={() => propose((table ?? pick)!)} />
+                </>
+              ) : null}
+              {allSpan ? (
+                <SpanTables rows={spanRows} name={labelOf} href={(t) => go({ day: selDay.key, pick: t, win })} />
+              ) : table ? null : (
+                <table className="grid small">
+                  <thead>
+                    <tr>
+                      <th>table</th>
+                      <th className="num">rows</th>
+                      <th className="num">usual</th>
+                      <th className="num">×</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {tables.map((t) => {
+                      const x = dayVal(t.name, selDay.key);
+                      return (
+                        <tr key={t.name} className={pick === t.name ? "picked" : ""}>
+                          <td>
+                            <a href={go({ day: selDay.key, pick: t.name })} title="Pick this table's day">
+                              {labelOf(t.name)}
+                            </a>{" "}
+                            <a className="muted" href={go({ table: t.name, day: selDay.key })} title={`Show only ${labelOf(t.name)}, every day filled with it`}>
+                              ⤢
+                            </a>
+                          </td>
+                          <td className="num">{x ? fmtNum(x.n) : "–"}</td>
+                          <td className="num">{x && Number.isFinite(x.med) ? fmtNum(x.med) : "–"}</td>
+                          <td className="num">
+                            {x && x.v != null ? (
+                              <span className="mult" style={{ background: countCss(x.v) }}>
+                                {fmtMult(x.n / Math.max(x.med, 1))}
+                              </span>
+                            ) : (
+                              "–"
+                            )}
+                          </td>
+                          <td>
+                            <button className="small" onClick={() => propose(t.name)} title={`Propose an anomaly on ${labelOf(t.name)} for this day`}>
+                              Propose…
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+              {selInfo && selWin && win && !table ? (
+                <a className="small" href={countsHash({ day, win: [Math.min(...spanDays(win).map((d) => d.start)), Math.max(...spanDays(win).map((d) => d.end))] })} title="The same days, every table">
+                  Every table in this span
+                </a>
+              ) : null}
+              {selInfo && selWin ? (
+                <SelectionPanel table={selInfo} win={selWin} tz={tz} seg={seg} against={against} onSeg={(sg) => navigate(go({ table, day, pick, win, seg: sg, split: split && sg && sg.column !== split ? null : undefined }), true)} />
+              ) : null}
+              {allSpan ? (
+                <FindingList title="Scan findings in this span" marks={marks.filter((m) => m.f.start < win![1] && m.f.end > win![0])} tz={tz} hl={findingId} />
+              ) : (
+                <FindingList title="Scan findings on this day" marks={dayMarks} tz={tz} hl={findingId} />
+              )}
+            </section>
+          ) : (
+            <FindingList
+              title="Row-count findings"
+              marks={marks.filter((m) => !table || m.f.table === baseOf(table)).sort((a, b) => a.f.start - b.f.start)}
+              tz={tz}
+              hl={findingId}
+              onPick={(m) => navigate(go({ table, day: dayOf(m.f.start, tz), pick: table ? null : m.f.table, finding: m.f.id }), true)}
+              empty={scan?.findings.length ? "None: the scan flagged no spikes or gaps here." : "Run the tests on the Anomalies page to see findings here."}
+            />
+          )}
+        </aside>
+        {proposal ? (
+          <ProposeDialog
+            p={proposal}
+            table={catalog.tables.find((t) => t.name === proposal.table)!}
+            onCancel={() => setProposal(null)}
+            onDone={async (a, ids) => {
+              setProposal(null);
+              if (ids.length) await onLink(ids, a.anomaly_id);
+              onCreated();
+            }}
           />
-        )}
-      </aside>
-      {proposal ? (
-        <ProposeDialog
-          p={proposal}
-          table={catalog.tables.find((t) => t.name === proposal.table)!}
-          onCancel={() => setProposal(null)}
-          onDone={async (a, ids) => {
-            setProposal(null);
-            if (ids.length) await onLink(ids, a.anomaly_id);
-            onCreated();
-          }}
-        />
-      ) : null}
-    </div>
+        ) : null}
+      </div>
+    </>
   );
 }
 

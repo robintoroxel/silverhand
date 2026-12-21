@@ -732,28 +732,9 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
   if (err) return <div className="empty">Couldn't load the value shapes: {err}</div>;
 
   return (
-    <div className="page-canvas">
-      <div className="canvas-wrap" ref={setWrap}>
-        <canvas ref={cv} style={overFold ? { cursor: "pointer" } : undefined} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => (setHover(null), setOverFold(null))} />
-        {prof && view ? (
-          <Scrollbar
-            total={rows.h}
-            shown={size.h}
-            pos={view.y}
-            top={0}
-            height={size.h}
-            onScroll={(y) => {
-              setHover(null);
-              setOverFold(null);
-              setView((v) => v && { ...v, y: clampY(y) });
-            }}
-          />
-        ) : null}
-        {!prof ? <div className="canvas-note">Reading every value…</div> : null}
-        {hover && prof ? <ShapeTip col={hover.col} i={hover.i} strip={hover.strip} f={hover.f} x={hover.x} y={hover.y} w={size.w} prof={prof} shapesAt={shapesAt} /> : null}
-      </div>
-      <aside className="side">
-        <div className="side-row">
+    <>
+      <div className="view-bar">
+        <div className="view-ctl">
           <label className="check" title="Draw the usual shapes in lighter tones, to tell them apart">
             <input type="checkbox" checked={bright} onChange={(e) => setBright(e.target.checked)} /> bright rivers
           </label>
@@ -764,6 +745,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
         {table ? (
           <SegmentControl table={table} splits={splits} split={split} seg={seg} canSplit={false} onChange={(sp, sg) => navigate(shapesHash({ table, column, day, win, seg: sg, split: sp }), true)} />
         ) : null}
+        {!table ? <span className="muted small">Select a table to split it or keep to a segment.</span> : null}
         {prof ? (
           <RefPicker
             against={against}
@@ -772,239 +754,262 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
             onChange={(r) => navigate(shapesHash({ table, column, day, win, against: r }), true)}
           />
         ) : null}
-        {segLoading ? <p className="muted small">Reading {table}'s columns for {segText(seg!)} only…</p> : null}
-        <p className="muted small">
-          Every column over time, one bar per {prof?.grain ?? "day"}. Hover to read it, click to select it. Scroll for more columns, Ctrl+scroll or pinch to zoom time, drag to pan.
-        </p>
-        <details className="muted small">
-          <summary>How to read it</summary>
-          <p>
-            <b>Text</b> is reduced to its shape: <b>A</b> for a run of capitals, <b>a</b> for lower case, <b>9</b> for digits. Usual shapes (≥ {fmtPct(prof?.usual_share ?? 0.05)} of the values, or seen on at least half of the days) are{" "}
-            <span className="dot" style={{ background: (bright ? SLATE : QUIET)[0] }} /> slate, nulls dark gaps. Rare shapes stand in the lane above in hot colours <span className="dot" style={{ background: HOT[0] }} />
-            <span className="dot" style={{ background: HOT[1] }} />, on a log scale shared by all columns, the biggest one with an example.
+      </div>
+      <div className="page-canvas">
+        <div className="canvas-wrap" ref={setWrap}>
+          <canvas ref={cv} style={overFold ? { cursor: "pointer" } : undefined} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => (setHover(null), setOverFold(null))} />
+          {prof && view ? (
+            <Scrollbar
+              total={rows.h}
+              shown={size.h}
+              pos={view.y}
+              top={0}
+              height={size.h}
+              onScroll={(y) => {
+                setHover(null);
+                setOverFold(null);
+                setView((v) => v && { ...v, y: clampY(y) });
+              }}
+            />
+          ) : null}
+          {!prof ? <div className="canvas-note">Reading every value…</div> : null}
+          {hover && prof ? <ShapeTip col={hover.col} i={hover.i} strip={hover.strip} f={hover.f} x={hover.x} y={hover.y} w={size.w} prof={prof} shapesAt={shapesAt} /> : null}
+        </div>
+        <aside className="side">
+          {segLoading ? <p className="muted small">Reading {table}'s columns for {segText(seg!)} only…</p> : null}
+          <p className="muted small">
+            Every column over time, one bar per {prof?.grain ?? "day"}. Hover to read it, click to select it. Scroll for more columns, Ctrl+scroll or pinch to zoom time, drag to pan.
           </p>
-          <p>
-            <b>Numbers</b>: the median as a light line, the middle 50 % and 90 % of the values as bands. Values far outside the column's usual range, and numbers in a rare shape, stand in the lane above.
-          </p>
-          <p>
-            <b>Times</b>: the hour of day ({tz}) and the day of the month, lighter where more values fall, amber where they pile up as they hardly ever do in this column; the precision, stepped back where it is usual for the column (
-            {(prof?.precisions ?? []).map((name, k) => (
-              <span key={name}>
-                {k ? ", " : ""}
-                <span className="dot" style={{ background: COARSE[k] }} /> {name}
-              </span>
-            ))}
-            ); and the time since the table's other timestamps, with red ticks for values far outside its usual range.
-          </p>
-          <p>
-            <b>Every column</b>: nulls, and distinct values. For ids that is the share that is distinct: red where values repeat that usually don't.
-          </p>
-          <p>
-            <span className="hold-chip">placeholder?</span> names values that probably stand for a missing one (-999999, N/A, 1900-01-01), with a light cap on the periods that have them. A bar above a column marks a scan finding on format shapes. Ids, flags and text with nothing odd are folded into one line per table: click it to show them.
-          </p>
-        </details>
-        {sel && prof ? (
-          <section className="side-sel">
-            <h3>
-              {sel.col.c.table}.{sel.col.c.column}
-            </h3>
-            {selI !== null ? (
-              <>
-                <p>
-                  <b>{prof.grain === "day" ? fmtDay(prof.labels[selI]) : `${prof.grain} of ${prof.labels[selI]}`}</b> · {fmtNum(sel.col.c.rows[selI])} rows, {fmtNum(sel.col.c.rows[selI] - sel.col.nonnull[selI])} null
-                </p>
-                <Facts col={sel.col} i={selI} prof={prof} />
-                {sel.col.c.shapes.length ? (
+          <details className="muted small">
+            <summary>How to read it</summary>
+            <p>
+              <b>Text</b> is reduced to its shape: <b>A</b> for a run of capitals, <b>a</b> for lower case, <b>9</b> for digits. Usual shapes (≥ {fmtPct(prof?.usual_share ?? 0.05)} of the values, or seen on at least half of the days) are{" "}
+              <span className="dot" style={{ background: (bright ? SLATE : QUIET)[0] }} /> slate, nulls dark gaps. Rare shapes stand in the lane above in hot colours <span className="dot" style={{ background: HOT[0] }} />
+              <span className="dot" style={{ background: HOT[1] }} />, on a log scale shared by all columns, the biggest one with an example.
+            </p>
+            <p>
+              <b>Numbers</b>: the median as a light line, the middle 50 % and 90 % of the values as bands. Values far outside the column's usual range, and numbers in a rare shape, stand in the lane above.
+            </p>
+            <p>
+              <b>Times</b>: the hour of day ({tz}) and the day of the month, lighter where more values fall, amber where they pile up as they hardly ever do in this column; the precision, stepped back where it is usual for the column (
+              {(prof?.precisions ?? []).map((name, k) => (
+                <span key={name}>
+                  {k ? ", " : ""}
+                  <span className="dot" style={{ background: COARSE[k] }} /> {name}
+                </span>
+              ))}
+              ); and the time since the table's other timestamps, with red ticks for values far outside its usual range.
+            </p>
+            <p>
+              <b>Every column</b>: nulls, and distinct values. For ids that is the share that is distinct: red where values repeat that usually don't.
+            </p>
+            <p>
+              <span className="hold-chip">placeholder?</span> names values that probably stand for a missing one (-999999, N/A, 1900-01-01), with a light cap on the periods that have them. A bar above a column marks a scan finding on format shapes. Ids, flags and text with nothing odd are folded into one line per table: click it to show them.
+            </p>
+          </details>
+          {sel && prof ? (
+            <section className="side-sel">
+              <h3>
+                {sel.col.c.table}.{sel.col.c.column}
+              </h3>
+              {selI !== null ? (
+                <>
+                  <p>
+                    <b>{prof.grain === "day" ? fmtDay(prof.labels[selI]) : `${prof.grain} of ${prof.labels[selI]}`}</b> · {fmtNum(sel.col.c.rows[selI])} rows, {fmtNum(sel.col.c.rows[selI] - sel.col.nonnull[selI])} null
+                  </p>
+                  <Facts col={sel.col} i={selI} prof={prof} />
+                  {sel.col.c.shapes.length ? (
+                  <table className="grid small">
+                    <thead>
+                      <tr>
+                        <th />
+                        <th>shape</th>
+                        <th className="num">values</th>
+                        <th className="num">share</th>
+                        <th>example</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {shapesAt(sel.col, selI).map((x) => (
+                        <tr key={x.j} className={x.s.usual ? "" : "rare"}>
+                          <td>
+                            <span className="dot" style={{ background: sel.col.color[x.j] }} title={x.s.usual ? "usual" : "rare"} />
+                          </td>
+                          <td className="mono" title={x.s.shape}>
+                            {shapeName(x.s.shape)}
+                          </td>
+                          <td className="num">{fmtNum(x.k)}</td>
+                          <td className="num">{fmtPct(x.k / Math.max(1, sel.col.nonnull[selI]), 1)}</td>
+                          <td className="mono ellipsis" title={x.ex}>
+                            {brief(x.ex)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  ) : null}
+                  <button className="primary" onClick={propose}>
+                    Propose anomaly…
+                  </button>
+                  <SelectionPanel
+                    table={catalog.tables.find((x) => x.name === sel.col.c.table)!}
+                    win={win ?? [prof.starts[selI], prof.ends[selI]]}
+                    tz={tz}
+                    column={sel.col.c.column}
+                    seg={seg}
+                    against={against}
+                    onSeg={(sg) => navigate(shapesHash({ table, column, day, win, seg: sg, split: split && sg && sg.column !== split ? null : undefined }), true)}
+                  />
+                </>
+              ) : (
+                <p className="muted">Click a bar of this column to read that {prof.grain}.</p>
+              )}
+              {sel.col.c.placeholders.length ? (
+                <>
+                  <h4>
+                    <span className="hold-chip">placeholder?</span>
+                  </h4>
+                  <table className="grid small">
+                    <thead>
+                      <tr>
+                        <th>value</th>
+                        <th>looks like</th>
+                        <th className="num">values</th>
+                        <th>seen</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sel.col.c.placeholders.map((p) => {
+                        const [a, b] = [p.cells[0][0], p.cells[p.cells.length - 1][0]];
+                        return (
+                          <tr key={p.value}>
+                            <td className="mono">{holdText(p.value)}</td>
+                            <td>{p.what}</td>
+                            <td className="num">{fmtNum(p.count)}</td>
+                            <td className="small">
+                              <a href={shapesHash({ table: sel.col.c.table, column: sel.col.c.column, day: prof.labels[a] })}>{prof.labels[a]}</a>
+                              {b !== a ? ` → ${prof.labels[b]}` : ""}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </>
+              ) : null}
+              {sel.col.c.shapes.length ? (
+              <details>
+                <summary className="small">Shape inventory ({sel.col.c.shapes.length})</summary>
                 <table className="grid small">
                   <thead>
                     <tr>
                       <th />
                       <th>shape</th>
-                      <th className="num">values</th>
                       <th className="num">share</th>
+                      <th>seen</th>
                       <th>example</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {shapesAt(sel.col, selI).map((x) => (
-                      <tr key={x.j} className={x.s.usual ? "" : "rare"}>
+                    {sel.col.c.shapes.map((s, j) => (
+                      <tr key={j}>
                         <td>
-                          <span className="dot" style={{ background: sel.col.color[x.j] }} title={x.s.usual ? "usual" : "rare"} />
+                          <span className="dot" style={{ background: sel.col.color[j] }} />
                         </td>
-                        <td className="mono" title={x.s.shape}>
-                          {shapeName(x.s.shape)}
+                        <td className="mono" title={s.shape}>
+                          {shapeName(s.shape)}
                         </td>
-                        <td className="num">{fmtNum(x.k)}</td>
-                        <td className="num">{fmtPct(x.k / Math.max(1, sel.col.nonnull[selI]), 1)}</td>
-                        <td className="mono ellipsis" title={x.ex}>
-                          {brief(x.ex)}
+                        <td className="num">{fmtPct(s.share, 2)}</td>
+                        <td className="small">
+                          <a href={shapesHash({ table: sel.col.c.table, column: sel.col.c.column, day: prof.labels[s.first] })}>{prof.labels[s.first]}</a>
+                          {s.last !== s.first ? ` → ${prof.labels[s.last]}` : ""}
+                        </td>
+                        <td className="mono ellipsis" title={s.example}>
+                          {brief(s.example)}
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
-                ) : null}
-                <button className="primary" onClick={propose}>
-                  Propose anomaly…
-                </button>
-                <SelectionPanel
-                  table={catalog.tables.find((x) => x.name === sel.col.c.table)!}
-                  win={win ?? [prof.starts[selI], prof.ends[selI]]}
-                  tz={tz}
-                  column={sel.col.c.column}
-                  seg={seg}
-                  against={against}
-                  onSeg={(sg) => navigate(shapesHash({ table, column, day, win, seg: sg, split: split && sg && sg.column !== split ? null : undefined }), true)}
-                />
-              </>
-            ) : (
-              <p className="muted">Click a bar of this column to read that {prof.grain}.</p>
-            )}
-            {sel.col.c.placeholders.length ? (
-              <>
-                <h4>
-                  <span className="hold-chip">placeholder?</span>
-                </h4>
-                <table className="grid small">
-                  <thead>
-                    <tr>
-                      <th>value</th>
-                      <th>looks like</th>
-                      <th className="num">values</th>
-                      <th>seen</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {sel.col.c.placeholders.map((p) => {
-                      const [a, b] = [p.cells[0][0], p.cells[p.cells.length - 1][0]];
-                      return (
-                        <tr key={p.value}>
-                          <td className="mono">{holdText(p.value)}</td>
-                          <td>{p.what}</td>
-                          <td className="num">{fmtNum(p.count)}</td>
-                          <td className="small">
-                            <a href={shapesHash({ table: sel.col.c.table, column: sel.col.c.column, day: prof.labels[a] })}>{prof.labels[a]}</a>
-                            {b !== a ? ` → ${prof.labels[b]}` : ""}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </>
-            ) : null}
-            {sel.col.c.shapes.length ? (
-            <details>
-              <summary className="small">Shape inventory ({sel.col.c.shapes.length})</summary>
+              </details>
+              ) : null}
+              <FindingList
+                title="Format-shape findings on this column"
+                marks={marksOf(sel.col)}
+                hl={findingId}
+                on={selI !== null ? [prof.starts[selI], prof.ends[selI]] : null}
+                onPick={(m) => navigate(shapesHash({ table: m.f.table, column: m.f.column, day: dayOf(m.f.start, tz), finding: m.f.id }), true)}
+                tz={tz}
+              />
+            </section>
+          ) : tableDay && prof ? (
+            <>
+              <TableDayPanel prof={prof} cols={cols.filter((c) => c.c.table === tableDay.table)} i={tableDay.i} day={day} marks={marks} findingId={findingId} tz={tz} />
+              <SelectionPanel
+                table={catalog.tables.find((x) => x.name === tableDay.table)!}
+                win={win ?? [prof.starts[tableDay.i], prof.ends[tableDay.i]]}
+                tz={tz}
+                seg={seg}
+                against={against}
+                onSeg={(sg) => navigate(shapesHash({ table, day, win, seg: sg, split: split && sg && sg.column !== split ? null : undefined }), true)}
+              />
+            </>
+          ) : allSpan && win ? (
+            <section className="side-sel">
+              <h3>{fmtWin(win, tz)}</h3>
+              <p className="muted small">Every table in this span, the most odd values first. Pick a table to read it.</p>
               <table className="grid small">
                 <thead>
                   <tr>
-                    <th />
-                    <th>shape</th>
-                    <th className="num">share</th>
-                    <th>seen</th>
-                    <th>example</th>
+                    <th>table</th>
+                    <th className="num">rows</th>
+                    <th className="num">odd values</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {sel.col.c.shapes.map((s, j) => (
-                    <tr key={j}>
+                  {spanTables.map((r) => (
+                    <tr key={r.t}>
                       <td>
-                        <span className="dot" style={{ background: sel.col.color[j] }} />
+                        <a href={shapesHash({ table: r.t, day, win })} title={`Read ${r.t} in this span`}>
+                          {r.t}
+                        </a>
                       </td>
-                      <td className="mono" title={s.shape}>
-                        {shapeName(s.shape)}
-                      </td>
-                      <td className="num">{fmtPct(s.share, 2)}</td>
-                      <td className="small">
-                        <a href={shapesHash({ table: sel.col.c.table, column: sel.col.c.column, day: prof.labels[s.first] })}>{prof.labels[s.first]}</a>
-                        {s.last !== s.first ? ` → ${prof.labels[s.last]}` : ""}
-                      </td>
-                      <td className="mono ellipsis" title={s.example}>
-                        {brief(s.example)}
-                      </td>
+                      <td className="num">{fmtNum(r.rows)}</td>
+                      <td className="num">{r.rare ? fmtNum(r.rare) : ""}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-            </details>
-            ) : null}
+              <a className="small" href={countsHash({ day, win })}>
+                Daily Counts ↗
+              </a>
+            </section>
+          ) : (
             <FindingList
-              title="Format-shape findings on this column"
-              marks={marksOf(sel.col)}
+              title="Format-shape findings"
+              marks={[...marks].sort((a, b) => b.f.severity - a.f.severity)}
               hl={findingId}
-              on={selI !== null ? [prof.starts[selI], prof.ends[selI]] : null}
-              onPick={(m) => navigate(shapesHash({ table: m.f.table, column: m.f.column, day: dayOf(m.f.start, tz), finding: m.f.id }), true)}
+              on={null}
               tz={tz}
+              onPick={(m) => prof && navigate(shapesHash({ table: m.f.table, column: m.f.column, day: dayOf(m.f.start, tz), finding: m.f.id }), true)}
+              empty={scan?.findings.length ? "None: the scan flagged no unusual shapes." : "Run the tests on the Anomalies page to see findings here."}
             />
-          </section>
-        ) : tableDay && prof ? (
-          <>
-            <TableDayPanel prof={prof} cols={cols.filter((c) => c.c.table === tableDay.table)} i={tableDay.i} day={day} marks={marks} findingId={findingId} tz={tz} />
-            <SelectionPanel
-              table={catalog.tables.find((x) => x.name === tableDay.table)!}
-              win={win ?? [prof.starts[tableDay.i], prof.ends[tableDay.i]]}
-              tz={tz}
-              seg={seg}
-              against={against}
-              onSeg={(sg) => navigate(shapesHash({ table, day, win, seg: sg, split: split && sg && sg.column !== split ? null : undefined }), true)}
-            />
-          </>
-        ) : allSpan && win ? (
-          <section className="side-sel">
-            <h3>{fmtWin(win, tz)}</h3>
-            <p className="muted small">Every table in this span, the most odd values first. Pick a table to read it.</p>
-            <table className="grid small">
-              <thead>
-                <tr>
-                  <th>table</th>
-                  <th className="num">rows</th>
-                  <th className="num">odd values</th>
-                </tr>
-              </thead>
-              <tbody>
-                {spanTables.map((r) => (
-                  <tr key={r.t}>
-                    <td>
-                      <a href={shapesHash({ table: r.t, day, win })} title={`Read ${r.t} in this span`}>
-                        {r.t}
-                      </a>
-                    </td>
-                    <td className="num">{fmtNum(r.rows)}</td>
-                    <td className="num">{r.rare ? fmtNum(r.rare) : ""}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <a className="small" href={countsHash({ day, win })}>
-              Daily Counts ↗
-            </a>
-          </section>
-        ) : (
-          <FindingList
-            title="Format-shape findings"
-            marks={[...marks].sort((a, b) => b.f.severity - a.f.severity)}
-            hl={findingId}
-            on={null}
-            tz={tz}
-            onPick={(m) => prof && navigate(shapesHash({ table: m.f.table, column: m.f.column, day: dayOf(m.f.start, tz), finding: m.f.id }), true)}
-            empty={scan?.findings.length ? "None: the scan flagged no unusual shapes." : "Run the tests on the Anomalies page to see findings here."}
+          )}
+        </aside>
+        {proposal ? (
+          <ProposeDialog
+            p={proposal}
+            table={catalog.tables.find((t) => t.name === proposal.table)!}
+            onCancel={() => setProposal(null)}
+            onDone={async (a, ids) => {
+              setProposal(null);
+              if (ids.length) await onLink(ids, a.anomaly_id);
+              onCreated();
+            }}
           />
-        )}
-      </aside>
-      {proposal ? (
-        <ProposeDialog
-          p={proposal}
-          table={catalog.tables.find((t) => t.name === proposal.table)!}
-          onCancel={() => setProposal(null)}
-          onDone={async (a, ids) => {
-            setProposal(null);
-            if (ids.length) await onLink(ids, a.anomaly_id);
-            onCreated();
-          }}
-        />
-      ) : null}
-    </div>
+        ) : null}
+      </div>
+    </>
   );
 }
 
