@@ -1,4 +1,4 @@
-"""Week Loom: the weeks × weekdays × hours grid and its baseline (the scan's own)."""
+"""Week Loom: the weeks × weekdays × hours grid and its baseline."""
 
 from __future__ import annotations
 

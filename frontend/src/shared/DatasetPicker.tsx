@@ -81,7 +81,7 @@ export function DatasetPicker({ catalog }: { catalog: Catalog | null }) {
             </button>
           ))}
           <div className="muted small ds-foot">
-            Each dataset keeps its own recorded anomalies, scan results and dismissals. Generate them with <code>uv run silverhand-synth --dataset all</code>.
+            Each dataset keeps its own recorded anomalies. Generate them with <code>uv run silverhand-synth --dataset all</code>.
           </div>
         </div>
       ) : null}

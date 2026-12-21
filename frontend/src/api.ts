@@ -62,23 +62,6 @@ export interface Predicate {
   where?: WhereClause[];
 }
 
-export interface TruthItem {
-  id: string;
-  type: string;
-  table: string;
-  columns: string[];
-  predicate: Predicate;
-  description: string;
-  countermeasure?: { kind: string; params: Record<string, unknown> } | null;
-  detectors?: string[];
-  rows_affected?: number;
-}
-
-export interface Truth {
-  anomalies: TruthItem[];
-  decoys: TruthItem[];
-}
-
 export interface ContrastRow {
   column: string;
   kind: string;
@@ -121,111 +104,6 @@ export interface CategoricalDist {
   type: "categorical";
   items: { value: string; sel: number; ref: number; new: boolean; other?: boolean; new_share?: number }[];
   null: [number, number];
-}
-
-/** One finding of the generic scan (backend scan.py): a stretch of time where one test fired on one table. */
-export interface Finding {
-  id: string;
-  table: string;
-  test: string; // rows | duplicates | nulls | extremes | level | spread | mix | new values | shape | key reuse | column order | rules | references | sequence | column swap | time precision | digits | pile-up | distinct values | clock shift | relation
-  test_label: string;
-  column: string | null;
-  entity_column: string | null;
-  entities: string[] | null;
-  value: string | null;
-  start: number;
-  end: number;
-  grain: "hour" | "day";
-  bins: number;
-  severity: number; // "× normal": one scale for every test
-  direction: "up" | "down";
-  text: string;
-  also: { test: string; severity: number; text: string; entities?: string[] | null }[];
-  predicate: Predicate;
-  dismissed: boolean;
-  /** a person's decision that the finding is ordinary */
-  dismissal: { by: string; at: number | null; comment: string } | null;
-  /** the recorded anomaly a person attached this finding to */
-  anomaly_id: string | null;
-  /** taken out of its automatic group by a person */
-  solo: boolean;
-  /** rule tests: the rule the data kept until the finding, learned from the data alone */
-  rule?: { test: string; column: string; text: string; applies: string; value?: string | null; expr?: string | null };
-  /** gaps between two time columns: the SQL of the derived column */
-  expr?: string;
-  log?: boolean;
-  /** clock shift and relation judge whole days */
-  grid?: "day";
-  pair?: [string, string];
-  pile?: "value" | "length";
-}
-
-/** A finding's number over its window with and without another finding's rows, next to its earlier weeks. */
-export interface Without {
-  unit: "rows" | "share" | "median" | "IQR";
-  value: number | null;
-  without: number | null;
-  n_without: number | null;
-  usual: number | null;
-  lo: number | null;
-  hi: number | null;
-}
-
-/** Measured relations between two findings on one table (GET /api/scan/findings/{id}/related). */
-export interface Relation {
-  id: string;
-  rows?: { this: number; other: number; shared: number };
-  other_without_this?: Without;
-  this_without_other?: Without;
-}
-
-export interface ScanState {
-  state: "idle" | "running" | "done" | "error";
-  done: number;
-  total: number;
-  current: string | null;
-  findings: Finding[];
-  started: number | null;
-  finished: number | null;
-  error: string | null;
-  tz: string | null;
-}
-
-type Num = number | null;
-
-/** What a finding's test measured around it: GET /api/scan/findings/{id}/context. */
-export interface FindingContext {
-  id: string;
-  grain: "hour" | "day";
-  bin_ms: number;
-  tz: string;
-  t: number[];
-  t_end: number[];
-  /** counting tests: the metric per bin (rows, or a share of rows) and its usual median and 10–90 % range */
-  series?: { unit: "rows" | "share" | "value"; value: Num[]; k: Num[]; n: Num[]; usual: Num[]; lo: Num[]; hi: Num[] };
-  /** numeric tests: quantiles of the column per bin; usual_* the same slot in earlier weeks; peer_* the other entities' medians */
-  fan?: Record<string, Num[]>;
-  log?: boolean;
-  /** level and spread: the number the test watches per bin (median or IQR) with its usual value and 10–90 % range */
-  dev?: { label: string; value: Num[]; usual: Num[]; lo: Num[]; hi: Num[] };
-  /** extremes: the usual range, beyond which a value counts as far out */
-  range?: [number, number];
-  weeks: {
-    unit: "rows" | "share" | "median" | "IQR" | "value";
-    windows: { k: number; start: number; end: number; partial?: boolean; value: Num; count: Num; n: Num; peers: Num }[];
-  };
-  /** the same number per week (or several weeks per point) over all the data, weeks aligned on the finding's start */
-  history: {
-    unit: "rows" | "share" | "median" | "IQR";
-    step_ms: number;
-    windows: { k: number; start: number; end: number; partial?: boolean; value: Num; count: Num; n: Num; peers: Num }[];
-  };
-  breakdown:
-    | null
-    | { kind: "hist"; edges: number[]; log: boolean; during: number[]; before: number[]; weeks: number; range?: [number, number]; stats: Record<string, { median: Num; p25: Num; p75: Num }> }
-    | { kind: "cats" | "entities"; unit: "rows" | "share"; column?: string; title?: string; what?: string; weeks: number; items: { label: string; during: number; before: number; flagged: boolean }[] }
-    | { kind: "new"; values: { value: string; rows: number; first: number }[]; distinct: number; rows: number };
-  examples: { columns: string[]; rows: (string | number | boolean | null)[][]; note: string; highlight: string | null; highlights?: string[] };
 }
 
 export type RefMode = "auto" | "rest" | "around" | "weekly" | "earlier" | "prev" | "window";
@@ -477,7 +355,7 @@ export interface ShapeColumn {
 }
 
 /** Rows per hour (or day) of every table on a weeks × weekdays grid (GET /api/loom). Cell k is slot k % slots of
- * grid day ⌊k / slots⌋, counted from `monday` in `tz`; `b` is the scan's baseline (median of the same slot in
+ * grid day ⌊k / slots⌋, counted from `monday` in `tz`; `b` is the baseline (median of the same slot in
  * earlier weeks), null outside the data [lo, hi]. */
 export interface Loom {
   tz: string;
@@ -489,7 +367,7 @@ export interface Loom {
   hi: number;
   baseline_weeks: number;
   min_history: number;
-  tables: { name: string; scan_grain: "hour" | "day"; n: number[]; b: (number | null)[] }[];
+  tables: { name: string; slot_grain: "hour" | "day"; n: number[]; b: (number | null)[] }[];
 }
 
 /** Every column per period: its shapes, and what else fits its type (GET /api/shapes). */
@@ -597,9 +475,6 @@ async function json<T>(r: Response): Promise<T> {
 export const api = {
   datasets: () => window.fetch("/api/datasets").then((r) => json<{ default: string | null; datasets: DatasetInfo[] }>(r)),
   catalog: () => fetch("/api/catalog").then((r) => json<Catalog>(r)),
-  truth: () => fetch("/api/truth").then((r) => (r.ok ? json<Truth>(r) : { anomalies: [], decoys: [] })),
-  scan: () => fetch("/api/scan").then((r) => json<ScanState>(r)),
-  startScan: () => fetch("/api/scan", { method: "POST" }).then((r) => json<ScanState>(r)),
   sample: (table: string, start: number, end: number, first: string[] = [], o: { where?: WhereClause[]; limit?: number; cols?: number } = {}) =>
     fetch(
       `/api/sample/${encodeURIComponent(table)}?${new URLSearchParams({
@@ -613,20 +488,6 @@ export const api = {
     ).then((r) =>
       json<{ columns: string[]; rows: (string | number | boolean | null)[][]; n: number }>(r),
     ),
-  soloFinding: (id: string, solo: boolean) =>
-    fetch(`/api/scan/findings/${id}/solo`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ solo }) }).then((r) =>
-      json<{ id: string; solo: boolean }>(r),
-    ),
-  dismissFinding: (id: string, dismissed: boolean, comment = "") =>
-    fetch(`/api/scan/findings/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dismissed, comment }) }).then((r) =>
-      json<{ id: string; dismissed: boolean; dismissal: Finding["dismissal"] }>(r),
-    ),
-  related: (id: string) => fetch(`/api/scan/findings/${id}/related`).then((r) => json<{ id: string; relations: Relation[] }>(r)),
-  linkFindings: (finding_ids: string[], anomaly_id: string | null) =>
-    fetch("/api/scan/links", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ finding_ids, anomaly_id }) }).then((r) =>
-      json<{ finding_ids: string[]; anomaly_id: string | null }>(r),
-    ),
-  findingContext: (id: string) => fetch(`/api/scan/findings/${id}/context`).then((r) => json<FindingContext>(r)),
   contrast: (predicate: Predicate, pivot?: string | null, ref: RefMode = "auto", ref_win?: [number, number]) =>
     fetch("/api/contrast", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ predicate, pivot, ref, ref_win }) }).then((r) =>
       json<Contrast>(r),
@@ -639,23 +500,8 @@ export const api = {
     fetch("/api/pca", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ predicate, ...opts }) }).then((r) =>
       json<Pca>(r),
     ),
-  anomalies: (status?: string) => fetch(`/api/anomalies${status ? `?status=${status}` : ""}`).then((r) => json<Anomaly[]>(r)),
-  anomaly: (id: string) => fetch(`/api/anomalies/${id}`).then((r) => json<Anomaly>(r)),
   createAnomaly: (body: unknown) =>
     fetch("/api/anomalies", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => json<Anomaly>(r)),
-  patchAnomaly: (id: string, body: unknown) =>
-    fetch(`/api/anomalies/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) =>
-      json<Anomaly>(r),
-    ),
-  deleteAnomaly: (id: string) => fetch(`/api/anomalies/${id}`, { method: "DELETE" }).then((r) => json<unknown>(r)),
-  setStatus: (id: string, to: Status, comment: string) =>
-    fetch(`/api/anomalies/${id}/status`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to, comment }) }).then((r) =>
-      json<Anomaly>(r),
-    ),
-  dryrun: (id: string) =>
-    fetch(`/api/anomalies/${id}/dryrun`, { method: "POST" }).then((r) =>
-      json<{ rows_in: number; rows_out: number; rows_touched: number; already_applied: number; kind: string; version: number }>(r),
-    ),
   counts: (table: string, grain: Grain, where?: WhereClause[]) => fetch(`/api/counts/${encodeURIComponent(table)}?grain=${grain}${whereQ(where)}`).then((r) => json<Counts>(r)),
   kinds: () => fetch("/api/kinds").then((r) => json<string[]>(r)),
   calendar: () => fetch("/api/calendar").then((r) => json<CalendarPlan>(r)),

@@ -22,7 +22,7 @@ uv sync --all-packages                        # its own .venv: the main one runs
 mkdir -p data && cp -r <main checkout>/data/atelier data/
 ```
 
-Do not symlink `data/` or point `SILVERHAND_DATA` at another checkout: the server writes `control.sqlite`, `scan.json` and `cache/` there.
+Do not symlink `data/` or point `SILVERHAND_DATA` at another checkout: the server writes `control.sqlite` and `cache/` there.
 
 **Server: run your own, on a free port.** Port 8000 is the default and may belong to the user or another session. Check with `ss -ltn`, then run this from the worktree as a background task:
 

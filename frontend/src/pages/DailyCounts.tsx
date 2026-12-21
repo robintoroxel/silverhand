@@ -497,10 +497,9 @@ interface Props {
   day: string | null;
   /** with every table shown: the table picked inside the selected day */
   pick: string | null;
-  onCreated: () => void;
 }
 
-export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl, onCreated, win, seg, split, against, span, onSpan }: Props & SharedProps) {
+export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl, win, seg, split, against, span, onSpan }: Props & SharedProps) {
   // The table split by a column, or kept to a segment: each part is a lane, drawn as a table of its own, under a key
   // of its own (laneKey). The page works on lanes; only where it asks the server, writes the URL or names a cell does
   // a lane become its table and segment again. A split table in focus fills every day with its parts, as "All tables"
@@ -1981,10 +1980,7 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
             p={proposal}
             table={catalog.tables.find((t) => t.name === proposal.table)!}
             onCancel={() => setProposal(null)}
-            onDone={async () => {
-              setProposal(null);
-              onCreated();
-            }}
+            onDone={() => setProposal(null)}
           />
         ) : null}
       </div>
@@ -2224,7 +2220,7 @@ function DayTable({ t, k, known, dayVal, days, event, onPropose }: { t: string; 
     <>
       {stray && k === NO_DATE ? (
         <p className="small">
-          <b>Rows without a date.</b> Their time column is empty, so they are on no day: the other pages and the scan, which work by time, leave them out.
+          <b>Rows without a date.</b> Their time column is empty, so they are on no day: the other pages, which work by time, leave them out.
         </p>
       ) : stray ? (
         <p className="small">

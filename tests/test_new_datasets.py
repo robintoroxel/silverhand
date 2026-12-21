@@ -1,9 +1,7 @@
 """The datasets that are not about events: snapshots and history tables (inventory), readings on a fixed grid
 (meters), hand-kept Excel uploads (registry), and very unequal tenants with two times per event (tenants).
 
-Each one generates at a reduced scale, its planted anomalies are found (except the known gaps: faults no
-generic test catches yet, planted on purpose so the gap stays visible), every page loads, and the deployed
-countermeasures do what they say."""
+Each one generates at a reduced scale, every page loads, and the deployed countermeasures do what they say."""
 from __future__ import annotations
 
 import json
@@ -15,26 +13,13 @@ import pytest
 
 import silverhand as sh
 from silverhand.apply import FLAGS_COL
-from silverhand_backend import counts, scan
+from silverhand_backend import counts
 from silverhand_backend.datasets import Registry
-from silverhand_backend.evaluate import ALIAS, evaluate
 from silverhand_backend.store import Store
 from silverhand_synth import inventory, meters, registry, tenants
 
 SCALES = {"inventory": (inventory, 0.5), "meters": (meters, 0.4), "registry": (registry, 1.0), "tenants": (tenants, 0.3)}
 NAMES = list(SCALES)
-
-# Planted faults that no test catches yet. Each names a detector that does not exist (yet) in truth.json.
-KNOWN_GAPS = {
-    "N04": "a snapshot that repeats the day before: counts and distributions are normal, only the day-to-day change is gone",
-    "N06": "a history version that is never closed: the broken rows are older than the rows written in the window",
-    "M06": "local wall-clock time stored as UTC: a regular grid moves by an hour or two and keeps its counts",
-    "R01": "day and month swapped: the null-share test skips timestamp columns, and a swapped date is a valid date",
-    "R05": "dates known only to the month: in a text column every 1st looks like any other value",
-    "R06": "rows without a time: Daily Counts has a tile for them, but no test of the scan reports them",
-    "T08": "one tenant's events collapse onto one user: distinct values is judged for the whole table, not per tenant",
-}
-DETECTORS = set(scan.TEST_LABEL) | set(scan.TEST_LABEL.values()) | {"strays"}
 
 
 @pytest.fixture(scope="module")
@@ -43,16 +28,6 @@ def root(tmp_path_factory: pytest.TempPathFactory) -> Path:
     for name, (mod, scale) in SCALES.items():
         mod.generate(r / name, scale=scale)
     return r
-
-
-@pytest.fixture(scope="module")
-def scanned(root: Path) -> dict[str, tuple[Store, list[dict]]]:
-    out = {}
-    for name in NAMES:
-        d = root / name
-        store = Store(d)
-        out[name] = (store, scan.run_scan(store, json.loads((d / "meta.json").read_text())["reporting_tz"]))
-    return out
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -69,27 +44,6 @@ def test_generates(root: Path, name: str) -> None:
     assert info["rows"] == sum(len(pd.read_parquet(p)) for p in (d / "raw").glob("*.parquet"))
     for p in (d / "raw").glob("*.parquet"):  # silver starts as raw
         assert (d / "silver" / p.name).read_bytes() == p.read_bytes()
-
-
-@pytest.mark.parametrize("name", NAMES)
-def test_known_gaps_are_marked(root: Path, name: str) -> None:
-    """A known gap names a detector that does not exist yet, so silverhand-eval keeps showing it as a miss."""
-    truth = json.loads((root / name / "truth.json").read_text())
-    for a in truth["anomalies"]:
-        if a["id"] in KNOWN_GAPS:
-            assert set(a["detectors"]) - DETECTORS, a["id"]
-
-
-@pytest.mark.parametrize("name", NAMES)
-def test_planted_found(root: Path, scanned: dict, name: str) -> None:
-    store, findings = scanned[name]
-    r = evaluate(root / name, findings=findings, store=store)
-    missed = [a["id"] for a in r["anomalies"] if not a["found"] and a["id"] not in KNOWN_GAPS]
-    assert not missed, f"{name}: not found: {missed}"
-    # where the scan has the test meant for it, most are found by that very test
-    meant = [a for a in r["anomalies"] if a["id"] not in KNOWN_GAPS]
-    by_meant = [a["id"] for a in meant if any(ALIAS.get(d, d) in a["by"] for d in a["expected"])]
-    assert len(by_meant) >= 0.7 * len(meant), (name, by_meant)
 
 
 def test_rows_outside_time(root: Path) -> None:

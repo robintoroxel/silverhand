@@ -26,8 +26,8 @@ CAT_TOP = 8
 PSI_EPS = 1e-4
 DAY_MS = 86_400_000
 WEEKS = 4
-EARLIER_WEEKS = 6  # the scan's baseline (scan.WEEKS): the same slot in the previous weeks
-EARLIER_MIN = 3  # fewer earlier weeks than this: the next ones instead, as the scan does (scan.MIN_HISTORY)
+EARLIER_WEEKS = 6  # the baseline (loom.WEEKS): the same slot in the previous weeks
+EARLIER_MIN = 3  # fewer earlier weeks than this: the next ones instead (loom.MIN_HISTORY)
 
 REFS = {
     "auto": "matched window before the selection",
@@ -88,7 +88,7 @@ def _auto(t: TableInfo, start: float | None, end: float | None) -> tuple[list[tu
 
 
 def _earlier(t: TableInfo, start: float, end: float) -> tuple[list[tuple[float, float]], str]:
-    """The same slot in the previous weeks, or in the next ones while history is short (the scan's baseline)."""
+    """The same slot in the previous weeks, or in the next ones while history is short (the baseline of every page)."""
     lo, hi = t.x_min, t.x_max + 1
     week = 7 * DAY_MS
     wins = [(start - k * week, end - k * week) for k in range(1, EARLIER_WEEKS + 1) if end - k * week > lo]

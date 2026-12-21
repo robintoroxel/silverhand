@@ -2,7 +2,7 @@
 // them, carried in the URL (`ref`) from page to page:
 //
 // - earlier (the default, not in the URL): the same slot in the 6 weeks before, the next ones while there are fewer
-//   than 3 (the scan's baseline);
+//   than 3;
 // - prev (`ref=prev`): the same slot the day before: day-to-day change, for snapshot and versioned tables;
 // - a picked window (`ref=start~end`): the average of the same slot of the day in that window (an hour against
 //   that hour's average there, a day against the average day).

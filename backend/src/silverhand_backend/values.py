@@ -19,7 +19,7 @@ import pandas as pd
 from .store import ColumnInfo, Store, TableInfo, q
 
 QS = (0.05, 0.25, 0.5, 0.75, 0.95)
-FENCE = 3.0  # × IQR beyond the quartiles: the scan's `extremes` rule
+FENCE = 3.0  # × IQR beyond the quartiles
 USUAL_PERIODS = 0.5  # as USUAL_DAYS in shapes.py
 LOG_RATIO = 30.0  # positive values whose p95 is this many times their p5 are read on a log scale
 DATE_COVER = 0.9  # text is a date column when this share of its values parses as one

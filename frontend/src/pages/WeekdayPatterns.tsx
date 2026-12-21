@@ -1,6 +1,6 @@
 // Weekday Patterns: every table as weeks across and weekdays down, each day split into its hours (or one cell per day
-// when the data spans years). The same hour of the same weekday lines up in a row, which is how the scan judges a
-// slot: against the median of that slot in earlier weeks. Colour is that ratio (the Daily Counts scale) or the
+// when the data spans years). The same hour of the same weekday lines up in a row, and each
+// slot is judged against the median of that slot in earlier weeks. Colour is that ratio (the Daily Counts scale) or the
 // table's rhythm (rows per hour). Tables with a slot far from usual come first, the farthest at the top, each saying
 // what is odd in its header; tables with nothing far from usual are folded into one line. The panel lists what is
 // odd in the weeks in view. Click an hour to compare it with the same slot in every week and to propose an
@@ -73,7 +73,7 @@ function deviations(n: number, b: number, ref: number[]): number {
   const extra = Math.max(0, spread ** 2 - (b + 1)) / (n - b) ** 2;
   return 1 / Math.sqrt(1 / noise ** 2 + extra);
 }
-/** The weeks a baseline is the median of, as the scan takes them: the same slot in the previous weeks, the next ones
+/** The weeks a baseline is the median of: the same slot in the previous weeks, the next ones
  * while history is short; none where that can't tell a gap from a table that is starting up. `step`: slots a week; outside [lo, hi] nothing is known. */
 function refWeeks(n: number[], k: number, step: number, lo: number, hi: number, loom: Loom): number[] {
   const take = (dir: 1 | -1) => Array.from({ length: loom.baseline_weeks }, (_, i) => k + dir * step * (i + 1)).filter((x) => x >= lo && x <= hi).map((x) => n[x]);
@@ -111,7 +111,7 @@ const median = (a: number[]) => {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 };
 
-/** The slots of a table far from usual, farthest first. Judged at the scan's
+/** The slots of a table far from usual, farthest first. Judged at the table's
  * grain: a small table by whole days, because its single hours are mostly counting noise, but a run of them in a day
  * counts (rows moved to other hours leave the day's total as usual). The first and the last day
  * of the data are left out: they are cut short, or hold a table's first load. */
@@ -126,13 +126,13 @@ function oddSlots(t: Loom["tables"][number] & { refsOf: (k: number) => number[] 
   };
   const hourRef = (k: number) => () => t.refsOf(k);
   const worst = (a: Odd, b: Odd) => (Math.abs(b.v) > Math.abs(a.v) ? b : a);
-  if (SL === 1 || t.scan_grain === "hour") {
+  if (SL === 1 || t.slot_grain === "hour") {
     for (let k = g0 * SL; k < (g1 + 1) * SL; k++) {
       const o = far(Math.floor(k / SL), SL === 1 ? null : k % SL, t.n[k], t.b[k], hourRef(k));
       if (o) out.push(o);
     }
   } else {
-    // the scan's baseline, over days: the same weekday in the previous weeks, the next ones while history is short
+    // the baseline, over days: the same weekday in the previous weeks, the next ones while history is short
     const days = Array.from({ length: g1 + 1 }, (_, g) => (g < g0 ? 0 : t.n.slice(g * SL, g * SL + SL).reduce((a, b) => a + b, 0)));
     for (let g = g0; g <= g1; g++) {
       const du = against.kind === "earlier" ? null : usualSeries(days, 1, against, { lo: g0, hi: g1, inWin: inWinDay });
@@ -188,7 +188,6 @@ interface Props {
   table: string | null;
   day: string | null;
   hour: number | null;
-  onCreated: () => void;
 }
 
 type AllProps = Props & SharedProps;
@@ -202,7 +201,7 @@ interface T {
   table: string;
   seg: Segment | null;
   label: string;
-  scan_grain: string;
+  slot_grain: string;
   n: number[];
   b: (number | null)[];
   p99: number;
@@ -219,7 +218,7 @@ interface Hot {
   act: () => void;
 }
 
-export function WeekdayPatterns({ catalog, table, day, hour, onCreated, win, seg, split, against, span, onSpan }: AllProps) {
+export function WeekdayPatterns({ catalog, table, day, hour, win, seg, split, against, span, onSpan }: AllProps) {
   const [loom, setLoom] = useState<Loom | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [wrap, setWrap] = useState<HTMLDivElement | null>(null);
@@ -298,7 +297,7 @@ export function WeekdayPatterns({ catalog, table, day, hour, onCreated, win, seg
         })
         .map((t) => {
           const s = t.n.filter((x) => x > 0).sort((a, b) => a - b);
-          // the reference: the scan's baseline (the 6 weeks before), or the day before, or the picked window
+          // the reference: the baseline (the 6 weeks before), or the day before, or the picked window
           const u = against.kind === "earlier" ? null : usualSeries(t.n, SL, against, { lo: loom!.lo, hi: loom!.hi, inWin: (k) => k >= winK[0] && k <= winK[1] });
           const b = u ? t.n.map((_, k) => (k < loom!.lo || k > loom!.hi ? null : u.usual(k))) : t.b;
           const refsOf = u ? u.refs : (k: number) => refWeeks(t.n, k, 7 * SL, loom!.lo, loom!.hi, loom!);
@@ -523,7 +522,7 @@ export function WeekdayPatterns({ catalog, table, day, hour, onCreated, win, seg
     const [o] = t.odd;
     if (!o) return null;
     const n = t.odd.length;
-    const unit = SL === 24 && t.scan_grain === "hour" ? "hour" : "day";
+    const unit = SL === 24 && t.slot_grain === "hour" ? "hour" : "day";
     const hours = unit === "day" && t.odd.some((x) => x.h != null) ? " with hours" : ""; // small tables: a run within the day
     const day = dayKeyOf(o.g);
     return {
@@ -1095,17 +1094,14 @@ export function WeekdayPatterns({ catalog, table, day, hour, onCreated, win, seg
               </a>
             </section>
           ) : null}
-          {loom ? <OddList items={oddList} sel={sel ? { t: sel.t.name, g: sel.g, h: sel.h } : null} dayOf={dayKeyOf} at={cellStart} unit={(t) => (SL === 24 && t.scan_grain === "hour" ? "hour" : "day")} empty={`None: no ${SL === 24 ? "day or hour" : "day"} in view is at least ${FAR}× off.`} /> : null}
+          {loom ? <OddList items={oddList} sel={sel ? { t: sel.t.name, g: sel.g, h: sel.h } : null} dayOf={dayKeyOf} at={cellStart} unit={(t) => (SL === 24 && t.slot_grain === "hour" ? "hour" : "day")} empty={`None: no ${SL === 24 ? "day or hour" : "day"} in view is at least ${FAR}× off.`} /> : null}
         </aside>
         {proposal ? (
           <ProposeDialog
             p={proposal}
             table={catalog.tables.find((t) => t.name === proposal.table)!}
             onCancel={() => setProposal(null)}
-            onDone={async () => {
-              setProposal(null);
-              onCreated();
-            }}
+            onDone={() => setProposal(null)}
           />
         ) : null}
       </div>

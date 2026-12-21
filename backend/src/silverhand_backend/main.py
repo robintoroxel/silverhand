@@ -21,12 +21,11 @@ from silverhand import KINDS, Control, TransitionError, apply_countermeasures, d
 from silverhand.predicate import OPS
 
 from . import classify as classify_mod
-from . import context as context_mod
-from . import scan as scan_mod
 from . import stats
 from . import loom as loom_mod
 from . import shapes as shapes_mod
 from . import datasets as datasets_mod
+from . import sample as sample_mod
 from . import segments as segments_mod
 from .datasets import Dataset, Registry
 from .counts import count_cells, fine_cells, grain_cells, holds_until, plan as counts_plan
@@ -52,7 +51,7 @@ registry = Registry(DATA_ROOT, os.environ.get("SILVERHAND_CONTROL"))
 
 
 class DatasetMiddleware:
-    """Sets the request's dataset (X-Silverhand-Dataset header, or ?ds=) for store(), control() and scanner()."""
+    """Sets the request's dataset (X-Silverhand-Dataset header, or ?ds=) for store() and control()."""
 
     def __init__(self, app: Any):
         self.app = app
@@ -238,7 +237,7 @@ def sample(table: str, start: float, end: float, first: str = "", where: str = "
     at most `cols` columns. `where`: predicate clauses as JSON, e.g. [{"column": "tenant", "op": "in", "values": [7]}]."""
     t = _table(table)
     clauses = _where(where, t)
-    return context_mod.window_sample(store(), table, start, end, [c for c in first.split(",") if c], clauses, limit, cols)
+    return sample_mod.window_sample(store(), table, start, end, [c for c in first.split(",") if c], clauses, limit, cols)
 
 
 def _where(raw: str, t: Any) -> list[dict[str, Any]]:
@@ -340,7 +339,7 @@ def shapes() -> Response:
 
 @app.get("/api/loom")
 def loom() -> Response:
-    """Rows per hour (or day) of every table on a weeks × weekdays grid, with the scan's baseline (Week Loom page)."""
+    """Rows per hour (or day) of every table on a weeks × weekdays grid, with the baseline of each slot (Weekday Patterns page)."""
     return _json(_loom(dataset()))
 
 
@@ -408,97 +407,6 @@ def _known(pred: dict[str, Any]) -> list[dict[str, Any]]:
         if a.get("status") != "rejected" and isinstance(p, dict) and p.get("table") == pred.get("table") and p != pred:
             out.append(p)
     return out
-
-
-def scanner() -> scan_mod.Scan:
-    return dataset().scan
-
-
-@app.get("/api/scan")
-def scan_state() -> dict[str, Any]:
-    """The last (or running) scan: progress, the current test, and the findings so far, by severity."""
-    return scanner().snapshot()
-
-
-@app.post("/api/scan")
-def scan_start() -> dict[str, Any]:
-    """Runs every generic test on every table in the background; poll GET /api/scan for progress."""
-    d = dataset()
-    d.check()  # an ETL run that just ended counts, even before the watcher notices it
-    scanner().start(d.store, reporting_tz())
-    return scanner().snapshot()
-
-
-class DismissIn(BaseModel):
-    dismissed: bool = True
-    comment: str = ""
-    changed_by: str = "local"
-
-
-@app.post("/api/scan/findings/{fid}")
-def scan_dismiss(fid: str, body: DismissIn) -> dict[str, Any]:
-    """Dismiss a finding as ordinary (a recorded decision, kept across reruns), or withdraw the dismissal."""
-    rec = scanner().dismiss(fid, body.dismissed, comment=body.comment, by=body.changed_by)
-    return {"id": fid, "dismissed": body.dismissed, "dismissal": rec}
-
-
-class SoloIn(BaseModel):
-    solo: bool = True
-
-
-@app.post("/api/scan/findings/{fid}/solo")
-def scan_solo(fid: str, body: SoloIn) -> dict[str, Any]:
-    """Take a finding out of its automatic group (same table, same window), or put it back."""
-    scanner().set_solo(fid, body.solo)
-    return {"id": fid, "solo": body.solo}
-
-
-@app.get("/api/scan/findings/{fid}/related")
-def scan_related(fid: str) -> Response:
-    """Measured relations to the findings on the same table that overlap it: shared rows, and each one's number
-    with the other's rows left out next to its earlier weeks. Evidence only: no causes, no grouping."""
-    snap = scanner().snapshot()
-    f = next((f for f in snap["findings"] if f["id"] == fid), None)
-    if f is None:
-        raise HTTPException(404, f"no finding {fid}")
-    st = store()
-    tz = snap.get("tz") or reporting_tz()
-    key = ("fr", st.generation, fid, tz, snap.get("started"))
-    data = cache.get(key)
-    if data is None:
-        data = json.dumps({"id": fid, "relations": context_mod.finding_relations(st, f, snap["findings"], tz)}).encode()
-        cache.put(key, data)
-    return Response(content=data, media_type="application/json")
-
-
-class LinkIn(BaseModel):
-    finding_ids: list[str]
-    anomaly_id: str | None = None
-
-
-@app.post("/api/scan/links")
-def scan_link(body: LinkIn) -> dict[str, Any]:
-    """Attach findings to a recorded anomaly (anomaly_id null detaches them)."""
-    if body.anomaly_id:
-        _get(body.anomaly_id)  # 404 for an unknown anomaly
-    scanner().link(body.finding_ids, body.anomaly_id)
-    return {"finding_ids": body.finding_ids, "anomaly_id": body.anomaly_id}
-
-
-@app.get("/api/scan/findings/{fid}/context")
-def scan_context(fid: str) -> Response:
-    """What the finding's test measured around it, what is usual, earlier weeks, a breakdown and example rows."""
-    f = next((f for f in scanner().snapshot()["findings"] if f["id"] == fid), None)
-    if f is None:
-        raise HTTPException(404, f"no finding {fid}")
-    st = store()
-    tz = scanner().snapshot().get("tz") or reporting_tz()
-    key = ("fc", st.generation, fid, tz)
-    data = cache.get(key)
-    if data is None:
-        data = json.dumps(context_mod.finding_context(st, f, tz)).encode()
-        cache.put(key, data)
-    return Response(content=data, media_type="application/json")
 
 
 @app.post("/api/contrast")

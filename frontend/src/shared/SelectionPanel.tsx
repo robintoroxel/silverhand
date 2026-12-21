@@ -1,4 +1,4 @@
-// What is in the selection, the same on every diagram page and for any cell, with or without a finding: how many rows
+// What is in the selection, the same on every diagram page and for any cell: how many rows
 // it has against the reference, each column against the reference, and example rows. The reference is the pages' own
 // (shared/reference.ts): by default the same slot in earlier weeks; a window longer than a week is compared with the
 // time before it.
