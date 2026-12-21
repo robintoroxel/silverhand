@@ -44,6 +44,7 @@ PORT=<free port> uv run silverhand-api        # serves this worktree's frontend/
 - `frontend/package.json` and `frontend/package-lock.json` (`npm install` updates the lock)
 - `version=` in `backend/src/silverhand_backend/main.py` and `VERSION` in `frontend/src/App.tsx`
 - the first line of `README.md`: the new number, plus a sentence on what this version changes if it is a minor one
+- a new section at the top of `CHANGELOG.md`: `## <version> · <date>`, a one-line summary, then one `- <PR title> (#<number>)` per PR (add the number once the PR is open). The app shows this file when the version in its header is clicked
 
 Put the version in the PR title or the body. If `main` gets a version of its own while your PR is open, rebase and take the next number up.
 
@@ -55,7 +56,7 @@ git tag -a v<version> <merge commit> -m "Silver Hand <version>: <summary>"
 git push origin refs/tags/v<version>:refs/tags/v<version>
 gh release create v<version> --verify-tag --title "Silver Hand <version>" --notes "<summary>
 
-- <PR title> (#<number>)"
+- <PR title> (#<number>)"   # the same text as its CHANGELOG.md section
 ```
 
 If you are not around when it merges, the next session to open a PR tags and releases any merged PR that has no tag yet. Do not name branches like versions (`v0.2.1`).
