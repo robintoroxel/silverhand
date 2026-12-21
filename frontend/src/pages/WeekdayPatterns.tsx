@@ -9,6 +9,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Catalog, type Loom } from "../api";
 import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
+import { ProposalList } from "../shared/ProposalList";
+import { MarkCard, type Card } from "../shared/MarkCard";
+import { drawMark, hitMark, markTitle, overlaps, shown as shownProposal, useProposals, winOf, type Mark, type ProposalInfo } from "../shared/proposals";
 import { clampCam, cutText, fit, fly, prepare, useSize, useWheel, zoomAt, type Camera } from "../shared/canvas";
 import { Scrollbar } from "../shared/Scrollbar";
 import { countColor, countCss } from "../shared/countScale";
@@ -233,6 +236,9 @@ export function WeekdayPatterns({ catalog, table, day, hour, win, seg, split, ag
   const [foldOpen, setFoldOpen] = useState(false); // the quiet tables are shown
   const hots = useRef<Hot[]>([]); // what the last drawing made clickable
   const [overHot, setOverHot] = useState(false);
+  const { list: proposals } = useProposals();
+  const marks = useRef<Mark[]>([]); // the GitHub marks drawn, for clicks
+  const [card, setCard] = useState<Card | null>(null); // a clicked mark's proposals, read before leaving for GitHub
   const [overClock, setOverClock] = useState<{ g: number; x: number; y: number } | null>(null);
   const [proposal, setProposal] = useState<Proposal | null>(null);
   /** Ctrl+drag across a table's cells: the first and the current one, in time order whichever way it goes */
@@ -737,6 +743,7 @@ export function WeekdayPatterns({ catalog, table, day, hour, win, seg, split, ag
       dimOutside(ctx, st, Math.min(sweep.a, sweep.b), Math.max(sweep.a, sweep.b), cam);
       boxCells(ctx, st, Math.min(sweep.a, sweep.b), Math.max(sweep.a, sweep.b), cam);
     }
+    marks.current = drawMarks(ctx, cam);
     if (!hover) return;
     const wd = Math.floor(hover.k / SL) % 7;
     const [x, y] = toS(xOfCell(hover.k), yOfRow(hover.t, wd), cam);
@@ -750,7 +757,43 @@ export function WeekdayPatterns({ catalog, table, day, hour, win, seg, split, ag
     ctx.strokeStyle = "rgba(255,255,255,0.6)";
     ctx.lineWidth = 1;
     ctx.strokeRect(x - 0.5, y - 0.5, Math.max(2, cam.s) + 1, RH * cam.s + 1);
-  }, [hover, cam, size, sweep]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hover, cam, size, sweep, proposals, tables, loom]); // eslint-disable-line react-hooks/exhaustive-deps
+  /**
+   * The proposals filed on GitHub, one mark per day they cover in their table's rows: on the hour they start at,
+   * or in the middle of the day when they cover all of it. One with an open end has a mark where it starts.
+   */
+  const drawMarks = (ctx: CanvasRenderingContext2D, c: Camera): Mark[] => {
+    if (!loom || !loom.monday) return [];
+    const live = proposals.filter((p) => shownProposal(p) && p.table && winOf(p));
+    if (!live.length) return [];
+    const lo = cellStart(loom.lo);
+    const hi = cellStart(loom.hi + 1);
+    const ms = Math.max(11, Math.min(18, RH * c.s * 1.0)); // the mark's size, px
+    const at = new Map<string, { x: number; y: number; ps: ProposalInfo[] }>();
+    for (const t of tables) {
+      for (const p of live) {
+        if (p.table !== t.table) continue;
+        const w = winOf(p)!;
+        if (!overlaps(w, lo, hi)) continue;
+        const a = slotOfMs(Math.max(w[0], lo));
+        const b = Number.isFinite(w[1]) ? slotOfMs(Math.min(w[1], hi) - 1) : a;
+        for (let g = Math.floor(a / SL); g <= Math.floor(b / SL) && g - Math.floor(a / SL) < 400; g++) {
+          const k0 = Math.max(a, g * SL);
+          const k1 = Math.min(b, g * SL + SL - 1);
+          const whole = SL === 24 && k0 === g * SL && k1 === g * SL + SL - 1;
+          const k = whole ? g * SL + 12 : k0;
+          const [x, y] = toS(xOfCell(k) + (whole ? 0 : 0.5), yOfRow(t, g % 7), c);
+          const my = y + (RH * c.s) / 2;
+          if (x < LABEL_W + ms / 2 || x > size.w - RIGHT_W - ms / 2 || my < -ms || my > size.h + ms) continue;
+          const key = `${Math.round(x)} ${Math.round(my)}`;
+          const cur = at.get(key);
+          if (cur) cur.ps.push(p);
+          else at.set(key, { x, y: my, ps: [p] });
+        }
+      }
+    }
+    return [...at.values()].map(({ x, y, ps }) => drawMark(ctx, x, y, ms, ps));
+  };
   /** A white box around the cells a..b of a table, one per day: a day's hours are side by side in its row. */
   const boxCells = (ctx: CanvasRenderingContext2D, t: T, a: number, b: number, c: Camera) => {
     ctx.strokeStyle = "#ffffff";
@@ -838,7 +881,9 @@ export function WeekdayPatterns({ catalog, table, day, hour, win, seg, split, ag
       return setHover(null);
     }
     const h = hit(e.clientX - r.left, e.clientY - r.top);
-    setOverHot(!!hotAt(e.clientX - r.left, e.clientY - r.top));
+    const m = hitMark(marks.current, e.clientX - r.left, e.clientY - r.top);
+    (e.currentTarget as HTMLCanvasElement).title = m ? markTitle(m) : "";
+    setOverHot(!!m || !!hotAt(e.clientX - r.left, e.clientY - r.top));
     setHover(h ? { ...h, x: e.clientX - r.left, y: e.clientY - r.top } : null);
   };
   const onUp = (e: React.PointerEvent) => {
@@ -861,6 +906,8 @@ export function WeekdayPatterns({ catalog, table, day, hour, win, seg, split, ag
     drag.current = null;
     if (!g || g.moved) return;
     const r = (e.currentTarget as Element).getBoundingClientRect();
+    const m = hitMark(marks.current, e.clientX - r.left, e.clientY - r.top);
+    if (m) return setCard({ m, x: e.clientX, y: e.clientY });
     const hot = hotAt(e.clientX - r.left, e.clientY - r.top);
     if (hot) return hot.act();
     if (cam && clockFits(cam) && notchAt(e.clientX - r.left, e.clientY - r.top)) return setClockLabels(!clockLabels);
@@ -983,6 +1030,7 @@ export function WeekdayPatterns({ catalog, table, day, hour, win, seg, split, ag
       <div className="page-canvas">
         <div className="canvas-wrap" ref={setWrap}>
           <canvas ref={cv} style={overHot ? { cursor: "pointer" } : undefined} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => (setHover(null), setOverClock(null))} />
+          {card ? <MarkCard card={card} tz={tz} onClose={() => setCard(null)} /> : null}
           <canvas ref={over} className="over" />
           {loom && cam ? (
             <Scrollbar
@@ -1074,6 +1122,7 @@ export function WeekdayPatterns({ catalog, table, day, hour, win, seg, split, ag
                   Daily Counts ↗
                 </a>
               </div>
+              <ProposalList list={proposals.filter((p) => p.table === sel.t.table && !!winOf(p) && overlaps(winOf(p)!, selWin![0], selWin![1]))} />
               <SelectionPanel
                 table={catalog.tables.find((x) => x.name === sel.t.table)!}
                 win={selWin!}

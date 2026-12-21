@@ -400,12 +400,21 @@ class ClassifyReq(BaseModel):
 
 
 def _known(pred: dict[str, Any]) -> list[dict[str, Any]]:
-    """Predicates of recorded anomalies on this table: their rows never serve as the 'normal' reference."""
+    """Predicates of recorded anomalies on this table: their rows never serve as the 'normal' reference.
+
+    A proposal filed as an issue that was closed without a rule (not an anomaly, or closed otherwise) is ordinary
+    again: its rows count. What GitHub said is taken from the last listing, never asked for here.
+    """
+    gh = issues_mod.client()
+    done = issues_mod.known_statuses(gh.repo, dataset().name, gh.settings) if gh else {}
     out = []
     for a in control().list_anomalies():
         p = a.get("predicate")
         if isinstance(p, str):
             p = json.loads(p)
+        issue = ((a.get("stats_snapshot") or {}).get("github") or {}).get("issue_number")
+        if issue is not None and done.get(issue) in ("dismissed", "closed"):
+            continue
         if a.get("status") != "rejected" and isinstance(p, dict) and p.get("table") == pred.get("table") and p != pred:
             out.append(p)
     return out
@@ -511,6 +520,9 @@ def create_anomaly(body: AnomalyIn) -> dict[str, Any]:
             raise HTTPException(400, str(e))
         except issues_mod.GitHubError as e:
             raise HTTPException(502, str(e))
+        finally:
+            issues_mod.forget(gh)  # an issue may exist even when a later step failed
+        issues_mod.forget(gh, dataset().name, filed["issue_number"])
         snapshot["github"] = {"repo": gh.repo, **filed}
     try:
         a = control().create_anomaly(
@@ -520,6 +532,28 @@ def create_anomaly(body: AnomalyIn) -> dict[str, Any]:
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {**_decorate(a), "github": filed}
+
+
+@app.get("/api/proposals")
+def list_proposals(fresh: bool = False) -> dict[str, Any]:
+    """Every proposal of this dataset in the rules repo, with its status and the time it covers (ms, for the
+    marks on the pages). Empty without a rules repo; GitHub's error, if any, is passed on."""
+    gh = issues_mod.client()
+    if gh is None:
+        return {"repo": None, "proposals": []}
+    try:
+        ps = issues_mod.proposals(gh, dataset().name, fresh=fresh)
+    except issues_mod.GitHubError as e:
+        return {"repo": gh.repo, "proposals": [], "error": str(e)}
+    try:  # each table's time column, from the saved catalog: no need to load the tables
+        xs = {t["name"]: t.get("x") for t in json.loads(_catalog(dataset()))["tables"]}
+    except (KeyError, ValueError, HTTPException):
+        xs = {}
+    out = []
+    for p in ps:
+        start, end = issues_mod.window(p["predicate"], xs.get(p["table"]))
+        out.append({**p, "start": start, "end": end})
+    return {"repo": gh.repo, "proposals": out}
 
 
 @app.get("/api/issues")

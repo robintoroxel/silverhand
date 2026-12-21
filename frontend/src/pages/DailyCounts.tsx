@@ -7,6 +7,9 @@ import { startTransition, useEffect, useMemo, useRef, useState } from "react";
 import { api, ROWS_TRACK, type CalendarPlan, type Catalog, type CountEvent, type Counts, type FineCells, type GrainCells } from "../api";
 import { countCss } from "../shared/countScale";
 import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
+import { ProposalList } from "../shared/ProposalList";
+import { MarkCard, type Card } from "../shared/MarkCard";
+import { drawMark, hitMark, markTitle, overlaps, shown as shownProposal, useProposals, winOf, type Mark, type ProposalInfo } from "../shared/proposals";
 import { clampCam, cutText, fit, fly, prepare, useSize, useWheel, zoomAt, type Box, type Camera } from "../shared/canvas";
 import { countsHash, dayOf, fmtSeg, navigate, sameWin, segText, type SharedProps, type Win } from "../links";
 import { bySpanNoise, fmtWin, RefPicker, segClause, SelectionPanel, selPredicate, SpanTables } from "../shared/SelectionPanel";
@@ -563,6 +566,9 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
   const size = useSize(wrap);
   const cv = useRef<HTMLCanvasElement>(null);
   const over = useRef<HTMLCanvasElement>(null); // the hovered cell's outline, so that hovering does not redraw everything
+  const { list: proposals } = useProposals();
+  const marks = useRef<Mark[]>([]); // the GitHub marks drawn, for clicks
+  const [card, setCard] = useState<Card | null>(null); // a clicked mark's proposals, read before leaving for GitHub
   const [cam, setCam] = useState<Camera | null>(null);
   const [hover, setHover] = useState<{ n: Node; x: number; y: number } | null>(null);
   const [proposal, setProposal] = useState<Proposal | null>(null);
@@ -1380,6 +1386,7 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
       dimOutside(ctx, view.nodes, sw.win, sw.t, 0.62);
       boxWin(ctx, view.nodes, sw.win, sw.t);
     } else if (sw) boxDays(ctx, view.nodes, sw.win);
+    marks.current = placeMarks(view.nodes).map(({ s, ps }) => markOn(ctx, s, ps));
     if (!hover) return;
     if (!table && hover.n.d.key !== day)
       for (const n of view.nodes)
@@ -1388,7 +1395,43 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
     ctx.strokeStyle = "rgba(255,255,255,0.6)";
     ctx.lineWidth = 1;
     ctx.strokeRect(s.x - 0.5, s.y - 0.5, s.w + 1, s.h + 1);
-  }, [hover, cam, size, sweep, view, day, table]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hover, cam, size, sweep, view, day, table, proposals]); // eslint-disable-line react-hooks/exhaustive-deps
+  /**
+   * Where the proposals filed on GitHub go: for each one and each day it covers, the deepest cell of its table
+   * drawn big enough to hold a mark (an hour when it covers less than the day, else the table's cell in the day,
+   * else the day). Proposals in one place share a mark.
+   */
+  const placeMarks = (nodes: Node[]): { s: Box; ps: ProposalInfo[] }[] => {
+    const live = proposals.filter((p) => shownProposal(p) && p.table && winOf(p));
+    if (!live.length) return [];
+    const depth = { day: 0, table: 1, hour: 2, fine: 3 } as const;
+    const at = new Map<Node, ProposalInfo[]>();
+    for (const p of live) {
+      const w = winOf(p)!;
+      const best = new Map<string, Node>(); // by day
+      for (const n of nodes) {
+        if (n.kind === "fine" || n.s.w < 9) continue;
+        if (n.t ? baseOf(n.t) !== p.table : !(n.kind === "day" && !table)) continue;
+        const [a, b] = nodeRange(n);
+        if (!overlaps(w, a, b)) continue;
+        if (n.kind === "hour" && w[0] <= n.d.start && w[1] >= n.d.end) continue; // a whole day: its cell, not 24 hours
+        const cur = best.get(n.d.key);
+        if (n.kind === "hour") best.set(`${n.d.key} ${n.hour}`, n);
+        else if (!cur || depth[n.kind] > depth[cur.kind]) best.set(n.d.key, n);
+      }
+      // an hour marked on a day: its table's cell needs none
+      for (const [k, n] of best) if (n.kind !== "hour" && [...best.keys()].some((x) => x.startsWith(k + " "))) best.delete(k);
+      for (const n of best.values()) at.set(n, [...(at.get(n) ?? []), p]);
+    }
+    return [...at].map(([n, ps]) => ({ s: n.s, ps }));
+  };
+  /** A mark in the top right corner of a cell, as big as the cell allows. */
+  const markOn = (ctx: CanvasRenderingContext2D, s: Box, ps: ProposalInfo[]): Mark => {
+    const size = Math.max(11, Math.min(20, Math.min(s.w, s.h) * 0.45));
+    const pad = Math.min(4, s.w * 0.05);
+    const inside = s.w >= size * 2 && s.h >= size * 1.6;
+    return inside ? drawMark(ctx, s.x + s.w - pad - size / 2, s.y + pad + size / 2, size, ps) : drawMark(ctx, s.x + s.w, s.y, size, ps);
+  };
   /** The time of any cell: a day's (or a table's in it), an hour's, a finer cell's. */
   const nodeRange = (n: Node): Win => (n.kind === "hour" || n.kind === "fine" ? nodeWin(n) : [n.d.start, n.d.end]);
   /** What a Ctrl+drag selects: from the earlier cell's start to the later one's end, of the table it started on. */
@@ -1498,6 +1541,10 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
     }
     const n = hitAt(e.clientX - r.left, e.clientY - r.top);
     setHover(n ? { n, x: e.clientX - r.left, y: e.clientY - r.top } : null);
+    const m = hitMark(marks.current, e.clientX - r.left, e.clientY - r.top);
+    const c = e.currentTarget as HTMLCanvasElement;
+    c.style.cursor = m ? "pointer" : "";
+    c.title = m ? markTitle(m) : "";
   };
   const onUp = (e: React.PointerEvent) => {
     if (sweep) {
@@ -1516,6 +1563,8 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
     drag.current = null;
     if (!g || g.moved) return;
     const r = (e.currentTarget as Element).getBoundingClientRect();
+    const m = hitMark(marks.current, e.clientX - r.left, e.clientY - r.top);
+    if (m) return setCard({ m, x: e.clientX, y: e.clientY });
     const n = hitAt(e.clientX - r.left, e.clientY - r.top);
     if (!n) return navigate(go({ table }), true);
     // an hour or a finer cell is selected as its window, inside its day
@@ -1825,6 +1874,7 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
       <div className="page-canvas map">
         <div className="canvas-wrap" ref={setWrap}>
           <canvas ref={cv} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => setHover(null)} onDoubleClick={onDouble} />
+          {card ? <MarkCard card={card} tz={tz} onClose={() => setCard(null)} /> : null}
           <canvas ref={over} className="over" />
           {!plan || !Object.keys(days).length ? <div className="canvas-note">Counting rows per day…</div> : null}
           {hover ? <Tip n={hover.n} x={hover.x} y={hover.y} w={size.w} tables={tables.map((t) => t.name)} name={labelOf} dayVal={dayVal} value={value} rank={rankFor(hover.n)} usual={usualOf(hover.n)} /> : null}
@@ -1966,6 +2016,14 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
                   </tbody>
                 </table>
               )}
+              <ProposalList
+                list={proposals.filter((p) => {
+                  const w = winOf(p);
+                  const t = table ?? pick;
+                  const [a, b] = selWin ?? [selDay.start, selDay.end];
+                  return !!w && overlaps(w, a, b) && (!t || p.table === baseOf(t));
+                })}
+              />
               {selInfo && selWin && win && !table ? (
                 <a className="small" href={countsHash({ day, win: [Math.min(...spanDays(win).map((d) => d.start)), Math.max(...spanDays(win).map((d) => d.end))] })} title="The same days, every table">
                   Every table in this span
