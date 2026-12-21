@@ -17,7 +17,7 @@ import { laneName, laneOf, lanesOf, laneWhere, SegmentControl, useSplits, type L
 import { fmtNum, isoNoZ } from "../format";
 import { calmRanker, ranker } from "../shared/rank";
 import { DAY_MULTIPLE, HOUR_MULTIPLE, HOUR_RULE, MULTIPLES, oddCells, oddOf, rebase, rowEvents, strengthOf, stronger, usualAtRef, type Odd, type OddCells, type UsualAt } from "./countEvents";
-import { fmtRef, refText, type Ref } from "../shared/reference";
+import { fmtRef, type Ref } from "../shared/reference";
 import { daysIn, dayKey, defaultDate, fmtDay, fmtMult, hourKey, hourKeys, localToUtc, MONTHS, NO_DATE, pad2, parseDay, weekday, WEEKDAYS } from "./time";
 import "@fontsource/red-hat-display/700.css";
 import "@fontsource/red-hat-display/800.css";
@@ -572,6 +572,7 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
   const [cam, setCam] = useState<Camera | null>(null);
   const [hover, setHover] = useState<{ n: Node; x: number; y: number } | null>(null);
   const [proposal, setProposal] = useState<Proposal | null>(null);
+  const [settings, setSettings] = useState(false);
   /** Ctrl+drag: the cell it started on and the one under the pointer */
   const [sweep, setSweep] = useState<{ from: Node; to: Node } | null>(null);
   const [panelMin, setPanelMin] = useState(false);
@@ -1615,7 +1616,7 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
     (dx, dy) => onWheel((c) => ({ ...c, cx: c.cx + dx / c.s, cy: c.cy + dy / c.s })),
   );
 
-  // zoom buttons and keys (+ − 0 and the arrows)
+  // zoom keys (+ − 0 and the arrows) and the zoom-out button
   const camRef = useRef(cam);
   camRef.current = cam;
   const flyTo = (to: Camera) => {
@@ -1630,7 +1631,7 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
-      if (el.tagName === "SELECT" || el.tagName === "INPUT" || el.tagName === "TEXTAREA" || proposal) return;
+      if (el.tagName === "SELECT" || el.tagName === "INPUT" || el.tagName === "TEXTAREA" || proposal || settings) return;
       const c = camRef.current;
       if (!c) return;
       if (e.key === "+" || e.key === "=") zoomBy(1.6);
@@ -1797,8 +1798,6 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
   };
 
   if (err) return <div className="empty">Couldn't load the calendar: {err}</div>;
-  const unit = (x: number) => (x === 60 ? "hours" : `${x} min`);
-  const levels = !plan ? "" : [plan.top === "year" ? "years" : "months", "days", ...(table ? stepsOf(table).map(unit) : ["tables"])].join(" › ");
 
   // where the centre of the view is, and what the coloured cells are
   let crumb = "";
@@ -1870,6 +1869,12 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
         {plan ? (
           <RefPicker against={against} tz={tz} selWin={selWin} onChange={(r) => navigate(go({ table, day, pick, win, against: r }), true)} />
         ) : null}
+        <button type="button" className="zoom-out" onClick={home} disabled={!cam || !L || cam.s <= whole().s * 1.001} title="Zoom out to the whole span (0)" aria-label="Zoom out to the whole span">
+          <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
+            <circle cx="8.5" cy="8.5" r="6" fill="none" stroke="currentColor" strokeWidth="2.4" />
+            <path d="M5.5 8.5h6M13 13l5 5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+          </svg>
+        </button>
       </div>
       <div className="page-canvas map">
         <div className="canvas-wrap" ref={setWrap}>
@@ -1888,15 +1893,15 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
         <aside className={`side map-panel${panelMin ? " min" : ""}`}>
           <div className="map-head">
             <h1>Daily Counts</h1>
-            <button type="button" onClick={() => setPanelMin(!panelMin)}>
-              {panelMin ? "Show" : "Hide"}
-            </button>
+            <div className="map-head-actions">
+              <button type="button" className={dayMultiple !== DAY_MULTIPLE || hourMultiple !== HOUR_MULTIPLE ? "map-gear changed" : "map-gear"} onClick={() => setSettings(true)} title={dayMultiple !== DAY_MULTIPLE || hourMultiple !== HOUR_MULTIPLE ? `Settings: spikes over ${dayMultiple}× a day, ${hourMultiple}× an hour` : "Settings"} aria-label="Settings">
+                ⚙
+              </button>
+              <button type="button" onClick={() => setPanelMin(!panelMin)}>
+                {panelMin ? "Show" : "Hide"}
+              </button>
+            </div>
           </div>
-          <section className="usual">
-            <h4>Far from usual</h4>
-            <MultipleSlider label="Days" value={dayMultiple} initial={DAY_MULTIPLE} onChange={setDayMultiple} />
-            <MultipleSlider label="Hours" value={hourMultiple} initial={HOUR_MULTIPLE} onChange={setHourMultiple} />
-          </section>
           {Object.keys(days).length ? <EventList title="Odd in view" empty={`None: no day in view is over ${dayMultiple}× or empty, no hour over ${hourMultiple}×, and no date is far outside its table's span.`} items={oddList} spike={SPIKE} day={day} win={win} pick={table ?? pick} name={labelOf} onPick={goTo} /> : null}
           <div className="map-lab">Colour</div>
           <div className="legend-bar" style={{ background: `linear-gradient(90deg, ${EMBER.join(", ")})` }} />
@@ -1912,7 +1917,7 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
               <i className="hole" /> gap
             </span>
             <span>
-              <i className="rim" /> one inside
+              <i className="rim" /> contains spike
             </span>
             {oddList.some((e) => e.kind === "stray") ? (
               <span>
@@ -1921,44 +1926,25 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
             ) : null}
           </div>
           <p className="muted small">Each cell is ranked among the cells of its level: a table's days among its days, its hours among its hours. Ordinary cells stay dark; only spikes and gaps are bright. A day holds one cell per table, always in the same place.</p>
-          <div className="map-bar">
-            <button type="button" onClick={() => zoomBy(2.5)}>
-              Zoom in
-            </button>
-            <button type="button" onClick={() => zoomBy(1 / 2.5)}>
-              Zoom out
-            </button>
-            <button type="button" onClick={home}>
-              Whole span
-            </button>
-          </div>
-          <p className="muted small">Ctrl+scroll or pinch zooms, scroll or drag pans.</p>
-          <details className="map-about">
-            <summary>How to read it</summary>
-            <p className="muted small">
-              Levels: <b>{levels}</b>
-              {table && plan ? (
-                <> · decided from the data: {fmtNum(plan.tables[table]?.rows_per_active_hour)} rows per active hour on average, finer cells only while they still average 5 rows.</>
-              ) : plan ? (
-                <>
-                  {" "}
-                  · every day holds one cell per table (rows per database), in the same places at every zoom. Zoom in for the names, then each table’s hours (4 across, 6 down) and as deep as its data goes:{" "}
-                  {tables.map((t, i) => (
-                    <span key={t.name}>
-                      {i ? ", " : ""}
-                      {t.name} {stepsOf(t.name).length ? unit(stepsOf(t.name)[stepsOf(t.name).length - 1]) : "days"}
-                    </span>
-                  ))}
-                  .
-                </>
-              ) : null}
-            </p>
-            <p className="muted small">
-              Each cell is ranked among its table's cells of its level, from the fewest rows (dark) to the most; ordinary cells stay muted. Usual is {refText(against, tz)}{against.kind === "earlier" ? " (their median; the next weeks while there are fewer than 3)" : ""}: the choice above, the same on every page.{" "}
-              A glowing rim marks a box with a spike or gap inside (by rows: white-hot for a spike, blue for a gap; the empty cells themselves are holes in the map, edged in dashed blue): a brighter, wider glow means further from usual, ordinary cells stay dark, and rims nest, from the day to the table to the hour, down to the cell itself. Days get one by the count rule (over {dayMultiple}×, or empty); spikes of single hours (over {hourMultiple}×) show in their own cell and, zoomed in, around their hour and table. The sliders set both multiples; empty cells are marked at any setting. <b>Odd in view</b> lists the days and hours in view that pass these rules, strongest first, then the suspicious dates. Something on one group of rows, such as one carrier, hides in the table's total: split the table to see it.{" "}
-              Hatched tiles behind a dashed line are suspicious dates: rows far outside their table's span, mostly placeholder timestamps such as 1970-01-01. They are not part of the calendar and have no usual, so only their rows are counted. <b>No date</b> is the tile of the rows whose time is empty. Ctrl+scroll or pinch to zoom, scroll or drag to pan, double-click to dive, click a day to read it.
-            </p>
-          </details>
+          <div className="map-lab">Controls</div>
+          <dl className="map-ctl">
+            <dt>Scroll, drag, <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd></dt>
+            <dd>pan</dd>
+            <dt>Ctrl+scroll, pinch, <kbd>+</kbd><kbd>−</kbd></dt>
+            <dd>zoom</dd>
+            <dt><kbd>0</kbd></dt>
+            <dd>whole span</dd>
+            <dt>Double-click</dt>
+            <dd>dive one level</dd>
+            <dt>Click</dt>
+            <dd>read a day, table or hour; on empty space, clear</dd>
+            <dt>Ctrl+click</dt>
+            <dd>extend the selection to a cell</dd>
+            <dt>Ctrl+drag</dt>
+            <dd>select a span</dd>
+            <dt>Click a GitHub mark</dt>
+            <dd>its proposals</dd>
+          </dl>
           {selDay ? (
             <section className="side-sel" ref={daySection}>
               <h3>{allSpan ? fmtWin(win!, tz) : fmtDay(selDay.key)}</h3>
@@ -2035,6 +2021,12 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
             </section>
           ) : null}
         </aside>
+        {settings ? (
+          <SettingsDialog onClose={() => setSettings(false)}>
+            <MultipleSlider label="Days" value={dayMultiple} initial={DAY_MULTIPLE} onChange={setDayMultiple} />
+            <MultipleSlider label="Hours" value={hourMultiple} initial={HOUR_MULTIPLE} onChange={setHourMultiple} />
+          </SettingsDialog>
+        ) : null}
         {proposal ? (
           <ProposeDialog
             p={proposal}
@@ -2326,6 +2318,32 @@ function DayTable({ t, k, known, dayVal, days, event, onPropose }: { t: string; 
 }
 
 /** Sets how many times usual makes a spike. The thumb has a position of its own, ahead of the canvas. */
+/** The page's settings, in a small modal: Esc, the backdrop or Done close it. */
+function SettingsDialog({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    addEventListener("keydown", key);
+    return () => removeEventListener("keydown", key);
+  }, [onClose]);
+  return (
+    <div className="modal-back" onClick={onClose}>
+      <div className="modal map-settings" role="dialog" aria-modal="true" aria-label="Settings" onClick={(e) => e.stopPropagation()}>
+        <h2>Settings</h2>
+        <section className="usual">
+          <h4>Spike when over usual by</h4>
+          {children}
+        </section>
+        <p className="muted small">Kept in this browser. Empty cells are gaps at any setting.</p>
+        <div className="modal-actions">
+          <button className="primary" onClick={onClose} autoFocus>
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function MultipleSlider({ label, value, initial, onChange }: { label: string; value: number; initial: number; onChange: (m: number) => void }) {
   const [at, setAt] = useState(value);
   const set = (m: number) => {
