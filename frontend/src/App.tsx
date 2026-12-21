@@ -8,7 +8,7 @@ import { dayOf, navigate, parseSeg, parseSpan, parseWin, type Win } from "./link
 import { NOWHERE, pageLink, remember, type PlaceContext, type Route } from "./place";
 import { parseRef } from "./shared/reference";
 
-const VERSION = "0.3.2";
+const VERSION = "0.7.1";
 
 function useHash() {
   const [hash, setHash] = useState(window.location.hash || "#/counts");
