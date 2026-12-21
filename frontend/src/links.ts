@@ -135,34 +135,31 @@ export function hourWin(day: string, hour: number, tz: string): Win {
 export const sameWin = (a: Win | null | undefined, b: Win | null | undefined) => !!a && !!b && Math.abs(a[0] - b[0]) < 1000 && Math.abs(a[1] - b[1]) < 1000;
 
 /** A day on Daily Counts: `table` fills every day with one table; `pick` picks a table inside the day with every table shown. */
-export function countsHash(o: { table?: string | null; day?: string | null; pick?: string | null; finding?: string | null } & Shared): string {
+export function countsHash(o: { table?: string | null; day?: string | null; pick?: string | null } & Shared): string {
   const p = new URLSearchParams();
   if (o.table) p.set("table", o.table);
   if (o.day) p.set("day", o.day);
   if (o.pick) p.set("pick", o.pick);
-  if (o.finding) p.set("finding", o.finding);
   addShared(p, o.pick ?? o.table, o);
   return `#/counts${p.size ? `?${p}` : ""}`;
 }
 
 /** A column's day on Value Shapes. */
-export function shapesHash(o: { table?: string | null; column?: string | null; day?: string | null; finding?: string | null } & Shared): string {
+export function shapesHash(o: { table?: string | null; column?: string | null; day?: string | null } & Shared): string {
   const p = new URLSearchParams();
   if (o.table) p.set("table", o.table);
   if (o.column) p.set("column", o.column);
   if (o.day) p.set("day", o.day);
-  if (o.finding) p.set("finding", o.finding);
   addShared(p, o.table, o);
   return `#/shapes${p.size ? `?${p}` : ""}`;
 }
 
 /** An hour (or a whole day, without `hour`) of a table on Weekday Patterns. */
-export function loomHash(o: { table?: string | null; day?: string | null; hour?: number | null; finding?: string | null } & Shared): string {
+export function loomHash(o: { table?: string | null; day?: string | null; hour?: number | null } & Shared): string {
   const p = new URLSearchParams();
   if (o.table) p.set("table", o.table);
   if (o.day) p.set("day", o.day);
   if (o.hour != null) p.set("hour", String(o.hour));
-  if (o.finding) p.set("finding", o.finding);
   addShared(p, o.table, o);
   return `#/weekdays${p.size ? `?${p}` : ""}`;
 }
@@ -187,12 +184,14 @@ export function pagesOf(f: Tests): ViewPage[] {
   return out;
 }
 
-/** The hash that shows a finding on a page. */
+/** The hash that opens a finding's place on a page: its table, day and window, and its group of rows where it is one. */
 export function pageHash(f: Finding, page: ViewPage, tz: string): string {
   const day = dayOf(f.start, tz);
-  if (page === "counts") return countsHash({ day, pick: f.table, finding: f.id });
-  if (page === "loom") return loomHash({ table: f.table, day, hour: hourOf(f.start, tz), finding: f.id });
-  return shapesHash({ table: f.table, column: f.column, day, finding: f.id });
+  const win: Win | null = sameWin([f.start, f.end], dayWin(day, tz)) ? null : [f.start, f.end];
+  const seg: Segment | null = f.entity_column && f.entities?.length === 1 ? { column: f.entity_column, value: f.entities[0] } : null;
+  if (page === "counts") return countsHash({ day, pick: f.table, win, seg });
+  if (page === "loom") return loomHash({ table: f.table, day, hour: hourOf(f.start, tz), win, seg });
+  return shapesHash({ table: f.table, column: f.column, day, win, seg });
 }
 
 /** The local hour (0–23) of a time in the reporting time zone. */
