@@ -78,6 +78,10 @@ const EMBER_PIXEL = EMBER_RGB.map(pixel);
 const emberPixel = (u: number) => EMBER_PIXEL[Math.max(0, Math.min(255, Math.floor(u * 256)))];
 const HOLE = MAP_BG;
 const ODD_PIXEL = [0, ...[SPIKE, HOLE].map((c) => pixel([1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16))))]; // by OddCells.cells
+// A rim's glow grows with how far from usual its box is, up to 1000× (STRENGTH_MAX powers of ten), and has at least
+// GLOW_PER_TENFOLD px per power of ten, so that a day of a few px far off stands out from one just over the rule.
+const STRENGTH_MAX = 3;
+const GLOW_PER_TENFOLD = 6;
 const RIM_HOUR = 5; // px an hour needs before it has a rim of its own inside its table's
 const RIM_HOURS = 60; // px a table's day needs before odd hours alone give it a rim (smaller: only its own colour)
 // "All tables": a day always holds its tables, in the same places and colours, so zooming in only adds to them. From
@@ -1166,12 +1170,25 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       }
       if (n.kind === "table" && !small && pick === n.t && day === n.d.key) picked = s;
     }
+    // A day with a spike by the day rule (in "All tables": in any of its tables) is white as a whole while it is too
+    // small to read inside, and gives way to its tables or its picture as it grows (a spike table stays white).
+    const whole = 1 - ramp(dayW, DAY_CELL, DAY_FULL);
+    if (whole > 0) {
+      ctx.globalAlpha = whole;
+      ctx.fillStyle = SPIKE;
+      for (const n of nodes) {
+        if (n.kind !== "day" || !n.d.inData || !n.d.month || (n.t ?? null) !== table || (n.t && isStray(n.t, n.d.key))) continue;
+        const ts = n.t ? [n.t] : tables.map((t) => t.name);
+        if (ts.some((t) => dayIsOdd(t, n.d.key)?.kind === "spike")) ctx.fillRect(n.s.x, n.s.y, n.s.w, n.s.h);
+      }
+    }
     ctx.globalAlpha = 1;
     drawHoles(ctx, holes);
     const dpr = window.devicePixelRatio || 1; // shadows are in device px
     for (const [s, o, inset, shown] of rims) {
       // a halo, wider the further from usual, around a fine line that stays findable on a day of a few px
-      const far = 0.5 + 0.5 * Math.min(2, o.strength);
+      const strength = Math.min(STRENGTH_MAX, o.strength);
+      const far = 0.5 + 0.5 * strength;
       // once the box is large enough to show its cells, the cells mark what is odd: the rim steps back to a hint
       const quiet = ramp(s.w, 48, 140);
       const lw = Math.max(1, Math.min(2.5, s.w * 0.04) * (1 - 0.5 * quiet));
@@ -1188,7 +1205,8 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       ctx.globalAlpha = shown * Math.min(1, 0.5 + 0.5 * o.strength) * (1 - 0.55 * quiet); // a finding on part of the rows: fainter than a count event
       ctx.strokeStyle = gap ? GAP : SPIKE;
       ctx.shadowColor = gap ? GAP_GLOW : SPIKE_GLOW;
-      ctx.shadowBlur = Math.max(3, Math.min(26, s.w * 0.25)) * far * dpr; // small boxes inside others: a small glow
+      // small boxes inside others: a small glow, unless they are far from usual: 10× ≥ 6 px, 100× ≥ 12, 1000× ≥ 18
+      ctx.shadowBlur = Math.max(Math.max(3, Math.min(26, s.w * 0.25)) * far, GLOW_PER_TENFOLD * strength) * dpr;
       ctx.lineWidth = lw;
       // twice: one pass of the shadow alone is too faint on black
       // outwards only: inside, the glow would tint the very cells it points at
