@@ -5,6 +5,7 @@
 import type { Finding } from "./api";
 import { dateFormat } from "./format";
 import { localToUtc, parseDay } from "./pages/time";
+import { fmtRef, type Ref } from "./shared/reference";
 
 export interface FindingRef {
   id: string;
@@ -60,6 +61,8 @@ export interface Shared {
   seg?: Segment | null;
   split?: string | null;
   span?: Win | null;
+  /** what cells are compared with (shared/reference.ts): left out, carried from the current URL on every page */
+  against?: Ref | null;
 }
 
 export const fmtSeg = (s: Segment) => (s.not ? `${s.column}!=${JSON.stringify(s.not)}` : `${s.column}=${s.value}`);
@@ -114,6 +117,8 @@ function addShared(p: URLSearchParams, table: string | null | undefined, o: Shar
   const split = o.split === undefined ? carried(table, "split") : table ? o.split : null;
   if (split) p.set("split", split);
   if (o.span) p.set("span", `${Math.round(o.span[0])}~${Math.round(o.span[1])}`);
+  const ref = o.against === undefined ? new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("ref") : o.against ? fmtRef(o.against) : null;
+  if (ref) p.set("ref", ref);
 }
 
 /** A day in the reporting time zone as a window. */
@@ -216,6 +221,8 @@ export interface SharedProps {
   seg: Segment | null;
   /** the column the selected table is split by */
   split: string | null;
+  /** what cells are compared with */
+  against: Ref;
   /** the time to fit once, from a header link */
   span: Win | null;
   onSpan: (span: Win | null) => void;

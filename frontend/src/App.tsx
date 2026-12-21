@@ -9,6 +9,7 @@ import { useScan } from "./scan";
 import { findingStatus } from "./shared/findings";
 import { anomalyHash, dayOf, findingHash, groupHash, navigate, parseRange, parseSeg, parseSpan, parseWin, type Win } from "./links";
 import { NOWHERE, pageLink, remember, type PlaceContext, type Route } from "./place";
+import { parseRef } from "./shared/reference";
 
 const VERSION = "0.3.2";
 
@@ -108,7 +109,7 @@ export function App() {
     navigate(linkTo(page, bare));
   };
   // what every diagram page shares besides its own cell (links.ts)
-  const shared = { win: parseWin(params), seg: parseSeg(params.get("seg")), split: params.get("split"), span: parseSpan(params), onSpan };
+  const shared = { win: parseWin(params), seg: parseSeg(params.get("seg")), split: params.get("split"), against: parseRef(params.get("ref")), span: parseSpan(params), onSpan };
   const nOpen = (scan.scan?.findings ?? []).filter((f) => findingStatus(f, anomalies) === "open").length;
 
   return (

@@ -14,8 +14,9 @@ import { clampCam, cutText, fit, fly, prepare, useSize, useWheel, zoomAt, type C
 import { Scrollbar } from "../shared/Scrollbar";
 import { countColor, countCss } from "../shared/countScale";
 import { countsHash, dayOf, dayWin, findingHash, fitsLoom, fmtSeg, hourOf, hourWin, loomHash, navigate, segText, type Segment, type SharedProps, type Win } from "../links";
+import { fmtRef, refShort, refText, usualSeries, type Ref } from "../shared/reference";
 import { laneName, laneOf, lanesOf, laneWhere, SegmentControl, useSplits, type Lane } from "../shared/segments";
-import { bySpanNoise, fmtWin, SelectionPanel, selPredicate, SpanTables } from "../shared/SelectionPanel";
+import { bySpanNoise, fmtWin, RefPicker, SelectionPanel, selPredicate, SpanTables } from "../shared/SelectionPanel";
 import { brief, fmtNum, isoNoZ } from "../format";
 import { clockChange, clockShort, clockText, fmtDay, fmtMult, localToUtc, MONTHS, pad2, parseDay, tzOffset, WEEKDAYS, type ClockChange } from "./time";
 
@@ -115,7 +116,7 @@ const median = (a: number[]) => {
  * grain: a small table by whole days, because its single hours are mostly counting noise, but a run of them in a day
  * counts (rows moved to other hours leave the day's total as usual). The first and the last day
  * of the data are left out: they are cut short, or hold a table's first load. */
-function oddSlots(t: Loom["tables"][number], loom: Loom): Odd[] {
+function oddSlots(t: Loom["tables"][number] & { refsOf: (k: number) => number[] }, loom: Loom, against: Ref, inWinDay: (g: number) => boolean): Odd[] {
   const SL = loom.slots;
   const g0 = Math.floor(loom.lo / SL) + 1;
   const g1 = Math.floor(loom.hi / SL) - 1;
@@ -124,7 +125,7 @@ function oddSlots(t: Loom["tables"][number], loom: Loom): Odd[] {
     const v = ratioValue(n, b);
     return b != null && v != null && Math.abs(v) >= Math.log10(FAR) && deviations(n, b, ref()) >= SURE_LISTED ? { g, h, n, b, v } : null;
   };
-  const hourRef = (k: number) => () => refWeeks(t.n, k, 7 * SL, loom.lo, loom.hi, loom);
+  const hourRef = (k: number) => () => t.refsOf(k);
   const worst = (a: Odd, b: Odd) => (Math.abs(b.v) > Math.abs(a.v) ? b : a);
   if (SL === 1 || t.scan_grain === "hour") {
     for (let k = g0 * SL; k < (g1 + 1) * SL; k++) {
@@ -135,8 +136,9 @@ function oddSlots(t: Loom["tables"][number], loom: Loom): Odd[] {
     // the scan's baseline, over days: the same weekday in the previous weeks, the next ones while history is short
     const days = Array.from({ length: g1 + 1 }, (_, g) => (g < g0 ? 0 : t.n.slice(g * SL, g * SL + SL).reduce((a, b) => a + b, 0)));
     for (let g = g0; g <= g1; g++) {
-      const ref = refWeeks(days, g, 7, g0, g1, loom);
-      const day = far(g, null, days[g], ref.length ? median(ref) : null, () => ref);
+      const du = against.kind === "earlier" ? null : usualSeries(days, 1, against, { lo: g0, hi: g1, inWin: inWinDay });
+      const ref = du ? du.refs(g) : refWeeks(days, g, 7, g0, g1, loom);
+      const day = far(g, null, days[g], du ? du.usual(g) : ref.length ? median(ref) : null, () => ref);
       let run: Odd[] = [];
       let longest: Odd[] = [];
       for (let h = 0; h < SL; h++) {
@@ -205,6 +207,8 @@ interface Props {
 type AllProps = Props & SharedProps;
 
 interface T {
+  /** the values its usual comes from, per cell (whose spread says how much a slot varies by itself) */
+  refsOf: (k: number) => number[];
   /** the lane's key: the table's name, or with a segment the table's and the segment's */
   name: string;
   /** the table it counts the rows of, and the segment it keeps to */
@@ -229,7 +233,7 @@ interface Hot {
   act: () => void;
 }
 
-export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, findingId, onCreated, onLink, win, seg, split, span, onSpan }: AllProps) {
+export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, findingId, onCreated, onLink, win, seg, split, against, span, onSpan }: AllProps) {
   const [loom, setLoom] = useState<Loom | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [wrap, setWrap] = useState<HTMLDivElement | null>(null);
@@ -292,6 +296,9 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
   const homeS = (viewW / (NW * CW + 2)) * 0.98; // every week in view
   const mondayMs = loom?.monday ? Date.UTC(...(parseDay(loom.monday) as [number, number, number])) : 0;
   const slotMs = SL === 24 ? 3_600_000 : DAY_MS;
+  /** the reference as a key, and a picked window's first and last cell */
+  const againstKey = fmtRef(against) ?? "";
+  const winK: [number, number] = against.kind === "win" ? [Math.ceil((against.win[0] + tzOffset(against.win[0], tz) - mondayMs) / slotMs), Math.floor((against.win[1] - 1 + tzOffset(against.win[1] - 1, tz) - mondayMs) / slotMs)] : [0, -1];
 
   const marks = useMemo(() => toMarks((scan?.findings ?? []).filter((f) => allFindings || fitsLoom(f)), anomalies), [scan, anomalies, allFindings]);
   const loomMarks = useMemo(() => toMarks((scan?.findings ?? []).filter(fitsLoom), anomalies), [scan, anomalies]);
@@ -308,9 +315,14 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
         })
         .map((t) => {
           const s = t.n.filter((x) => x > 0).sort((a, b) => a - b);
-          return { ...t, p99: s[Math.floor(s.length * 0.99)] || 1, odd: oddSlots(t, loom!) };
+          // the reference: the scan's baseline (the 6 weeks before), or the day before, or the picked window
+          const u = against.kind === "earlier" ? null : usualSeries(t.n, SL, against, { lo: loom!.lo, hi: loom!.hi, inWin: (k) => k >= winK[0] && k <= winK[1] });
+          const b = u ? t.n.map((_, k) => (k < loom!.lo || k > loom!.hi ? null : u.usual(k))) : t.b;
+          const refsOf = u ? u.refs : (k: number) => refWeeks(t.n, k, 7 * SL, loom!.lo, loom!.hi, loom!);
+          const r = { ...t, b, refsOf };
+          return { ...r, p99: s[Math.floor(s.length * 0.99)] || 1, odd: oddSlots(r, loom!, against, (g) => g * SL <= winK[1] && (g + 1) * SL - 1 >= winK[0]) };
         }),
-    [loom, table, lanes, laneData],
+    [loom, table, lanes, laneData, againstKey], // eslint-disable-line react-hooks/exhaustive-deps
   );
   /** Tables worth a look first: by their most urgent finding, then those far from usual that the scan did not flag.
    * Before a scan nothing is known to be quiet, and when every table is quiet there is nothing to put first: then all
@@ -360,7 +372,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
         base.map((t): [string, { css: string[]; img: HTMLCanvasElement | null }] => {
           const css = t.n.map((n, k) => {
             if (!loom || k < loom.lo || k > loom.hi) return OUT;
-            const v = mode === "ratio" ? paintValue(n, t.b[k], () => refWeeks(t.n, k, 7 * SL, loom.lo, loom.hi, loom)) : null;
+            const v = mode === "ratio" ? paintValue(n, t.b[k], () => t.refsOf(k)) : null;
             const u = Math.sqrt(Math.min(1, n / t.p99));
             return mode === "rows" ? flow(u) : v == null ? flow(u * 0.35) : rgb(countColor(v));
           });
@@ -953,6 +965,18 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
             for (let k = lo; k <= lo + b - a; k++) x += t.n[k] ?? 0;
             return x;
           };
+          if (against.kind === "prev") {
+            // as many whole days before as the span covers
+            const shift = Math.max(1, Math.ceil((b - a + 1) / SL)) * SL;
+            return { t: t.name, n: sumAt(a), med: a - shift >= loom.lo ? sumAt(a - shift) : 0 };
+          }
+          if (against.kind === "win") {
+            // the picked window's rows per cell, over as many cells as the span has
+            const [w0, w1] = [Math.max(loom.lo, winK[0]), Math.min(loom.hi, winK[1])];
+            let x = 0;
+            for (let k = w0; k <= w1; k++) x += t.n[k] ?? 0;
+            return { t: t.name, n: sumAt(a), med: w1 >= w0 ? (x / (w1 - w0 + 1)) * (b - a + 1) : 0 };
+          }
           // the same slots in the weeks before (after, while there are too few), as the panel's reference
           const wk = 7 * SL;
           const before = Array.from({ length: EARLIER_WEEKS }, (_, i) => a - (i + 1) * wk).filter((k) => k >= loom.lo!);
@@ -1001,13 +1025,13 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
             <div className="muted small">On its own, this is not a fault in the data.{cam && clockFits(cam) ? ` Click to ${clockLabels ? "hide" : "show"} the labels.` : ""}</div>
           </div>
         ) : null}
-        {hover && loom ? <LoomTip t={hover.t} k={hover.k} x={hover.x} y={hover.y} w={size.w} SL={SL} day={dayKeyOf(Math.floor(hover.k / SL))} clock={clockAt(hover.k)} marks={cellMarks(hover.t.table, cellStart(hover.k), cellStart(hover.k + 1))} /> : null}
+        {hover && loom ? <LoomTip t={hover.t} k={hover.k} x={hover.x} y={hover.y} w={size.w} SL={SL} day={dayKeyOf(Math.floor(hover.k / SL))} clock={clockAt(hover.k)} refName={against.kind === "earlier" ? "earlier weeks (median)" : refShort(against)} marks={cellMarks(hover.t.table, cellStart(hover.k), cellStart(hover.k + 1))} /> : null}
       </div>
       <aside className="side">
         <div className="side-row">
           <span className="seg">
-            <button className={mode === "ratio" ? "active" : ""} onClick={() => setMode("ratio")} title="Each slot against the median of the same slot in earlier weeks (the scan's baseline)">
-              vs earlier weeks
+            <button className={mode === "ratio" ? "active" : ""} onClick={() => setMode("ratio")} title={`Each slot against usual: ${refText(against, tz)}`}>
+              vs {refShort(against)}
             </button>
             <button className={mode === "rows" ? "active" : ""} onClick={() => setMode("rows")} title="Rows per slot: each table's rhythm">
               rows per {loom?.grain ?? "hour"}
@@ -1036,6 +1060,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
         {table && loom ? (
           <SegmentControl table={table} splits={splits} split={split} seg={seg} canSplit onChange={(sp, sg) => navigate(loomHash({ table, day, hour, win, seg: sg, split: sp }), true)} />
         ) : null}
+        {loom ? <RefPicker against={against} tz={tz} selWin={sel ? selWin : allSpan ? win : null} onChange={(r) => navigate(loomHash({ table, day, hour, win, against: r }), true)} /> : null}
         {table && lanes.length > 1 && !sel && day ? <p className="muted small">Click a cell of one part to read it.</p> : null}
         {sel && loom ? (
           <section className="side-sel">
@@ -1052,7 +1077,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
                 <tr>
                   <th />
                   <th className="num">rows</th>
-                  <th className="num">earlier weeks</th>
+                  <th className="num">{refShort(against)}</th>
                   <th className="num">×</th>
                 </tr>
               </thead>
@@ -1071,7 +1096,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
                 <Bars vals={selDayRows} line={selDayBase} hi={sel.h ?? -1} onPick={(h) => navigate(loomHash({ table: sel.t.table, day: dayKeyOf(sel.g), hour: h }), true)} />
               </>
             ) : null}
-            <p className="muted small">Bars: rows; yellow: the median of the same slot in earlier weeks.</p>
+            <p className="muted small">Bars: rows; yellow: usual, {refText(against, tz)}.</p>
             <div className="side-row">
               {sel.h != null ? (
                 <button className="primary" onClick={() => propose(false)}>
@@ -1090,6 +1115,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
               win={selWin!}
               tz={tz}
               seg={seg}
+              against={against}
               onSeg={(sg) => navigate(loomHash({ table, day, hour, win, seg: sg, split: split && sg && sg.column !== split ? null : split }), true)}
             />
             <FindingList title="Findings on this table that day" marks={cellMarks(sel.t.table, selStart, selEnd)} hl={findingId} tz={tz} onPick={openFinding} empty="None on this day." />
@@ -1098,7 +1124,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
         {allSpan && loom ? (
           <section className="side-sel">
             <h3>{fmtWin(win!, tz)}</h3>
-            <p className="muted small">Every table in this span, farthest from usual first; usual is the median of the same span in the 6 weeks before. Pick a table to read it.</p>
+            <p className="muted small">Every table in this span, farthest from usual first; usual is {against.kind === "earlier" ? "the median of the same span in the 6 weeks before" : refText(against, tz)}. Pick a table to read it.</p>
             <SpanTables rows={spanRows} href={(t) => loomHash({ table: t, day, win })} />
             <a className="small" href={countsHash({ day, win })}>
               Daily Counts ↗
@@ -1163,7 +1189,7 @@ function Bars({ vals, line, hi, onPick }: { vals: (number | null)[]; line: (numb
   );
 }
 
-function LoomTip({ t, k, x, y, w, SL, day, clock, marks }: { t: T; k: number; x: number; y: number; w: number; SL: number; day: string; clock: ClockChange | null; marks: Mark[] }) {
+function LoomTip({ t, k, x, y, w, SL, day, clock, marks, refName }: { t: T; k: number; x: number; y: number; w: number; SL: number; day: string; clock: ClockChange | null; marks: Mark[]; refName: string }) {
   const n = t.n[k];
   const b = t.b[k];
   const v = ratioValue(n, b);
@@ -1178,8 +1204,8 @@ function LoomTip({ t, k, x, y, w, SL, day, clock, marks }: { t: T; k: number; x:
         <span>{fmtNum(n)}</span>
       </div>
       <div className="tip-row">
-        <span>earlier weeks (median)</span>
-        <span>{b == null ? "too little history" : fmtNum(b)}</span>
+        <span>{refName}</span>
+        <span>{b == null ? "nothing to compare with" : fmtNum(b)}</span>
       </div>
       {b != null && (b > 0 || n > 0) ? (
         <div className="tip-row">

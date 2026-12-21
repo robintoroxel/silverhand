@@ -228,7 +228,7 @@ export interface FindingContext {
   examples: { columns: string[]; rows: (string | number | boolean | null)[][]; note: string; highlight: string | null; highlights?: string[] };
 }
 
-export type RefMode = "auto" | "rest" | "around" | "weekly" | "earlier";
+export type RefMode = "auto" | "rest" | "around" | "weekly" | "earlier" | "prev" | "window";
 
 /** The reference a selection was compared with (contrast and PCA share it). */
 export interface RefInfo {
@@ -627,8 +627,8 @@ export const api = {
       json<{ finding_ids: string[]; anomaly_id: string | null }>(r),
     ),
   findingContext: (id: string) => fetch(`/api/scan/findings/${id}/context`).then((r) => json<FindingContext>(r)),
-  contrast: (predicate: Predicate, pivot?: string | null, ref: RefMode = "auto") =>
-    fetch("/api/contrast", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ predicate, pivot, ref }) }).then((r) =>
+  contrast: (predicate: Predicate, pivot?: string | null, ref: RefMode = "auto", ref_win?: [number, number]) =>
+    fetch("/api/contrast", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ predicate, pivot, ref, ref_win }) }).then((r) =>
       json<Contrast>(r),
     ),
   classify: (predicate: Predicate, opts: { alpha?: number; ref_len_factor?: number; ref?: RefMode }) =>

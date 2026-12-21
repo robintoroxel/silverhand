@@ -11,7 +11,7 @@ import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
 import { cutText, prepare, useSize, useWheel } from "../shared/canvas";
 import { Scrollbar } from "../shared/Scrollbar";
 import { countsHash, dayOf, findingHash, fitsShapes, fmtSeg, navigate, segText, shapesHash, type SharedProps, type Win } from "../links";
-import { fmtWin, SelectionPanel, selPredicate } from "../shared/SelectionPanel";
+import { fmtWin, RefPicker, SelectionPanel, selPredicate } from "../shared/SelectionPanel";
 import { laneWhere, SegmentControl, useSplits } from "../shared/segments";
 import { brief, fmtNum, fmtPct, isoNoZ, longDecimals, shapeName } from "../format";
 import { fmtDay } from "./time";
@@ -151,7 +151,7 @@ interface Props {
   onLink: (ids: string[], anomalyId: string) => Promise<void>;
 }
 
-export function ValueShapes({ catalog, scan, anomalies, table, column, day, findingId, onCreated, onLink, win, seg, split, span, onSpan }: Props & SharedProps) {
+export function ValueShapes({ catalog, scan, anomalies, table, column, day, findingId, onCreated, onLink, win, seg, split, against, span, onSpan }: Props & SharedProps) {
   const [prof0, setProf] = useState<ShapeProfile | null>(null);
   // the selected table kept to a segment: its rivers drawn from its rows only
   const splits = useSplits(table);
@@ -764,6 +764,14 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
         {table ? (
           <SegmentControl table={table} splits={splits} split={split} seg={seg} canSplit={false} onChange={(sp, sg) => navigate(shapesHash({ table, column, day, win, seg: sg, split: sp }), true)} />
         ) : null}
+        {prof ? (
+          <RefPicker
+            against={against}
+            tz={tz}
+            selWin={sel && selI !== null ? (win ?? [prof.starts[selI], prof.ends[selI]]) : tableDay ? (win ?? [prof.starts[tableDay.i], prof.ends[tableDay.i]]) : null}
+            onChange={(r) => navigate(shapesHash({ table, column, day, win, against: r }), true)}
+          />
+        ) : null}
         {segLoading ? <p className="muted small">Reading {table}'s columns for {segText(seg!)} only…</p> : null}
         <p className="muted small">
           Every column over time, one bar per {prof?.grain ?? "day"}. Hover to read it, click to select it. Scroll for more columns, Ctrl+scroll or pinch to zoom time, drag to pan.
@@ -845,6 +853,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
                   tz={tz}
                   column={sel.col.c.column}
                   seg={seg}
+                  against={against}
                   onSeg={(sg) => navigate(shapesHash({ table, column, day, win, seg: sg, split: split && sg && sg.column !== split ? null : undefined }), true)}
                 />
               </>
@@ -937,6 +946,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
               win={win ?? [prof.starts[tableDay.i], prof.ends[tableDay.i]]}
               tz={tz}
               seg={seg}
+              against={against}
               onSeg={(sg) => navigate(shapesHash({ table, day, win, seg: sg, split: split && sg && sg.column !== split ? null : undefined }), true)}
             />
           </>

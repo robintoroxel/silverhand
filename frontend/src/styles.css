@@ -2151,3 +2151,26 @@ td.seg-pick:hover {
 .seg-control select {
   max-width: 220px;
 }
+
+/* Usual is …: what every page compares with */
+.ref-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 6px 0;
+}
+.ref-picker label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ref-picker .link-button {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--accent, #5aa2f0);
+  text-decoration: underline;
+  cursor: pointer;
+  font-size: inherit;
+}

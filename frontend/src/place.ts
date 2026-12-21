@@ -29,6 +29,7 @@ import {
   type Win,
 } from "./links";
 import { parseGroupKey } from "./manage/groups";
+import { EARLIER, parseRef, type Ref } from "./shared/reference";
 
 export type Route = ViewPage | "manage";
 
@@ -43,11 +44,13 @@ export interface Place {
   seg: Segment | null;
   /** the column the table is split by: drawn on Daily Counts and Weekday Patterns, carried along by Value Shapes */
   split: string | null;
+  /** what cells are compared with: one choice for every page and table */
+  against: Ref;
   /** the time in view on the page last shown */
   span: Win | null;
 }
 
-export const NOWHERE: Place = { table: null, day: null, hour: null, column: null, finding: null, win: null, seg: null, split: null, span: null };
+export const NOWHERE: Place = { table: null, day: null, hour: null, column: null, finding: null, win: null, seg: null, split: null, against: EARLIER, span: null };
 
 export interface PlaceContext {
   tz: string;
@@ -61,9 +64,9 @@ const FITS: Record<ViewPage, (f: Finding) => boolean> = { counts: fitsCounts, lo
 
 /** What each page shows, and so sets from its URL; the rest it carries along. */
 const SHOWS: Record<Route, (keyof Place)[]> = {
-  counts: ["table", "day", "win", "seg", "split"],
-  loom: ["table", "day", "hour", "win", "seg", "split"],
-  shapes: ["table", "day", "column", "win", "seg"],
+  counts: ["table", "day", "win", "seg", "split", "against"],
+  loom: ["table", "day", "hour", "win", "seg", "split", "against"],
+  shapes: ["table", "day", "column", "win", "seg", "against"],
   manage: ["table", "day", "hour", "column", "finding", "win", "seg"],
 };
 
@@ -110,6 +113,7 @@ function read(route: Route, params: URLSearchParams, ctx: PlaceContext): Partial
     win: parseWin(params) ?? (day ? (route === "loom" && hour != null ? hourWin(day, hour, ctx.tz) : dayWin(day, ctx.tz)) : null),
     seg: table ? parseSeg(params.get("seg")) : null,
     split: table ? params.get("split") : null,
+    against: parseRef(params.get("ref")),
   };
 }
 
@@ -153,7 +157,7 @@ export function pageLink(page: ViewPage, p: Place, ctx: PlaceContext): string {
   const hour = page === "loom" && table && day ? p.hour : null;
   // the window only where it is not the page's own cell: the day, or on Weekday Patterns the hour
   const own = p.day ? (hour != null ? hourWin(p.day, hour, ctx.tz) : dayWin(p.day, ctx.tz)) : null;
-  const shared = { win: day && p.win && !sameWin(p.win, own) ? p.win : null, seg: table ? p.seg : null, split: table ? p.split : null, span: p.span };
+  const shared = { win: day && p.win && !sameWin(p.win, own) ? p.win : null, seg: table ? p.seg : null, split: table ? p.split : null, span: p.span, against: p.against };
   // `pick`, never `table`: switching pages never turns on Daily Counts' single-table filter
   if (page === "counts") return countsHash({ day: p.day, pick: day ? table : null, finding, ...shared });
   if (page === "loom") return loomHash({ table, day, hour, finding, ...shared });

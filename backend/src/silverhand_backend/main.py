@@ -378,7 +378,8 @@ def shapes_table(table: str, where: str = "") -> Response:
 class ContrastReq(BaseModel):
     predicate: dict[str, Any]
     pivot: str | None = None
-    ref: str = "auto"  # auto | rest | around | weekly
+    ref: str = "auto"  # auto | rest | around | weekly | earlier | prev | window
+    ref_win: tuple[float, float] | None = None  # ms, for ref="window"
 
 
 class PcaReq(BaseModel):
@@ -503,7 +504,7 @@ def scan_context(fid: str) -> Response:
 @app.post("/api/contrast")
 def contrast(req: ContrastReq) -> dict[str, Any]:
     _table(req.predicate.get("table", ""))
-    return stats.contrast(store(), req.predicate, req.pivot, req.ref, exclude=_known(req.predicate))
+    return stats.contrast(store(), req.predicate, req.pivot, req.ref, exclude=_known(req.predicate), ref_win=req.ref_win)
 
 
 @app.post("/api/pca")

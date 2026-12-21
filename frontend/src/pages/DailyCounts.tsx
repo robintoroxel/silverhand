@@ -1,5 +1,5 @@
 // Daily Counts: rows per cell of a zoomable, nested calendar, coloured by how far each cell is from usual
-// (the same weekday, and hour, in the weeks around it). The levels come from the data: years or months at the
+// (by default the same weekday, and hour, in the 6 weeks before; shared/reference.ts). The levels come from the data: years or months at the
 // top, then days, then, for a table busy enough, hours and finer cells (15, 5 or 1 minute).
 // Click a day to read it, see the scan findings and count events on it, and propose an anomaly.
 
@@ -10,11 +10,12 @@ import { fmtSeverity, STATUS_COLORS, toMarks, type Mark } from "../shared/findin
 import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
 import { clampCam, cutText, fit, fly, prepare, useSize, useWheel, zoomAt, type Box, type Camera } from "../shared/canvas";
 import { countsHash, dayOf, findingHash, fitsCounts, fmtSeg, navigate, sameWin, segText, type SharedProps, type Win } from "../links";
-import { bySpanNoise, fmtWin, segClause, SelectionPanel, selPredicate, SpanTables } from "../shared/SelectionPanel";
+import { bySpanNoise, fmtWin, RefPicker, segClause, SelectionPanel, selPredicate, SpanTables } from "../shared/SelectionPanel";
 import { laneName, laneOf, lanesOf, laneWhere, SegmentControl, useSplits, type Lane } from "../shared/segments";
 import { brief, fmtNum, isoNoZ } from "../format";
 import { calmRanker, ranker } from "../shared/rank";
-import { DAY_MULTIPLE, HOUR_MULTIPLE, HOUR_RULE, MULTIPLES, oddCells, oddOf, rowEvents, strengthOf, stronger, usualAt, type Odd, type OddCells } from "./countEvents";
+import { DAY_MULTIPLE, HOUR_MULTIPLE, HOUR_RULE, MULTIPLES, oddCells, oddOf, rebase, rowEvents, strengthOf, stronger, usualAtRef, type Odd, type OddCells, type UsualAt } from "./countEvents";
+import { fmtRef, refText, type Ref } from "../shared/reference";
 import { daysIn, dayKey, defaultDate, fmtDay, fmtMult, hourKey, hourKeys, localToUtc, MONTHS, NO_DATE, pad2, parseDay, weekday, WEEKDAYS } from "./time";
 import "@fontsource/red-hat-display/700.css";
 import "@fontsource/red-hat-display/800.css";
@@ -130,12 +131,14 @@ interface Grain {
   /** its gaps are in the pictures from the start, its spikes once `markGrain` has set the multiple */
   odd: OddCells;
   hourly: HourPics;
+  /** what is usual for one of its cells, by the reference */
+  usual: UsualAt;
 }
 const dayNum = (k: string) => {
   const [y, m, d] = parseDay(k);
   return Date.UTC(y, m, d) / 864e5;
 };
-function makeGrain(g: GrainCells, td: TableDays): Grain {
+function makeGrain(g: GrainCells, td: TableDays, against: Ref): Grain {
   const [c, r] = g.step === 60 ? [1, 1] : FINE_GRID[g.step];
   const rank = ranker(g.n);
   const tone = calmRanker(g.n, rank);
@@ -151,7 +154,12 @@ function makeGrain(g: GrainCells, td: TableDays): Grain {
     const [y, m, dd] = parseDay(keys[d]);
     return hourKey(localToUtc(y, m, dd, h, 0, td.c.tz), td.c.tz) === `${keys[d]} ${pad2(h)}`;
   };
-  const odd = oddCells(g.n, g.step, complete, dayGap, exists);
+  const inWin = (d: number) => {
+    const i = td.idx.get(keys[d]);
+    return against.kind === "win" && i !== undefined && td.c.starts[i] >= against.win[0] && td.c.ends[i] <= against.win[1];
+  };
+  const usual = usualAtRef(against, inWin);
+  const odd = oddCells(g.n, g.step, complete, dayGap, exists, usual);
   const { w, h } = picSize({ c, r });
   const across = Math.max(1, Math.ceil(Math.sqrt((g.days * h) / w))); // about square: far below any canvas limit
   const atlas = document.createElement("canvas");
@@ -178,7 +186,7 @@ function makeGrain(g: GrainCells, td: TableDays): Grain {
   }
   ctx.putImageData(img, 0, 0);
   const hourly = hourPics(first, Float32Array.from(odd.hourly, calmRanker(odd.hourly, ranker(odd.hourly))), (at) => oddHour({ odd, step: g.step }, at));
-  return { g, step: g.step, c, r, slots: (24 * 60) / g.step, first, rank, tone, atlas, across, complete, odd, hourly };
+  return { g, step: g.step, c, r, slots: (24 * 60) / g.step, first, rank, tone, atlas, across, complete, odd, hourly, usual };
 }
 /** Marks the grain's spikes for a multiple, and paints only the hours that changed into its pictures. */
 function markGrain(gr: Grain, multiple: number) {
@@ -454,6 +462,7 @@ interface TableDays {
 
 interface TableHours {
   c: Counts;
+  keys: string[]; // index → "YYYY-MM-DD HH"
   idx: Map<string, number>; // "YYYY-MM-DD HH" → index
 }
 
@@ -496,7 +505,7 @@ interface Props {
   onLink: (ids: string[], anomalyId: string) => Promise<void>;
 }
 
-export function DailyCounts({ catalog: cat, scan, anomalies, table: tableUrl, day, pick: pickUrl, findingId, onCreated, onLink, win, seg, split, span, onSpan }: Props & SharedProps) {
+export function DailyCounts({ catalog: cat, scan, anomalies, table: tableUrl, day, pick: pickUrl, findingId, onCreated, onLink, win, seg, split, against, span, onSpan }: Props & SharedProps) {
   // The table split by a column, or kept to a segment: each part is a lane, drawn as a table of its own, under a key
   // of its own (laneKey). The page works on lanes; only where it asks the server, writes the URL or names a cell does
   // a lane become its table and segment again. A split table in focus fills every day with its parts, as "All tables"
@@ -546,8 +555,12 @@ export function DailyCounts({ catalog: cat, scan, anomalies, table: tableUrl, da
   );
   const [allDays, setDays] = useState<Record<string, TableDays>>({});
   const asked = useRef(new Set<string>()); // the lanes whose days are loaded or loading
-  /** the days of the lanes drawn */
-  const days = useMemo(() => Object.fromEntries(catalog.tables.filter((t) => allDays[t.name]).map((t) => [t.name, allDays[t.name]])), [allDays, catalog]);
+  const againstKey = fmtRef(against) ?? "";
+  /** the days of the lanes drawn, against the reference */
+  const days = useMemo(
+    () => Object.fromEntries(catalog.tables.filter((t) => allDays[t.name]).map((t) => [t.name, { ...allDays[t.name], c: rebase(allDays[t.name].c, against, allDays[t.name].keys, 1) }])),
+    [allDays, catalog, againstKey], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const hours = useRef(new Map<string, TableHours | "loading">());
   const fine = useRef(new Map<string, FineCells | "loading">());
   const [tick, setTick] = useState(0); // data in the refs above arrived: draw again
@@ -584,11 +597,12 @@ export function DailyCounts({ catalog: cat, scan, anomalies, table: tableUrl, da
       ),
     [days, dayMultiple],
   );
-  const grains = useRef(new Map<string, Grain | "loading">()); // by "table|step"
+  const grains = useRef(new Map<string, Grain | "loading">()); // by "table|step|reference"
+  const rawGrains = useRef(new Map<string, Promise<GrainCells>>()); // by "table|step": the cells, whatever the reference
   const making = useRef<Promise<void>>(Promise.resolve());
   const grainOf = (t: string): Grain | null => {
     const step = stepFor(t);
-    const g = step ? grains.current.get(`${t}|${step}`) : undefined;
+    const g = step ? grains.current.get(`${t}|${step}|${againstKey}`) : undefined;
     return g && g !== "loading" ? g : null;
   };
   /** "All tables": a table too small for its finer cells is drawn at its hours */
@@ -646,18 +660,22 @@ export function DailyCounts({ catalog: cat, scan, anomalies, table: tableUrl, da
     if (!plan || !Object.keys(days).length) return;
     for (const t of catalog.tables) {
       const step = stepFor(t.name);
-      const key = `${t.name}|${step}`;
-      if (!step || grains.current.has(key)) continue;
+      const key = `${t.name}|${step}|${againstKey}`;
+      if (!step || grains.current.has(key) || !days[t.name]) continue;
       grains.current.set(key, "loading");
-      api
-        .countsGrain(baseOf(t.name), step, whereOf(t.name))
+      const raw = `${t.name}|${step}`;
+      if (!rawGrains.current.has(raw)) rawGrains.current.set(raw, api.countsGrain(baseOf(t.name), step, whereOf(t.name)));
+      const td = days[t.name];
+      const ag = against;
+      rawGrains.current
+        .get(raw)!
         .then((g) => {
           // one picture at a time, with room for the browser in between: they tend to arrive together
-          const made = making.current.then(() => new Promise<void>((done) => setTimeout(done))).then(() => void grains.current.set(key, makeGrain(g, days[t.name])));
+          const made = making.current.then(() => new Promise<void>((done) => setTimeout(done))).then(() => void grains.current.set(key, makeGrain(g, td, ag)));
           making.current = made.catch(() => {});
           return made;
         })
-        .catch(() => grains.current.delete(key))
+        .catch(() => (grains.current.delete(key), rawGrains.current.delete(raw)))
         .finally(() => setTick((x) => x + 1));
     }
   }, [plan, catalog, days]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -761,9 +779,14 @@ export function DailyCounts({ catalog: cat, scan, anomalies, table: tableUrl, da
     return s;
   };
   const fineKey = (t: string, k: string, s: number) => `${t}|${k}|${s}`;
+  /** a table's hours against the reference, worked out once per reference */
+  const rebasedHours = useMemo(() => new WeakMap<TableHours, TableHours>(), [againstKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const hourData = (t: string): TableHours | null => {
     const h = hours.current.get(t);
-    return h && h !== "loading" ? h : null;
+    if (!h || h === "loading") return null;
+    let r = rebasedHours.get(h);
+    if (!r) rebasedHours.set(h, (r = { ...h, c: rebase(h.c, against, h.keys, 24) }));
+    return r;
   };
   /** the cell's value: rows ÷ usual (log10), null = no rows where none are expected, undefined = no data */
   const value = (n: Node): { n: number; med: number; v: number | null } | null | undefined => {
@@ -913,8 +936,8 @@ export function DailyCounts({ catalog: cat, scan, anomalies, table: tableUrl, da
     const di = gr ? grainDay(gr, n.d.key) : -1;
     if (!gr || di < 0 || !gr.complete[di]) return null;
     const per = 60 / gr.step;
-    if (n.kind === "fine") return usualAt(gr.g.n, gr.slots, gr.complete, di, n.hour! * per + n.slot!);
-    return usualAt(gr.odd.hourly, 24, gr.complete, di, n.hour!);
+    if (n.kind === "fine") return gr.usual(gr.g.n, gr.slots, gr.complete, di, n.hour! * per + n.slot!);
+    return gr.usual(gr.odd.hourly, 24, gr.complete, di, n.hour!);
   };
 
   // ---------------------------------------------------------------- the nesting
@@ -1382,8 +1405,9 @@ export function DailyCounts({ catalog: cat, scan, anomalies, table: tableUrl, da
         .counts(baseOf(t), "hour", whereOf(t))
         .then((c) => {
           const idx = new Map<string, number>();
-          hourKeys(c.starts, c.tz).forEach((k, i) => idx.set(k, i));
-          hours.current.set(t, { c, idx });
+          const keys = hourKeys(c.starts, c.tz);
+          keys.forEach((k, i) => idx.set(k, i));
+          hours.current.set(t, { c, idx, keys });
         })
         .catch(() => hours.current.delete(t))
         .finally(() => setTick((x) => x + 1));
@@ -1889,6 +1913,9 @@ export function DailyCounts({ catalog: cat, scan, anomalies, table: tableUrl, da
             onChange={(sp, sg) => navigate(countsHash({ table: tableUrl, pick: tableUrl ? null : pickUrl, day, win, seg: sg, split: sp }), true)}
           />
         ) : null}
+        {plan ? (
+          <RefPicker against={against} tz={tz} selWin={selWin} onChange={(r) => navigate(go({ table, day, pick, win, against: r }), true)} />
+        ) : null}
         <details className="map-about">
           <summary>How to read it</summary>
           <p className="muted small">
@@ -1910,7 +1937,7 @@ export function DailyCounts({ catalog: cat, scan, anomalies, table: tableUrl, da
             ) : null}
           </p>
           <p className="muted small">
-            Each cell is ranked among its table's cells of its level, from the fewest rows (dark) to the most; ordinary cells stay muted. Usual is the median of the same weekday (and hour) in the weeks around it.{" "}
+            Each cell is ranked among its table's cells of its level, from the fewest rows (dark) to the most; ordinary cells stay muted. Usual is {refText(against, tz)}{against.kind === "earlier" ? " (their median; the next weeks while there are fewer than 3)" : ""}: the choice above, the same on every page.{" "}
             A glowing rim marks a box with a spike or gap inside (by rows: white-hot for a spike, blue for a gap; the empty cells themselves are holes in the map, edged in dashed blue): a brighter, wider glow means further from usual, ordinary cells stay dark, and rims nest, from the day to the table to the hour, down to the cell itself. Days get one by the count rule (over {dayMultiple}×, or empty) or a row-count finding of the scan; spikes of single hours (over {hourMultiple}×) show in their own cell and, zoomed in, around their hour and table. The sliders set both multiples; empty cells and findings are marked at any setting. A finding on one group of rows, such as one carrier, only has the rim: the table's total hides it.{" "}
             Hatched tiles behind a dashed line are suspicious dates: rows far outside their table's span, mostly placeholder timestamps such as 1970-01-01. They are not part of the calendar and have no usual, so only their rows are counted. <b>No date</b> is the tile of the rows whose time is empty. Ctrl+scroll or pinch to zoom, scroll or drag to pan, double-click to dive, click a day to read it.
           </p>
@@ -1978,7 +2005,7 @@ export function DailyCounts({ catalog: cat, scan, anomalies, table: tableUrl, da
               </a>
             ) : null}
             {selInfo && selWin ? (
-              <SelectionPanel table={selInfo} win={selWin} tz={tz} seg={seg} onSeg={(sg) => navigate(go({ table, day, pick, win, seg: sg, split: split && sg && sg.column !== split ? null : undefined }), true)} />
+              <SelectionPanel table={selInfo} win={selWin} tz={tz} seg={seg} against={against} onSeg={(sg) => navigate(go({ table, day, pick, win, seg: sg, split: split && sg && sg.column !== split ? null : undefined }), true)} />
             ) : null}
             {allSpan ? (
               <FindingList title="Scan findings in this span" marks={marks.filter((m) => m.f.start < win![1] && m.f.end > win![0])} tz={tz} hl={findingId} />
