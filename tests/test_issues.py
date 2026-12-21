@@ -20,8 +20,10 @@ WINDOW = {"table": "orders", "time": {"column": "order_ts", "start": "2026-11-18
 
 
 class FakeGitHub:
-    def __init__(self, labels: tuple[str, ...] = ("bug",), fail: dict[str, GitHubError] | None = None):
+    def __init__(self, labels: tuple[str, ...] = ("bug",), fail: dict[str, GitHubError] | None = None,
+                 settings: issues.Settings | None = None):
         self.repo = "someone/rules"
+        self.settings = settings or issues.Settings()
         self.calls: list[tuple[str, str, Any]] = []
         self.labels = list(labels)
         self.files: dict[str, str] = {}
@@ -164,12 +166,84 @@ def test_api(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert [i["number"] for i in listed["open"]] == [3] and listed["open"][0]["has_fix"]
     r = client.post("/api/anomalies", json=body | {"page_url": "http://x/#/counts"}).json()
     assert r["github"]["issue_url"].endswith("/issues/7") and r["github"]["pull_number"] == 8
+    assert r["github"]["impact"]["matches"] == 140 and r["github"]["impact"]["touched"] == 140
+    assert "| Covers now | 140 of " in gh.issue_body
     assert r["stats_snapshot"]["github"]["repo"] == "someone/rules"
 
     bad = client.post("/api/anomalies", json=body | {"countermeasure": {"kind": "scale", "params": {"columns": ["amount"]}}})
     assert bad.status_code == 400 and "rules repo" in bad.json()["detail"]
     assert client.post("/api/anomalies", json=body | {"scope": "sometimes"}).status_code == 400
+    nope = client.post("/api/anomalies", json=body | {"predicate": {"table": "orders", "where": [{"column": "no_such", "op": "is_null"}]}})
+    assert nope.status_code == 400 and "does not fit orders" in nope.json()["detail"]
 
     gh.fail["GET /labels?per_page=100"] = GitHubError(401, "Bad credentials")
     down = client.post("/api/anomalies", json=body)
     assert down.status_code == 502 and "Bad credentials" in down.json()["detail"]
+
+
+def test_a_shared_repo_keeps_its_own_names(tmp_path: Path) -> None:
+    """Labels, folder and branches of their own, so nothing mixes with the repo's other work."""
+    s = issues.Settings(rules_path="silverhand/rules", label_prefix="sh:", branch_prefix="silverhand/rule/")
+    gh = FakeGitHub(labels=("anomaly", "bug"), settings=s)  # the repo's own "anomaly" is not ours
+    f = propose(gh, EPOCH, {"kind": "set_null", "params": {"columns": ["order_ts"]}})
+    assert f.labels == ["sh:anomaly", "sh:dataset:warehouse", "sh:table:orders", "sh:standing", "sh:has-fix"]
+    assert gh.labels == ["anomaly", "bug", *f.labels]
+    assert f.rule_path == "silverhand/rules/warehouse/orders/orders-7.yaml"
+    assert gh.calls[-1][2]["head"] == "silverhand/rule/orders-7"
+    assert "`silverhand/rules/warehouse/orders/orders-7.yaml`" in gh.issue_body
+    made = [b for m, p, b in gh.calls if (m, p) == ("POST", "/labels")]
+    assert {b["name"]: b["color"] for b in made}["sh:dataset:warehouse"] == issues.COLORS["dataset"]
+
+    p = tmp_path / f.rule_path  # type: ignore[operator]
+    p.parent.mkdir(parents=True)
+    p.write_text(gh.files[f.rule_path])  # type: ignore[index]
+    assert [r.id for r in sh.load_rules(tmp_path / "silverhand" / "rules", dataset="warehouse").rules] == ["orders-7"]
+
+    listed = issues.open_issues(gh, "warehouse", "orders")
+    assert listed[0]["has_fix"] is False  # its label is "has-fix", not "sh:has-fix"
+    assert gh.calls[-1][1] == "/issues?state=open&per_page=50&labels=sh:anomaly,sh:dataset:warehouse,sh:table:orders"
+
+
+def test_settings_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert issues.Settings.from_env() == issues.Settings()
+    monkeypatch.setenv("SILVERHAND_RULES_PATH", "/silverhand/rules/")
+    monkeypatch.setenv("SILVERHAND_LABEL_PREFIX", "sh:")
+    monkeypatch.setenv("SILVERHAND_BRANCH_PREFIX", "silverhand/")
+    assert issues.Settings.from_env() == issues.Settings("silverhand/rules", "sh:", "silverhand/")
+
+
+def test_impact_counts_like_apply() -> None:
+    import duckdb
+
+    con = duckdb.connect()
+    con.execute("CREATE TABLE t AS SELECT * FROM (VALUES (1, 'a', NULL), (1, 'a', NULL), (1, 'a', 3.0), (2, 'b', 4.0), (3, 'c', NULL)) v(k, s, x)")
+    count = lambda sql: con.execute(sql).fetchone()[0]  # noqa: E731
+    cols = ["k", "s", "x"]
+    pred = {"where": [{"column": "k", "op": "le", "value": 2}]}
+    i = issues.impact(count, "t", cols, pred, None)
+    assert (i.rows, i.matches, i.touched) == (5, 4, None)
+    assert i.text() == "4 of 5 rows in silver (80.00%)"
+    assert issues.impact(count, "t", cols, pred, {"kind": "drop"}).touched == 4
+    assert issues.impact(count, "t", cols, pred, {"kind": "dedupe"}).touched == 1  # the second (1, a, NULL)
+    assert issues.impact(count, "t", cols, pred, {"kind": "dedupe", "params": {"keys": ["k"]}}).touched == 2
+    only_null = {"kind": "impute", "params": {"columns": ["x"], "value": 0, "only_null": True}}
+    i = issues.impact(count, "t", cols, pred, only_null)
+    assert i.touched == 2 and i.text() == "4 of 5 rows in silver (80.00%); impute would touch 2 of them"
+
+    # the same numbers as silverhand.apply on the same rows (impute only_null aside: apply reports every
+    # matching row there, the impact the ones it changes)
+    df = con.execute("SELECT * FROM t").df()
+    for cm in ({"kind": "dedupe"}, {"kind": "dedupe", "params": {"keys": ["k"]}}, {"kind": "drop"}):
+        _, report = sh.apply_countermeasures(df, "t", [sh.Countermeasure("c", "a", cm["kind"], cm.get("params", {}), pred)])
+        assert report.total_touched() == issues.impact(count, "t", cols, pred, cm).touched, cm
+
+
+def test_the_issue_says_where_it_sits() -> None:
+    import json
+    gh = FakeGitHub()
+    f = propose(gh, {**WINDOW, "where": [{"column": "note", "op": "eq", "value": "a--b"}]}, {"kind": "drop"})
+    m = issues.META.search(gh.issue_body)
+    assert m and "--" not in m.group(1)  # nothing that would close the HTML comment early
+    meta = json.loads(m.group(1))
+    assert meta["rule_id"] == f.rule_id == "orders-7" and meta["table"] == "orders" and meta["scope"] == "one-off"
+    assert meta["predicate"]["where"][0]["value"] == "a--b"

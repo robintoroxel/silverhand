@@ -5,6 +5,7 @@
 
 import { useEffect, useState } from "react";
 import { api, type Anomaly, type Filed, type OpenIssue, type Predicate, type TableInfo } from "../api";
+import { fmtNum } from "../format";
 import { KIND_HELP, KINDS } from "./kinds";
 
 export interface Proposal {
@@ -109,6 +110,13 @@ export function ProposeDialog({ p, table, onDone, onCancel }: { p: Proposal; tab
               #{g.issue_number}
             </a>{" "}
             is open for review.
+            {g.impact ? (
+              <>
+                {" "}
+                It covers {fmtNum(g.impact.matches)} of {fmtNum(g.impact.rows)} rows in silver
+                {g.impact.touched != null && g.impact.touched !== g.impact.matches ? `; ${g.impact.kind} would touch ${fmtNum(g.impact.touched)} of them` : ""}.
+              </>
+            ) : null}
           </p>
           {g.pull_url ? (
             <p>

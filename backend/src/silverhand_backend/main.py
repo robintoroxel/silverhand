@@ -12,6 +12,7 @@ from urllib.parse import parse_qs
 from pathlib import Path
 from typing import Any
 
+import duckdb
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -479,7 +480,7 @@ def list_anomalies(status: str | None = None) -> list[dict[str, Any]]:
 
 @app.post("/api/anomalies")
 def create_anomaly(body: AnomalyIn) -> dict[str, Any]:
-    _table(body.table_name)
+    t = _table(body.table_name)
     thumb = None
     if body.thumbnail_png_b64:
         b64 = body.thumbnail_png_b64.split(",", 1)[-1]
@@ -495,10 +496,16 @@ def create_anomaly(body: AnomalyIn) -> dict[str, Any]:
         if scope not in ("standing", "one-off"):
             raise HTTPException(400, f"scope must be standing or one-off, not {scope!r}")
         try:
+            # what it covers in silver now, counted the way silverhand.apply counts rows touched
+            imp = issues_mod.impact(lambda sql: int(store().df(sql).iloc[0, 0]), t.name, [c.name for c in t.columns],
+                                    body.predicate, cm)
+        except duckdb.Error as e:
+            raise HTTPException(400, f"the predicate or countermeasure does not fit {t.name}: {e}")
+        try:
             filed = issues_mod.file_proposal(
                 gh, dataset=dataset().name, table=body.table_name, title=body.title, description=body.description,
                 columns=body.columns, predicate=body.predicate, scope=scope, snapshot=body.stats_snapshot,
-                page_url=body.page_url, countermeasure=cm,
+                page_url=body.page_url, countermeasure=cm, impact=imp,
             ).as_dict()
         except ValueError as e:
             raise HTTPException(400, str(e))

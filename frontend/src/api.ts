@@ -412,6 +412,8 @@ export interface Filed {
   pull_url: string | null;
   pull_error: string | null;
   labels: string[];
+  /** what it covers in silver at filing time */
+  impact: { rows: number; matches: number; touched: number | null; kind: string | null } | null;
 }
 
 export interface OpenIssue {
