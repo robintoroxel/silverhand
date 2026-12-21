@@ -39,30 +39,48 @@ export const dayOf = (ms: number, tz: string) => dateFormat("en-CA", { timeZone:
 /** A time window in UTC ms, half-open [start, end). */
 export type Win = [number, number];
 
-/** A segment of a table: only its rows where `column` holds `value` (as text, the way it is shown). */
+/** A segment of a table: only its rows where `column` holds `value` (as text, the way it is shown); with `not`, its
+ * rows where `column` holds any value but these (the rest of a split: "other values"; empty ones are in neither). */
 export interface Segment {
   column: string;
   value: string;
+  not?: string[];
 }
 
 /**
  * What every diagram page shares besides its own cell (place.ts):
  * - `win`: the selected window where it is not the page's own cell (an hour picked on Daily Counts, a week on Value Shapes);
  * - `seg`: the segment (`column = value`) the selection keeps to; it belongs to its table and goes when the table does;
+ * - `split`: the column the table's cells are split by (Daily Counts, Weekday Patterns); it belongs to its table too;
  * - `span`: the time in view, which a page fits once when it is opened from another.
- * `seg` left out (undefined) is carried from the current URL while the table stays the same; null drops it.
+ * `seg` and `split` left out (undefined) are carried from the current URL while the table stays the same; null drops them.
  */
 export interface Shared {
   win?: Win | null;
   seg?: Segment | null;
+  split?: string | null;
   span?: Win | null;
 }
 
-export const fmtSeg = (s: Segment) => `${s.column}=${s.value}`;
+export const fmtSeg = (s: Segment) => (s.not ? `${s.column}!=${JSON.stringify(s.not)}` : `${s.column}=${s.value}`);
 export function parseSeg(v: string | null): Segment | null {
-  const i = v ? v.indexOf("=") : -1;
-  return v && i > 0 ? { column: v.slice(0, i), value: v.slice(i + 1) } : null;
+  if (!v) return null;
+  const n = v.indexOf("!=[");
+  const i = v.indexOf("=");
+  if (n > 0 && n < i) {
+    try {
+      const not = JSON.parse(v.slice(n + 2));
+      if (Array.isArray(not) && not.every((x) => typeof x === "string")) return { column: v.slice(0, n), value: "", not };
+    } catch {
+      return null;
+    }
+    return null;
+  }
+  return i > 0 ? { column: v.slice(0, i), value: v.slice(i + 1) } : null;
 }
+export const sameSeg = (a: Segment | null | undefined, b: Segment | null | undefined) => (a ?? null) === (b ?? null) || (!!a && !!b && fmtSeg(a) === fmtSeg(b));
+/** A segment in a few words. */
+export const segText = (s: Segment) => (s.not ? `${s.column}: other values` : `${s.column} = ${s.value}`);
 function parseWinOf(a: string | null, b: string | null): Win | null {
   if (a == null || b == null || a === "" || b === "") return null;
   const s = Number(a);
@@ -79,11 +97,11 @@ export function parseSpan(p: URLSearchParams): Win | null {
 /** The table a URL is about: Daily Counts' picked table, or its filter, or any page's table. */
 const tableOf = (p: URLSearchParams) => p.get("pick") ?? p.get("table");
 
-/** The segment of the current URL, if its table is `table`. */
-function carriedSeg(table: string | null | undefined): Segment | null {
+/** The current URL's parameter `k` (seg, split), if its table is `table`. */
+function carried(table: string | null | undefined, k: string): string | null {
   if (!table) return null;
   const cur = new URLSearchParams(window.location.hash.split("?")[1] ?? "");
-  return tableOf(cur) === table ? parseSeg(cur.get("seg")) : null;
+  return tableOf(cur) === table ? cur.get(k) : null;
 }
 
 function addShared(p: URLSearchParams, table: string | null | undefined, o: Shared) {
@@ -91,8 +109,10 @@ function addShared(p: URLSearchParams, table: string | null | undefined, o: Shar
     p.set("from", String(Math.round(o.win[0])));
     p.set("to", String(Math.round(o.win[1])));
   }
-  const seg = o.seg === undefined ? carriedSeg(table) : table ? o.seg : null;
+  const seg = o.seg === undefined ? parseSeg(carried(table, "seg")) : table ? o.seg : null;
   if (seg) p.set("seg", fmtSeg(seg));
+  const split = o.split === undefined ? carried(table, "split") : table ? o.split : null;
+  if (split) p.set("split", split);
   if (o.span) p.set("span", `${Math.round(o.span[0])}~${Math.round(o.span[1])}`);
 }
 
@@ -194,6 +214,8 @@ export interface SharedProps {
   /** the selected window, where the URL names one that is not the page's own cell */
   win: Win | null;
   seg: Segment | null;
+  /** the column the selected table is split by */
+  split: string | null;
   /** the time to fit once, from a header link */
   span: Win | null;
   onSpan: (span: Win | null) => void;

@@ -13,7 +13,8 @@ import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
 import { clampCam, cutText, fit, fly, prepare, useSize, useWheel, zoomAt, type Camera } from "../shared/canvas";
 import { Scrollbar } from "../shared/Scrollbar";
 import { countColor, countCss } from "../shared/countScale";
-import { countsHash, dayOf, dayWin, findingHash, fitsLoom, hourOf, hourWin, loomHash, navigate, type SharedProps, type Win } from "../links";
+import { countsHash, dayOf, dayWin, findingHash, fitsLoom, fmtSeg, hourOf, hourWin, loomHash, navigate, segText, type Segment, type SharedProps, type Win } from "../links";
+import { laneName, laneOf, lanesOf, laneWhere, SegmentControl, useSplits, type Lane } from "../shared/segments";
 import { bySpanNoise, fmtWin, SelectionPanel, selPredicate, SpanTables } from "../shared/SelectionPanel";
 import { brief, fmtNum, isoNoZ } from "../format";
 import { clockChange, clockShort, clockText, fmtDay, fmtMult, localToUtc, MONTHS, pad2, parseDay, tzOffset, WEEKDAYS, type ClockChange } from "./time";
@@ -204,7 +205,12 @@ interface Props {
 type AllProps = Props & SharedProps;
 
 interface T {
+  /** the lane's key: the table's name, or with a segment the table's and the segment's */
   name: string;
+  /** the table it counts the rows of, and the segment it keeps to */
+  table: string;
+  seg: Segment | null;
+  label: string;
   scan_grain: string;
   n: number[];
   b: (number | null)[];
@@ -223,7 +229,7 @@ interface Hot {
   act: () => void;
 }
 
-export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, findingId, onCreated, onLink , win, seg, span, onSpan }: AllProps) {
+export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, findingId, onCreated, onLink, win, seg, split, span, onSpan }: AllProps) {
   const [loom, setLoom] = useState<Loom | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [wrap, setWrap] = useState<HTMLDivElement | null>(null);
@@ -251,8 +257,31 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
     setLoom(null);
     setCam(null);
     setFoldOpen(false);
+    setLaneData(new Map());
+    asked.current = new Set();
     api.loom().then(setLoom).catch((e) => setErr(String(e.message ?? e)));
   }, [catalog.generation]);
+
+  // the selected table split by a column, or kept to a segment: each part a lane of its own, counted on its rows only
+  const splits = useSplits(table);
+  const splitCol = split ? (splits.find((c) => c.column === split) ?? null) : null;
+  const segKey = seg ? fmtSeg(seg) : "";
+  const lanes = useMemo<Lane[]>(() => (table && (splitCol || seg) ? lanesOf(table, splitCol, seg) : []), [table, splitCol, segKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [laneData, setLaneData] = useState<Map<string, Loom["tables"][number]>>(() => new Map());
+  const asked = useRef(new Set<string>()); // lanes loaded or loading
+  useEffect(() => {
+    const info = catalog.tables.find((x) => x.name === table);
+    for (const l of lanes)
+      if (!asked.current.has(l.key)) {
+        asked.current.add(l.key);
+        api
+          .loomOf(l.table, laneWhere(info, l.seg))
+          .then((r) => setLaneData((m) => new Map(m).set(l.key, r.tables[0])))
+          .catch((e) => (asked.current.delete(l.key), setErr(String(e.message ?? e))));
+      }
+  }, [lanes]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** the lane the selection is on: the table's, or the part of its split the segment selects (none while no part is) */
+  const selKey = table ? (lanes.length ? (laneOf(lanes, seg)?.key ?? null) : table) : null;
 
   const tz = loom?.tz ?? "UTC";
   const SL = loom?.slots ?? 24;
@@ -270,11 +299,18 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
 
   const base = useMemo(
     () =>
-      (loom?.tables ?? []).map((t) => {
-        const s = t.n.filter((x) => x > 0).sort((a, b) => a - b);
-        return { ...t, p99: s[Math.floor(s.length * 0.99)] || 1, odd: oddSlots(t, loom!) };
-      }),
-    [loom],
+      (loom?.tables ?? [])
+        .flatMap((t) => {
+          const own = { ...t, table: t.name, seg: null, label: t.name };
+          // a split's parts once they are all there; until then the table as it is
+          if (t.name !== table || !lanes.length || lanes.some((l) => !laneData.has(l.key))) return [own];
+          return lanes.map((l) => ({ ...laneData.get(l.key)!, name: l.key, table: l.table, seg: l.seg, label: laneName(l) }));
+        })
+        .map((t) => {
+          const s = t.n.filter((x) => x > 0).sort((a, b) => a - b);
+          return { ...t, p99: s[Math.floor(s.length * 0.99)] || 1, odd: oddSlots(t, loom!) };
+        }),
+    [loom, table, lanes, laneData],
   );
   /** Tables worth a look first: by their most urgent finding, then those far from usual that the scan did not flag.
    * Before a scan nothing is known to be quiet, and when every table is quiet there is nothing to put first: then all
@@ -283,13 +319,13 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
     const local = (ms: number) => ms + tzOffset(ms, tz) - mondayMs;
     const all = base.map((t) => {
       // a slot the scan flagged is told by its finding, or was dismissed: only the others are news
-      const spans = loomMarks.filter((m) => m.f.table === t.name).map((m) => [local(m.f.start), local(m.f.end)]);
+      const spans = loomMarks.filter((m) => m.f.table === t.table).map((m) => [local(m.f.start), local(m.f.end)]);
       const odd = t.odd.filter((o) => {
         const a = o.g * DAY_MS + (o.h ?? 0) * 3_600_000;
         const b = a + (o.h == null ? DAY_MS : 3_600_000);
         return !spans.some(([s, e]) => s < b && e > a);
       });
-      return { ...t, odd, marks: marks.filter((m) => m.f.table === t.name && isActive(m)).sort(byUrgency), dismissed: loomMarks.filter((m) => m.f.table === t.name && !isActive(m)).length };
+      return { ...t, odd, marks: marks.filter((m) => m.f.table === t.table && isActive(m)).sort(byUrgency), dismissed: loomMarks.filter((m) => m.f.table === t.table && !isActive(m)).length };
     });
     const loud = all.filter((t) => t.marks.length || t.odd.length);
     if (!scanned || !loud.length) return { loud: all, quiet: [] };
@@ -304,11 +340,11 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
   /** The tables in view, top to bottom, and the line of the folded ones. A selected table is never folded away; when
    * the fold is open it keeps its place. */
   const { tables, fold, H } = useMemo(() => {
-    const picked = foldOpen ? [] : ranked.quiet.filter((t) => t.name === table);
+    const picked = foldOpen ? [] : ranked.quiet.filter((t) => t.table === table);
     const folded = ranked.quiet.filter((t) => !picked.includes(t));
     const tables: T[] = [...ranked.loud, ...picked].map((t, i) => ({ ...t, y: i * TB }));
     let H = tables.length * TB;
-    const fold = folded.length ? { y: H, names: folded.map((t) => t.name + (t.dismissed ? ` (${t.dismissed} dismissed)` : "")) } : null;
+    const fold = folded.length ? { y: H, names: folded.map((t) => t.label + (t.dismissed ? ` (${t.dismissed} dismissed)` : "")) } : null;
     if (fold) H += FOLD * RH;
     if (fold && foldOpen)
       for (const t of folded) {
@@ -378,12 +414,12 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
   /** a day's place among the days the loom draws, from its first Monday */
   const dayIndex = (d: string) => Math.round((Date.UTC(...(parseDay(d) as [number, number, number])) - mondayMs) / DAY_MS);
   const sel = useMemo(() => {
-    const t = tables.find((x) => x.name === table);
+    const t = tables.find((x) => x.name === selKey);
     if (!t || !day || !loom) return null;
     const g = dayIndex(day);
     if (g < 0 || g >= NW * 7) return null;
     return { t, g, h: SL === 24 && hour != null ? hour : null };
-  }, [tables, table, day, hour, loom, mondayMs, NW, SL]);
+  }, [tables, selKey, day, hour, loom, mondayMs, NW, SL]);
   /** a span of every table, carried from Daily Counts: a window and its first day, no table */
   const allSpan = !table && !!day && !!win;
 
@@ -417,8 +453,8 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
     setCam((c) => {
       if (!c) return c;
       const s = c.s <= was.homeS * 1.01 ? homeS : Math.max(homeS, c.s);
-      const y0 = table ? was.ys.get(table) : undefined;
-      const y1 = table ? ys.get(table) : undefined;
+      const y0 = selKey ? was.ys.get(selKey) : undefined;
+      const y1 = selKey ? ys.get(selKey) : undefined;
       if (y0 !== undefined && y1 !== undefined) return bound({ ...c, s, cy: y1 + ((c.cy - y0) * RH) / was.RH });
       const atTop = c.cy - (was.h / 2 - TOP) / c.s <= 0;
       return bound({ ...c, s, cy: atTop ? -1e9 : (c.cy * RH) / was.RH });
@@ -432,7 +468,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
     const wa = wk(span[0]);
     const wb = wk(span[1] - 1);
     const s = Math.max(homeS, (viewW / ((wb - wa + 1) * CW)) * 0.98);
-    const t = tables.find((x) => x.name === table);
+    const t = tables.find((x) => x.table === table);
     // the selected weekday in the middle; a table without a day at the top
     // a span of every table: its first weekday on the table at the top
     const row = sel ? { t: sel.t, wd: sel.g % 7 } : allSpan && tables.length ? { t: tables[0], wd: (((dayIndex(day!) % 7) + 7) % 7) } : null;
@@ -460,7 +496,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
     const key = `${table}.${day}.${hour}`;
     if (shown.current === key) return;
     // a table without a day (a link from another page): bring the table to the top, at the same zoom
-    const only = !sel && table ? tables.find((t) => t.name === table) : undefined;
+    const only = !sel && table ? tables.find((t) => t.table === table) : undefined;
     if (!sel && !only) return;
     shown.current = key;
     let to: Camera;
@@ -495,7 +531,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
     return {
       text: `${n} ${unit}${n === 1 ? "" : "s"}${hours} at least ${FAR}× off${scanned ? ", not flagged by the scan" : ""}: ${fmtNum(o.n)} rows where ~${fmtNum(o.b)} are usual on ${fmtDay(day)}${o.h == null ? "" : ` ${pad2(o.h)}:00`}`,
       color: rgb(countColor(o.v)),
-      act: () => navigate(loomHash({ table: t.name, day, hour: o.h }), true),
+      act: () => navigate(loomHash({ table: t.table, seg: t.seg ?? undefined, day, hour: o.h }), true),
     };
   };
   /** whether a row has room for the text beside a notch */
@@ -536,10 +572,10 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
       if (t.y > wy1 || t.y + TB < wy0) continue;
       const [, hy] = toS(0, t.y, cam);
       if (TH * s > 10) {
-        const info = catalog.tables.find((x) => x.name === t.name);
+        const info = catalog.tables.find((x) => x.name === t.table);
         const px = Math.max(11, Math.min(14, TH * s * 0.45));
         const ty = hy + TH * s * 0.45;
-        const full = `${info?.database ?? ""}.${info?.schema ?? ""}.${t.name}`;
+        const full = `${info?.database ?? ""}.${info?.schema ?? ""}.${t.label}`;
         let x = Math.max(LABEL_W + 4, toS(0, 0, cam)[0]);
         ctx.fillStyle = "#e8eaee";
         ctx.font = `600 ${px}px system-ui, sans-serif`;
@@ -601,7 +637,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
       }
       // findings: an outline over their hours, one box per day they touch, in the finding's status colour
       for (const m of marks) {
-        if (m.f.table !== t.name) continue;
+        if (m.f.table !== t.table) continue;
         const k0 = slotOfMs(m.f.start);
         const k1 = slotOfMs(m.f.end - 1);
         for (let g = Math.floor(k0 / SL); g <= Math.floor(k1 / SL); g++) {
@@ -835,8 +871,10 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
       }
       const g0 = Math.floor(a / SL);
       // one cell is a click; more is a window, read from the day it starts on
-      if (a === b) return navigate(loomHash({ table: sweep.t, day: dayKeyOf(g0), hour: SL === 24 ? a % SL : null }), true);
-      return navigate(loomHash({ table: sweep.t, day: dayKeyOf(g0), win: [cellStart(a), cellStart(b + 1)] }), true);
+      const st = tables.find((x) => x.name === sweep.t);
+      if (!st) return;
+      if (a === b) return navigate(loomHash({ table: st.table, seg: st.seg ?? undefined, day: dayKeyOf(g0), hour: SL === 24 ? a % SL : null }), true);
+      return navigate(loomHash({ table: st.table, seg: st.seg ?? undefined, day: dayKeyOf(g0), win: [cellStart(a), cellStart(b + 1)] }), true);
     }
     const g = drag.current;
     drag.current = null;
@@ -847,7 +885,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
     if (cam && clockFits(cam) && notchAt(e.clientX - r.left, e.clientY - r.top)) return setClockLabels(!clockLabels);
     const h = hit(e.clientX - r.left, e.clientY - r.top);
     if (!h) return navigate(loomHash({}), true);
-    navigate(loomHash({ table: h.t.name, day: dayKeyOf(Math.floor(h.k / SL)), hour: SL === 24 ? h.k % SL : null }), true);
+    navigate(loomHash({ table: h.t.table, seg: h.t.seg ?? undefined, day: dayKeyOf(Math.floor(h.k / SL)), hour: SL === 24 ? h.k % SL : null }), true);
   };
   const onWheel = (to: (c: Camera) => Camera) => {
     stopFlight();
@@ -865,7 +903,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
   const cellMarks = (t: string, a: number, b: number) => loomMarks.filter((m) => m.f.table === t && m.f.start < b && m.f.end > a);
   const propose = (whole: boolean) => {
     if (!sel || !loom) return;
-    const t = catalog.tables.find((x) => x.name === sel.t.name)!;
+    const t = catalog.tables.find((x) => x.name === sel.t.table)!;
     const g = sel.g;
     const k0 = g * SL + (whole || sel.h == null ? 0 : sel.h);
     const k1 = whole || sel.h == null ? g * SL + SL : k0 + 1;
@@ -884,7 +922,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
       setProposal({
         table: t.name,
         predicate: selPredicate(t, w, seg),
-        title: `${t.name}${seg ? ` (${seg.column} = ${seg.value})` : ""} on ${fmtWin(w, tz)}`,
+        title: `${t.name}${seg ? ` (${segText(seg)})` : ""} on ${fmtWin(w, tz)}`,
         columns: [],
         snapshot: { source: "week-loom", day: dayKeyOf(g), hour: !whole && sel.h != null ? sel.h : null, tz, window: w, segment: seg },
         findings: cellMarks(t.name, w[0], w[1]).map((m) => m.f),
@@ -963,7 +1001,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
             <div className="muted small">On its own, this is not a fault in the data.{cam && clockFits(cam) ? ` Click to ${clockLabels ? "hide" : "show"} the labels.` : ""}</div>
           </div>
         ) : null}
-        {hover && loom ? <LoomTip t={hover.t} k={hover.k} x={hover.x} y={hover.y} w={size.w} SL={SL} day={dayKeyOf(Math.floor(hover.k / SL))} clock={clockAt(hover.k)} marks={cellMarks(hover.t.name, cellStart(hover.k), cellStart(hover.k + 1))} /> : null}
+        {hover && loom ? <LoomTip t={hover.t} k={hover.k} x={hover.x} y={hover.y} w={size.w} SL={SL} day={dayKeyOf(Math.floor(hover.k / SL))} clock={clockAt(hover.k)} marks={cellMarks(hover.t.table, cellStart(hover.k), cellStart(hover.k + 1))} /> : null}
       </div>
       <aside className="side">
         <div className="side-row">
@@ -995,9 +1033,13 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
           </p>
           <p>Click what a header says to go there. Point at a row to light up its weekday. Scroll for more tables, Ctrl+scroll or pinch to zoom, drag to pan; zoomed in, hours turn into bars with the baseline as a yellow tick.</p>
         </details>
+        {table && loom ? (
+          <SegmentControl table={table} splits={splits} split={split} seg={seg} canSplit onChange={(sp, sg) => navigate(loomHash({ table, day, hour, win, seg: sg, split: sp }), true)} />
+        ) : null}
+        {table && lanes.length > 1 && !sel && day ? <p className="muted small">Click a cell of one part to read it.</p> : null}
         {sel && loom ? (
           <section className="side-sel">
-            <h3>{sel.t.name}</h3>
+            <h3>{sel.t.label}</h3>
             <p>
               <b>
                 {fmtDay(dayKeyOf(sel.g))}
@@ -1026,7 +1068,7 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
             {SL === 24 ? (
               <>
                 <h4>The day, hour by hour</h4>
-                <Bars vals={selDayRows} line={selDayBase} hi={sel.h ?? -1} onPick={(h) => navigate(loomHash({ table: sel.t.name, day: dayKeyOf(sel.g), hour: h }), true)} />
+                <Bars vals={selDayRows} line={selDayBase} hi={sel.h ?? -1} onPick={(h) => navigate(loomHash({ table: sel.t.table, day: dayKeyOf(sel.g), hour: h }), true)} />
               </>
             ) : null}
             <p className="muted small">Bars: rows; yellow: the median of the same slot in earlier weeks.</p>
@@ -1039,18 +1081,18 @@ export function WeekdayPatterns({ catalog, scan, anomalies, table, day, hour, fi
               <button className={sel.h == null ? "primary" : ""} onClick={() => propose(true)}>
                 Propose the day…
               </button>
-              <a className="small" href={countsHash({ day: dayKeyOf(sel.g), pick: sel.t.name })}>
+              <a className="small" href={countsHash({ day: dayKeyOf(sel.g), pick: sel.t.table })}>
                 Daily Counts ↗
               </a>
             </div>
             <SelectionPanel
-              table={catalog.tables.find((x) => x.name === sel.t.name)!}
+              table={catalog.tables.find((x) => x.name === sel.t.table)!}
               win={selWin!}
               tz={tz}
               seg={seg}
-              onSeg={(sg) => navigate(loomHash({ table, day, hour, win, seg: sg }), true)}
+              onSeg={(sg) => navigate(loomHash({ table, day, hour, win, seg: sg, split: split && sg && sg.column !== split ? null : split }), true)}
             />
-            <FindingList title="Findings on this table that day" marks={cellMarks(sel.t.name, selStart, selEnd)} hl={findingId} tz={tz} onPick={openFinding} empty="None on this day." />
+            <FindingList title="Findings on this table that day" marks={cellMarks(sel.t.table, selStart, selEnd)} hl={findingId} tz={tz} onPick={openFinding} empty="None on this day." />
           </section>
         ) : null}
         {allSpan && loom ? (
@@ -1128,7 +1170,7 @@ function LoomTip({ t, k, x, y, w, SL, day, clock, marks }: { t: T; k: number; x:
   return (
     <div className="tip" style={{ left: Math.min(x + 14, w - 300), top: y + 14 }}>
       <b>
-        {t.name} · {fmtDay(day)}
+        {t.label} · {fmtDay(day)}
         {SL === 24 ? ` ${pad2(k % SL)}:00` : ""}
       </b>
       <div className="tip-row">

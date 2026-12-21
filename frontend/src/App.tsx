@@ -108,7 +108,7 @@ export function App() {
     navigate(linkTo(page, bare));
   };
   // what every diagram page shares besides its own cell (links.ts)
-  const shared = { win: parseWin(params), seg: parseSeg(params.get("seg")), span: parseSpan(params), onSpan };
+  const shared = { win: parseWin(params), seg: parseSeg(params.get("seg")), split: params.get("split"), span: parseSpan(params), onSpan };
   const nOpen = (scan.scan?.findings ?? []).filter((f) => findingStatus(f, anomalies) === "open").length;
 
   return (

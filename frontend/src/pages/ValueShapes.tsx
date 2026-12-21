@@ -10,8 +10,9 @@ import { fmtSeverity, toMarks, type Mark } from "../shared/findings";
 import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
 import { cutText, prepare, useSize, useWheel } from "../shared/canvas";
 import { Scrollbar } from "../shared/Scrollbar";
-import { countsHash, dayOf, findingHash, fitsShapes, navigate, shapesHash, type SharedProps, type Win } from "../links";
+import { countsHash, dayOf, findingHash, fitsShapes, fmtSeg, navigate, segText, shapesHash, type SharedProps, type Win } from "../links";
 import { fmtWin, SelectionPanel, selPredicate } from "../shared/SelectionPanel";
+import { laneWhere, SegmentControl, useSplits } from "../shared/segments";
 import { brief, fmtNum, fmtPct, isoNoZ, longDecimals, shapeName } from "../format";
 import { fmtDay } from "./time";
 import { COARSE, drawStrip, layStrips, readStrip, repeatsAt, scaleOf, type Strip } from "./valueStrips";
@@ -150,8 +151,34 @@ interface Props {
   onLink: (ids: string[], anomalyId: string) => Promise<void>;
 }
 
-export function ValueShapes({ catalog, scan, anomalies, table, column, day, findingId, onCreated, onLink, win, seg, span, onSpan }: Props & SharedProps) {
-  const [prof, setProf] = useState<ShapeProfile | null>(null);
+export function ValueShapes({ catalog, scan, anomalies, table, column, day, findingId, onCreated, onLink, win, seg, split, span, onSpan }: Props & SharedProps) {
+  const [prof0, setProf] = useState<ShapeProfile | null>(null);
+  // the selected table kept to a segment: its rivers drawn from its rows only
+  const splits = useSplits(table);
+  const segKey = seg ? fmtSeg(seg) : "";
+  const [segProf, setSegProf] = useState<{ key: string; p: ShapeProfile } | null>(null);
+  const segWant = table && seg ? `${table}\u0000${segKey}` : null;
+  useEffect(() => {
+    if (!segWant || segProf?.key === segWant) return;
+    let live = true;
+    api
+      .shapesOf(table!, laneWhere(catalog.tables.find((x) => x.name === table), seg))
+      .then((p) => live && setSegProf({ key: segWant, p }))
+      .catch((e) => live && setErr(String(e.message ?? e)));
+    return () => {
+      live = false;
+    };
+  }, [segWant, catalog.generation]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** the profile drawn: the selected table's columns those of its segment, once they are there */
+  const segLoading = !!segWant && segProf?.key !== segWant;
+  const prof = useMemo(() => {
+    if (!prof0 || !segWant || segProf?.key !== segWant) return prof0;
+    const at = prof0.columns.findIndex((c) => c.table === table);
+    const rest = prof0.columns.filter((c) => c.table !== table);
+    return { ...prof0, columns: [...rest.slice(0, Math.max(0, at)), ...segProf.p.columns, ...rest.slice(Math.max(0, at))] };
+  }, [prof0, segProf, segWant, table]);
+  /** a table's name, and the segment it is kept to */
+  const tableLabel = (t: string) => (t === table && seg && !segLoading ? `${t} · only ${segText(seg)}` : t);
   const [err, setErr] = useState<string | null>(null);
   const [wrap, setWrap] = useState<HTMLDivElement | null>(null);
   const size = useSize(wrap);
@@ -169,6 +196,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
 
   useEffect(() => {
     setProf(null);
+    setSegProf(null);
     api.shapes().then(setProf).catch((e) => setErr(String(e.message ?? e)));
   }, [catalog.generation]);
   const tz = prof?.tz ?? "UTC";
@@ -418,7 +446,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
         ctx.font = "600 14px system-ui, sans-serif";
         ctx.textAlign = "left";
         const t = catalog.tables.find((x) => x.name === r.table);
-        ctx.fillText(`${t?.database ?? ""}.${t?.schema ?? ""}.${r.table}`, 8, y + TH / 2 + 2);
+        ctx.fillText(`${t?.database ?? ""}.${t?.schema ?? ""}.${tableLabel(r.table)}`, 8, y + TH / 2 + 2);
         continue;
       }
       if (r.kind === "fold") {
@@ -524,7 +552,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
       ctx.fillStyle = "#e8eaee";
       ctx.font = "600 14px system-ui, sans-serif";
       ctx.textAlign = "left";
-      ctx.fillText(cutText(ctx, top.table, LW - 16), 8, PIN / 2);
+      ctx.fillText(cutText(ctx, tableLabel(top.table), LW - 16), 8, PIN / 2);
     }
     // date axis labels at the top edge
     ctx.fillStyle = "rgba(15,17,20,0.85)";
@@ -674,7 +702,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
       setProposal({
         table: t.name,
         predicate: selPredicate(t, w, seg),
-        title: `${t.name}.${sel.col.c.column}${seg ? ` (${seg.column} = ${seg.value})` : ""} on ${fmtWin(w, tz)}`,
+        title: `${t.name}.${sel.col.c.column}${seg ? ` (${segText(seg)})` : ""} on ${fmtWin(w, tz)}`,
         columns: [sel.col.c.column],
         snapshot: { source: "value-shapes", period: prof.labels[selI], grain: prof.grain, window: w, segment: seg, usual: sel.col.c.usual },
         findings: marksOf(sel.col)
@@ -733,6 +761,10 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
             <input type="checkbox" checked={onlyRare} onChange={(e) => setOnlyRare(e.target.checked)} /> only columns with something odd
           </label>
         </div>
+        {table ? (
+          <SegmentControl table={table} splits={splits} split={split} seg={seg} canSplit={false} onChange={(sp, sg) => navigate(shapesHash({ table, column, day, win, seg: sg, split: sp }), true)} />
+        ) : null}
+        {segLoading ? <p className="muted small">Reading {table}'s columns for {segText(seg!)} only…</p> : null}
         <p className="muted small">
           Every column over time, one bar per {prof?.grain ?? "day"}. Hover to read it, click to select it. Scroll for more columns, Ctrl+scroll or pinch to zoom time, drag to pan.
         </p>
@@ -813,7 +845,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
                   tz={tz}
                   column={sel.col.c.column}
                   seg={seg}
-                  onSeg={(sg) => navigate(shapesHash({ table, column, day, win, seg: sg }), true)}
+                  onSeg={(sg) => navigate(shapesHash({ table, column, day, win, seg: sg, split: split && sg && sg.column !== split ? null : undefined }), true)}
                 />
               </>
             ) : (
@@ -905,7 +937,7 @@ export function ValueShapes({ catalog, scan, anomalies, table, column, day, find
               win={win ?? [prof.starts[tableDay.i], prof.ends[tableDay.i]]}
               tz={tz}
               seg={seg}
-              onSeg={(sg) => navigate(shapesHash({ table, day, win, seg: sg }), true)}
+              onSeg={(sg) => navigate(shapesHash({ table, day, win, seg: sg, split: split && sg && sg.column !== split ? null : undefined }), true)}
             />
           </>
         ) : allSpan && win ? (

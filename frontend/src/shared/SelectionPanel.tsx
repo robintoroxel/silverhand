@@ -1,12 +1,12 @@
 // What is in the selection, the same on every diagram page and for any cell, with or without a finding: how many rows
 // it has against the reference, each column against the reference, and example rows. The reference is the same slot
 // in earlier weeks (the pages' own baseline); a window longer than a week is compared with the time before it.
-// Clicking a value in the example rows keeps the selection to its segment (`column = value`).
+// Clicking a value in the example rows keeps the selection to its segment (`column = value`), and the diagrams too.
 
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { api, type Contrast, type ContrastRow, type Predicate, type TableInfo, type WhereClause } from "../api";
 import { brief, fmtNum, fmtPct, isoNoZ } from "../format";
-import type { Segment, Win } from "../links";
+import { segText, type Segment, type Win } from "../links";
 import { DistDetail, DistStrip } from "./Dist";
 import { countCss } from "./countScale";
 import { fmtMult } from "../pages/time";
@@ -25,9 +25,11 @@ const DEBOUNCE = 180; // ms: stepping through cells with the keys or clicks fetc
 /** The segment as a predicate clause, its value typed as the column is. */
 export function segClause(t: TableInfo, seg: Segment): WhereClause {
   const c = t.columns.find((x) => x.name === seg.column);
-  const n = Number(seg.value);
-  const v = c?.kind === "boolean" ? seg.value === "true" : c?.kind === "numeric" && seg.value.trim() !== "" && Number.isFinite(n) ? n : seg.value;
-  return { column: seg.column, op: "in", values: [v] };
+  const typed = (s: string) => {
+    const n = Number(s);
+    return c?.kind === "boolean" ? s === "true" : c?.kind === "numeric" && s.trim() !== "" && Number.isFinite(n) ? n : s;
+  };
+  return seg.not ? { column: seg.column, op: "not_in", values: seg.not.map(typed) } : { column: seg.column, op: "in", values: [typed(seg.value)] };
 }
 
 /** The selection as a predicate: the table's rows in the window, of the segment. */
@@ -92,10 +94,8 @@ export function SelectionPanel({ table, win, tz, column, seg, onSeg }: Props) {
         <span>{fmtWin(win, tz)}</span>
         {column ? <span className="mono">{column}</span> : null}
         {seg ? (
-          <span className="seg-chip" title="Example rows and the comparison keep to these rows; the diagram still counts all of them">
-            <span className="mono">
-              {seg.column} = {brief(seg.value)}
-            </span>
+          <span className="seg-chip" title="The rows, the comparison and the example rows keep to this segment">
+            <span className="mono">{brief(segText(seg))}</span>
             <button type="button" onClick={() => onSeg(null)} title="All rows again">
               ×
             </button>
@@ -302,7 +302,7 @@ export interface SpanRow {
 export const bySpanNoise = (a: SpanRow, b: SpanRow) => Math.abs(b.n - b.med) / Math.sqrt(b.med + 1) - Math.abs(a.n - a.med) / Math.sqrt(a.med + 1);
 
 /** Every table in a span: its rows against usual, each a link to that table in the span. */
-export function SpanTables({ rows, href }: { rows: SpanRow[]; href: (table: string) => string }) {
+export function SpanTables({ rows, href, name = (t) => t }: { rows: SpanRow[]; href: (table: string) => string; name?: (t: string) => string }) {
   return (
     <table className="grid small">
       <thead>
@@ -317,8 +317,8 @@ export function SpanTables({ rows, href }: { rows: SpanRow[]; href: (table: stri
         {rows.map((r) => (
           <tr key={r.t}>
             <td>
-              <a href={href(r.t)} title={`Read ${r.t} in this span`}>
-                {r.t}
+              <a href={href(r.t)} title={`Read ${name(r.t)} in this span`}>
+                {name(r.t)}
               </a>
             </td>
             <td className="num">{fmtNum(r.n)}</td>

@@ -9,8 +9,9 @@ import { countCss } from "../shared/countScale";
 import { fmtSeverity, STATUS_COLORS, toMarks, type Mark } from "../shared/findings";
 import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
 import { clampCam, cutText, fit, fly, prepare, useSize, useWheel, zoomAt, type Box, type Camera } from "../shared/canvas";
-import { countsHash, dayOf, findingHash, fitsCounts, navigate, sameWin, type SharedProps, type Win } from "../links";
-import { bySpanNoise, fmtWin, SelectionPanel, selPredicate, SpanTables } from "../shared/SelectionPanel";
+import { countsHash, dayOf, findingHash, fitsCounts, fmtSeg, navigate, sameWin, segText, type SharedProps, type Win } from "../links";
+import { bySpanNoise, fmtWin, segClause, SelectionPanel, selPredicate, SpanTables } from "../shared/SelectionPanel";
+import { laneName, laneOf, lanesOf, laneWhere, SegmentControl, useSplits, type Lane } from "../shared/segments";
 import { brief, fmtNum, isoNoZ } from "../format";
 import { calmRanker, ranker } from "../shared/rank";
 import { DAY_MULTIPLE, HOUR_MULTIPLE, HOUR_RULE, MULTIPLES, oddCells, oddOf, rowEvents, strengthOf, stronger, usualAt, type Odd, type OddCells } from "./countEvents";
@@ -495,9 +496,58 @@ interface Props {
   onLink: (ids: string[], anomalyId: string) => Promise<void>;
 }
 
-export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findingId, onCreated, onLink, win, seg, span, onSpan }: Props & SharedProps) {
-  const [plan, setPlan] = useState<CalendarPlan | null>(null);
-  const [days, setDays] = useState<Record<string, TableDays>>({});
+export function DailyCounts({ catalog: cat, scan, anomalies, table: tableUrl, day, pick: pickUrl, findingId, onCreated, onLink, win, seg, split, span, onSpan }: Props & SharedProps) {
+  // The table split by a column, or kept to a segment: each part is a lane, drawn as a table of its own, under a key
+  // of its own (laneKey). The page works on lanes; only where it asks the server, writes the URL or names a cell does
+  // a lane become its table and segment again. A split table in focus fills every day with its parts, as "All tables"
+  // does with tables.
+  const segTable = tableUrl ?? pickUrl;
+  const splits = useSplits(segTable);
+  const splitCol = split ? (splits.find((c) => c.column === split) ?? null) : null;
+  const segKey = seg ? fmtSeg(seg) : "";
+  const lanes = useMemo<Lane[]>(() => (segTable && (splitCol || seg) ? lanesOf(segTable, splitCol, seg) : []), [segTable, splitCol, segKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const laneBy = useMemo(() => new Map(lanes.map((l) => [l.key, l])), [lanes]);
+  const splitFocus = !!tableUrl && lanes.length > 1;
+  /** the table a lane counts the rows of */
+  const baseOf = (t: string) => laneBy.get(t)?.table ?? t;
+  /** a lane's name in a cell, a list or a tip */
+  const labelOf = (t: string) => {
+    const l = laneBy.get(t);
+    return l ? (splitFocus ? l.label : laneName(l)) : t;
+  };
+  const whereOf = (t: string) => {
+    const l = laneBy.get(t);
+    return l ? laneWhere(cat.tables.find((x) => x.name === l.table), l.seg) : undefined;
+  };
+  const selLane = segTable && lanes.length ? (laneOf(lanes, seg)?.key ?? null) : segTable;
+  const table = tableUrl && !splitFocus ? selLane : null;
+  const pick = splitFocus || pickUrl ? selLane : null;
+  /** the tables the page draws: the split or kept table replaced by its lanes */
+  const catalog = useMemo(() => {
+    const info = cat.tables.find((t) => t.name === segTable);
+    if (!lanes.length || !info) return cat;
+    const own = lanes.map((l) => ({ ...info, name: l.key }));
+    return { ...cat, tables: splitFocus ? own : cat.tables.flatMap((t) => (t.name === segTable ? own : [t])) };
+  }, [cat, lanes, splitFocus, segTable]);
+  /** A link of this page: lanes become their table and segment; a split table in focus stays in focus. */
+  const go = (o: Parameters<typeof countsHash>[0]): string => {
+    const lt = o.table ? laneBy.get(o.table) : undefined;
+    const lp = o.pick ? laneBy.get(o.pick) : undefined;
+    const l = lp ?? lt;
+    const sg = o.seg !== undefined ? o.seg : l ? l.seg : undefined;
+    if (splitFocus) return countsHash({ ...o, table: tableUrl, pick: null, seg: sg });
+    return countsHash({ ...o, table: lt ? lt.table : o.table, pick: lp ? lp.table : o.pick, seg: sg });
+  };
+  const [plan0, setPlan] = useState<CalendarPlan | null>(null);
+  /** the calendar's plan, with each lane's levels those of its table */
+  const plan = useMemo(
+    () => (plan0 && lanes.length ? { ...plan0, tables: { ...plan0.tables, ...Object.fromEntries(lanes.map((l) => [l.key, plan0.tables[l.table]])) } } : plan0),
+    [plan0, lanes],
+  );
+  const [allDays, setDays] = useState<Record<string, TableDays>>({});
+  const asked = useRef(new Set<string>()); // the lanes whose days are loaded or loading
+  /** the days of the lanes drawn */
+  const days = useMemo(() => Object.fromEntries(catalog.tables.filter((t) => allDays[t.name]).map((t) => [t.name, allDays[t.name]])), [allDays, catalog]);
   const hours = useRef(new Map<string, TableHours | "loading">());
   const fine = useRef(new Map<string, FineCells | "loading">());
   const [tick, setTick] = useState(0); // data in the refs above arrived: draw again
@@ -568,10 +618,17 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   }, [tables, days, plan]);
 
   useEffect(() => {
+    asked.current = new Set();
+    setDays({});
     api.calendar().then(setPlan).catch((e) => setErr(String(e.message ?? e)));
+  }, [cat]);
+  useEffect(() => {
+    const want = catalog.tables.filter((t) => !asked.current.has(t.name));
+    if (!want.length) return;
+    for (const t of want) asked.current.add(t.name);
     Promise.all(
-      catalog.tables.map((t) =>
-        api.counts(t.name, "day").then((c) => {
+      want.map((t) =>
+        api.counts(baseOf(t.name), "day", whereOf(t.name)).then((c) => {
           const idx = new Map<string, number>();
           const keys = c.starts.map((s) => dayOf(s, c.tz));
           keys.forEach((k, i) => idx.set(k, i));
@@ -581,9 +638,9 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
         }),
       ),
     )
-      .then((r) => setDays(Object.fromEntries(r)))
+      .then((r) => setDays((d) => ({ ...d, ...Object.fromEntries(r) })))
       .catch((e) => setErr(String(e.message ?? e)));
-  }, [catalog]);
+  }, [catalog]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!plan || !Object.keys(days).length) return;
@@ -593,7 +650,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       if (!step || grains.current.has(key)) continue;
       grains.current.set(key, "loading");
       api
-        .countsGrain(t.name, step)
+        .countsGrain(baseOf(t.name), step, whereOf(t.name))
         .then((g) => {
           // one picture at a time, with room for the browser in between: they tend to arrive together
           const made = making.current.then(() => new Promise<void>((done) => setTimeout(done))).then(() => void grains.current.set(key, makeGrain(g, days[t.name])));
@@ -605,7 +662,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     }
   }, [plan, catalog, days]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const L = useMemo(() => (plan ? layout(plan, size.w && size.h ? size.w / size.h : 2) : null), [plan, size.w > 0 && size.h > 0 ? Math.round((size.w / size.h) * 4) : 0]); // eslint-disable-line react-hooks/exhaustive-deps
+  const L = useMemo(() => (plan0 ? layout(plan0, size.w && size.h ? size.w / size.h : 2) : null), [plan0, size.w > 0 && size.h > 0 ? Math.round((size.w / size.h) * 4) : 0]); // eslint-disable-line react-hooks/exhaustive-deps
   const dayByKey = useMemo(() => new Map((L?.days ?? []).map((d) => [d.key, d])), [L]);
 
   // findings that fit this page (row counts: spikes, gaps), per day
@@ -661,7 +718,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     if (target && dayOf(target.start, tz) !== day) {
       flown.current = k;
       // keep the focus as it is; with every table shown, pick the finding's table inside the day
-      navigate(countsHash({ table, day: dayOf(target.start, tz), pick: table ? null : target.table, finding: target.id }), true);
+      navigate(go({ table, day: dayOf(target.start, tz), pick: table ? null : target.table, finding: target.id }), true);
       return;
     }
     const d = dayByKey.get(day ?? "");
@@ -983,7 +1040,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   const cellName = (n: Node, long: boolean): string => {
     const [y, m, d] = parseDay(n.d.key);
     if (n.kind === "day") return long ? `${WEEKDAYS[weekday(y, m, d)]} ${d} ${MONTHS[m]}` : String(d);
-    if (n.kind === "table") return n.t!;
+    if (n.kind === "table") return labelOf(n.t!);
     if (n.kind === "hour") return `${pad2(n.hour!)}:00`;
     return `${long ? pad2(n.hour!) : ""}:${pad2(n.slot! * n.step!)}`;
   };
@@ -991,7 +1048,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   const tileText = (d: DayBox): TileText => {
     const has = tables.filter((t) => (!table || t.name === table) && isStray(t.name, d.key)).map((t) => ({ t: t.name, n: days[t.name].strays.get(d.key)! }));
     has.sort((a, b) => b.n - a.n);
-    const rows = has.slice(0, 2).map((x) => `${x.t} ${fmtNum(x.n)}`).join(" · ") + (has.length > 2 ? ` · +${has.length - 2}` : "");
+    const rows = has.slice(0, 2).map((x) => `${labelOf(x.t)} ${fmtNum(x.n)}`).join(" · ") + (has.length > 2 ? ` · +${has.length - 2}` : "");
     return { head: d.key === NO_DATE ? "No date" : d.key, name: farName(d), rows: rows || (table && days[table] ? `no ${table} rows` : ""), off: !has.length };
   };
   /** Draws the cells; returns the box of the table picked in the selected day, where it is drawn on its own. */
@@ -1012,7 +1069,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     };
     /** names a day or table in the gap above it */
     const captionCell = (n: Node) =>
-      n.kind === "day" ? caption(cellName(n, true), n.s, G * cam.s, cornerGap(n.s.w) + 2) : n.kind === "table" && caption(n.t!, n.s, n.d.b.w * TABLE_GAP * cam.s);
+      n.kind === "day" ? caption(cellName(n, true), n.s, G * cam.s, cornerGap(n.s.w) + 2) : n.kind === "table" && caption(labelOf(n.t!), n.s, n.d.b.w * TABLE_GAP * cam.s);
     const isOpen = (n: Node) => !!n.open || (n.kind === "day" && !n.t);
     /** names a month or year above its first cell; once that is above the view, at the top of the view */
     const heading = (text: string, rest: string, pinnedRest: string, s: Box, room: number, lift: number, most: number) => {
@@ -1249,7 +1306,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     }
     // every day holds its tables in the same places: names go in every day only once they fit whole, small against
     // their cell; before that only in the selected day, and in the hovered one (drawn with the hover)
-    for (const [n, fill, shown] of names) drawName(ctx, n.s, n.t!, value(n)?.n, fill, shown, n.d.key === day);
+    for (const [n, fill, shown] of names) drawName(ctx, n.s, labelOf(n.t!), value(n)?.n, fill, shown, n.d.key === day);
     ctx.globalAlpha = 1;
     // what is pinned lies over the cells; a caption it would half cover is left out
     const pins = captions.filter((c) => c.pinned);
@@ -1292,7 +1349,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       if (gr) markGrain(gr, hourMultiple);
     }
     // per (table, day): the findings on it, to outline the day or table cell and the hours they cover
-    const marksOf = (n: Node) => (marksByDay.get(n.d.key) ?? []).filter((m) => !n.t || m.f.table === n.t);
+    const marksOf = (n: Node) => (marksByDay.get(n.d.key) ?? []).filter((m) => !n.t || m.f.table === baseOf(n.t));
     const outline = (s: Box, ms: Mark[]) => {
       if (!ms.length) return;
       const top = ms.reduce((a, b) => (b.f.severity > a.f.severity ? b : a));
@@ -1322,7 +1379,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       if (hours.current.has(t)) continue;
       hours.current.set(t, "loading");
       api
-        .counts(t, "hour")
+        .counts(baseOf(t), "hour", whereOf(t))
         .then((c) => {
           const idx = new Map<string, number>();
           hourKeys(c.starts, c.tz).forEach((k, i) => idx.set(k, i));
@@ -1334,7 +1391,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     for (const [t, k, s] of need.fine.filter(([t, k, s]) => !fine.current.has(fineKey(t, k, s))).slice(0, 6)) {
       fine.current.set(fineKey(t, k, s), "loading");
       api
-        .countsFine(t, k, s)
+        .countsFine(baseOf(t), k, s, whereOf(t))
         .then((fc) => fine.current.set(fineKey(t, k, s), fc))
         .catch(() => fine.current.delete(fineKey(t, k, s)))
         .finally(() => setTick((x) => x + 1));
@@ -1364,7 +1421,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     if (!hover) return;
     if (!table && hover.n.d.key !== day)
       for (const n of view.nodes)
-        if (n.kind === "table" && n.d.key === hover.n.d.key && !oddAt(n) && !nameFits(ctx, n.s, n.t!)) drawName(ctx, n.s, n.t!, undefined, "", ramp(n.s.w, 28, 36), true);
+        if (n.kind === "table" && n.d.key === hover.n.d.key && !oddAt(n) && !nameFits(ctx, n.s, labelOf(n.t!))) drawName(ctx, n.s, labelOf(n.t!), undefined, "", ramp(n.s.w, 28, 36), true);
     const s = toScreen(hover.n.b);
     ctx.strokeStyle = "rgba(255,255,255,0.6)";
     ctx.lineWidth = 1;
@@ -1491,17 +1548,17 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       const w: Win = cur ? [Math.min(cur[0], sw.win[0]), Math.max(cur[1], sw.win[1])] : sw.win;
       // one cell is a click; more is a window, read from the day it starts on
       const whole = !cur && sw.one && (n.kind === "day" || n.kind === "table") && !!sw.t;
-      return navigate(countsHash({ table, day: dayOf(w[0], tz), pick: table ? null : sw.t, win: whole ? null : w }), true);
+      return navigate(go({ table, day: dayOf(w[0], tz), pick: table ? null : sw.t, win: whole ? null : w }), true);
     }
     const g = drag.current;
     drag.current = null;
     if (!g || g.moved) return;
     const r = (e.currentTarget as Element).getBoundingClientRect();
     const n = hitAt(e.clientX - r.left, e.clientY - r.top);
-    if (!n) return navigate(countsHash({ table }), true);
+    if (!n) return navigate(go({ table }), true);
     // an hour or a finer cell is selected as its window, inside its day
     const w = n.kind === "hour" || n.kind === "fine" ? nodeWin(n) : null;
-    navigate(countsHash({ table, day: n.d.key, pick: table ? null : (n.t ?? onlyStray(n.d)), win: w }), true);
+    navigate(go({ table, day: n.d.key, pick: table ? null : (n.t ?? onlyStray(n.d)), win: w }), true);
   };
   /** The time of an hour or a finer cell. */
   const nodeWin = (n: Node): Win => {
@@ -1607,19 +1664,21 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
       .filter((r) => r.n > 0 || r.med > 0)
       .sort(bySpanNoise);
   }, [allSpan, win?.[0], win?.[1], L, days, tables]); // eslint-disable-line react-hooks/exhaustive-deps
-  const selInfo = selTable ? catalog.tables.find((x) => x.name === selTable) : undefined;
-  const dayMarks = selDay ? (marksByDay.get(selDay.key) ?? []).filter((m) => !table || m.f.table === table).sort((a, b) => Number(b.f.table === pick) - Number(a.f.table === pick)) : [];
-  const propose = (t: string) => {
+  const selInfo = selTable ? cat.tables.find((x) => x.name === baseOf(selTable)) : undefined;
+  const dayMarks = selDay ? (marksByDay.get(selDay.key) ?? []).filter((m) => !table || m.f.table === baseOf(table)).sort((a, b) => Number(b.f.table === baseOf(pick ?? "")) - Number(a.f.table === baseOf(pick ?? ""))) : [];
+  const propose = (lane: string) => {
     if (!selDay) return;
-    const ti = catalog.tables.find((x) => x.name === t)!;
-    const x = dayVal(t, selDay.key);
-    const stray = isStray(t, selDay.key);
+    const t = baseOf(lane);
+    const sg = laneBy.get(lane)?.seg ?? null; // a lane's segment
+    const ti = cat.tables.find((x) => x.name === t)!;
+    const x = dayVal(lane, selDay.key);
+    const stray = isStray(lane, selDay.key);
     const known = defaultDate(selDay);
     if (selDay.key === NO_DATE) {
       setProposal({
         table: t,
-        predicate: { table: t, where: [{ column: ti.x, op: "is_null" }] },
-        title: `${t}: ${fmtNum(x?.n ?? 0)} rows without ${ti.x}`,
+        predicate: { table: t, where: [{ column: ti.x, op: "is_null" }, ...(sg ? [segClause(ti, sg)] : [])] },
+        title: `${t}${sg ? ` (${segText(sg)})` : ""}: ${fmtNum(x?.n ?? 0)} rows without ${ti.x}`,
         columns: [ti.x],
         snapshot: { source: "daily-counts", day: null, tz, rows: x?.n ?? 0, usual: null, multiple: null },
         findings: [],
@@ -1628,22 +1687,23 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     }
     // the selection's own table: its window (an hour, a finer cell) and segment
     const w = selWin;
-    if (w && t === (table ?? pick) && (win || seg)) {
+    if (w && lane === (table ?? pick) && (win || sg)) {
       setProposal({
         table: t,
-        predicate: selPredicate(ti, w, seg),
-        title: `${t}${seg ? ` (${seg.column} = ${seg.value})` : ""} on ${fmtWin(w, tz)}`,
+        predicate: selPredicate(ti, w, sg),
+        title: `${t}${sg ? ` (${segText(sg)})` : ""} on ${fmtWin(w, tz)}`,
         columns: [],
-        snapshot: { source: "daily-counts", day: selDay.key, tz, window: w, segment: seg },
+        snapshot: { source: "daily-counts", day: selDay.key, tz, window: w, segment: sg },
         findings: (marksByDay.get(selDay.key) ?? []).filter((m) => m.f.table === t && m.f.start < w[1] && m.f.end > w[0]).map((m) => m.f),
       });
       return;
     }
     const fs = (marksByDay.get(selDay.key) ?? []).filter((m) => m.f.table === t).map((m) => m.f);
+    const named = sg ? `${t} (${segText(sg)})` : t;
     setProposal({
       table: t,
-      predicate: { table: t, time: { column: ti.x, start: isoNoZ(selDay.start), end: isoNoZ(selDay.end) } },
-      title: x && stray ? `${t}: ${fmtNum(x.n)} rows dated ${selDay.key}${known ? ` (${known})` : ""}` : x && x.v != null ? `${t}: ${fmtNum(x.n)} rows on ${fmtDay(selDay.key)} (usually ~${fmtNum(x.med)})` : `${t} on ${fmtDay(selDay.key)}`,
+      predicate: { table: t, time: { column: ti.x, start: isoNoZ(selDay.start), end: isoNoZ(selDay.end) }, ...(sg ? { where: [segClause(ti, sg)] } : {}) },
+      title: x && stray ? `${named}: ${fmtNum(x.n)} rows dated ${selDay.key}${known ? ` (${known})` : ""}` : x && x.v != null ? `${named}: ${fmtNum(x.n)} rows on ${fmtDay(selDay.key)} (usually ~${fmtNum(x.med)})` : `${named} on ${fmtDay(selDay.key)}`,
       columns: [],
       snapshot: { source: "daily-counts", day: selDay.key, tz, rows: x?.n ?? null, usual: stray ? null : (x?.med ?? null), multiple: x && !stray ? x.n / Math.max(x.med, 1) : null },
       findings: fs,
@@ -1654,7 +1714,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
   const foundList = useMemo(() => {
     const found: { item: EventItem; start: number; end: number }[] = [];
     for (const { f, status } of marks) {
-      if ((table && f.table !== table) || status === "dismissed" || status === "rejected") continue;
+      if ((table && f.table !== baseOf(table)) || status === "dismissed" || status === "rejected") continue;
       // the day most of it is on, which is the one with the rim
       const on = (L?.days ?? []).filter((d) => d.start < f.end && d.end > f.start).sort((a, b) => Math.min(f.end, b.end) - Math.max(f.start, b.start) - (Math.min(f.end, a.end) - Math.max(f.start, a.start)))[0];
       if (on) found.push({ item: { key: f.id, t: f.table, day: on.key, days: 1, kind: f.direction === "down" ? "gap" : "spike", what: brief(f.text), strength: f.severity, finding: f.id }, start: f.start, end: f.end });
@@ -1690,7 +1750,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     const d = dayByKey.get(e.day);
     if (!d || !size.w) return;
     flown.current = e.finding ? `f:${e.finding}` : `d:${e.day}`; // instead of the flight to the month
-    navigate(countsHash({ table, day: e.day, pick: table ? null : e.t, finding: e.finding }), true);
+    navigate(go({ table, day: e.day, pick: table ? null : e.t, finding: e.finding }), true);
     const place = d.month && !table ? tableBoxes(d, d.b, Infinity).find(([t]) => t === e.t)?.[1] : undefined;
     const c = fit(!d.month ? around(d) : (place ?? d.b), size.w - padL, size.h, 0.7);
     flyTo({ ...c, cx: c.cx - padL / 2 / c.s });
@@ -1737,7 +1797,8 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
     const u = rankOf(n);
     if (u === undefined) return undefined;
     const gr = n.t ? grainOf(n.t) : null;
-    const of = n.kind === "hour" ? `${n.t}'s hours` : n.kind === "fine" ? (gr ? `${n.t}'s ${n.step}-minute cells` : `${n.t}'s hours (as rows per hour)`) : `${n.t}'s days`;
+    const tn = labelOf(n.t!);
+    const of = n.kind === "hour" ? `${tn}'s hours` : n.kind === "fine" ? (gr ? `${tn}'s ${n.step}-minute cells` : `${tn}'s hours (as rows per hour)`) : `${tn}'s days`;
     return { u, of };
   };
 
@@ -1747,7 +1808,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
         <canvas ref={cv} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => setHover(null)} onDoubleClick={onDouble} />
         <canvas ref={over} className="over" />
         {!plan || !Object.keys(days).length ? <div className="canvas-note">Counting rows per day…</div> : null}
-        {hover ? <Tip n={hover.n} x={hover.x} y={hover.y} w={size.w} tables={tables.map((t) => t.name)} dayVal={dayVal} value={value} rank={rankFor(hover.n)} usual={usualOf(hover.n)} /> : null}
+        {hover ? <Tip n={hover.n} x={hover.x} y={hover.y} w={size.w} tables={tables.map((t) => t.name)} name={labelOf} dayVal={dayVal} value={value} rank={rankFor(hover.n)} usual={usualOf(hover.n)} /> : null}
         {crumb ? (
           <div className="map-crumb">
             {crumb}
@@ -1767,8 +1828,8 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
           <MultipleSlider label="Days" value={dayMultiple} initial={DAY_MULTIPLE} onChange={setDayMultiple} />
           <MultipleSlider label="Hours" value={hourMultiple} initial={HOUR_MULTIPLE} onChange={setHourMultiple} />
         </section>
-        {Object.keys(days).length ? <EventList title="Spikes and gaps" empty={`None: no day is over ${dayMultiple}× or empty, and the scan has no row-count findings here.`} items={eventList} spike={SPIKE} day={day} pick={table ?? pick} onPick={goTo} /> : null}
-        {strayList.length ? <EventList title="Suspicious dates" items={strayList} spike={SPIKE} day={day} pick={table ?? pick} onPick={goTo} /> : null}
+        {Object.keys(days).length ? <EventList title="Spikes and gaps" empty={`None: no day is over ${dayMultiple}× or empty, and the scan has no row-count findings here.`} items={eventList} spike={SPIKE} day={day} pick={table ?? pick} name={labelOf} onPick={goTo} /> : null}
+        {strayList.length ? <EventList title="Suspicious dates" items={strayList} spike={SPIKE} day={day} pick={table ?? pick} name={labelOf} onPick={goTo} /> : null}
         <div className="map-lab">Colour</div>
         <div className="legend-bar" style={{ background: `linear-gradient(90deg, ${EMBER.join(", ")})` }} />
         <div className="map-ends">
@@ -1809,15 +1870,25 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
         <p className="muted small">Ctrl+scroll or pinch zooms, scroll or drag pans.</p>
         <label className="side-row">
           <span className="muted small">Table</span>
-          <select value={table ?? ""} onChange={(e) => navigate(countsHash({ table: e.target.value || null, day }), true)}>
+          <select value={tableUrl ?? ""} onChange={(e) => navigate(countsHash({ table: e.target.value || null, day }), true)}>
             <option value="">All tables, nested in each day</option>
-            {tables.map((t) => (
+            {[...cat.tables].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((t) => (
               <option key={t.name} value={t.name}>
                 {t.database}.{t.schema}.{t.name}
               </option>
             ))}
           </select>
         </label>
+        {segTable ? (
+          <SegmentControl
+            table={segTable}
+            splits={splits}
+            split={split}
+            seg={seg}
+            canSplit
+            onChange={(sp, sg) => navigate(countsHash({ table: tableUrl, pick: tableUrl ? null : pickUrl, day, win, seg: sg, split: sp }), true)}
+          />
+        ) : null}
         <details className="map-about">
           <summary>How to read it</summary>
           <p className="muted small">
@@ -1849,12 +1920,12 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
             <h3>{allSpan ? fmtWin(win!, tz) : fmtDay(selDay.key)}</h3>
             {table || pick ? (
               <>
-                {!table ? <h4>{pick}</h4> : null}
+                {!table ? <h4>{labelOf(pick!)}</h4> : null}
                 <DayTable t={(table ?? pick)!} k={selDay.key} known={defaultDate(selDay)} dayVal={dayVal} days={days[(table ?? pick)!]} event={events.get((table ?? pick)!)?.byDay.get(selDay.key)} onPropose={() => propose((table ?? pick)!)} />
               </>
             ) : null}
             {allSpan ? (
-              <SpanTables rows={spanRows} href={(t) => countsHash({ day: selDay.key, pick: t, win })} />
+              <SpanTables rows={spanRows} name={labelOf} href={(t) => go({ day: selDay.key, pick: t, win })} />
             ) : table ? null : (
               <table className="grid small">
                 <thead>
@@ -1872,10 +1943,10 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
                     return (
                       <tr key={t.name} className={pick === t.name ? "picked" : ""}>
                         <td>
-                          <a href={countsHash({ day: selDay.key, pick: t.name })} title="Pick this table's day">
-                            {t.name}
+                          <a href={go({ day: selDay.key, pick: t.name })} title="Pick this table's day">
+                            {labelOf(t.name)}
                           </a>{" "}
-                          <a className="muted" href={countsHash({ table: t.name, day: selDay.key })} title={`Show only ${t.name}, every day filled with it`}>
+                          <a className="muted" href={go({ table: t.name, day: selDay.key })} title={`Show only ${labelOf(t.name)}, every day filled with it`}>
                             ⤢
                           </a>
                         </td>
@@ -1891,7 +1962,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
                           )}
                         </td>
                         <td>
-                          <button className="small" onClick={() => propose(t.name)} title={`Propose an anomaly on ${t.name} for this day`}>
+                          <button className="small" onClick={() => propose(t.name)} title={`Propose an anomaly on ${labelOf(t.name)} for this day`}>
                             Propose…
                           </button>
                         </td>
@@ -1907,7 +1978,7 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
               </a>
             ) : null}
             {selInfo && selWin ? (
-              <SelectionPanel table={selInfo} win={selWin} tz={tz} seg={seg} onSeg={(sg) => navigate(countsHash({ table, day, pick, win, seg: sg }), true)} />
+              <SelectionPanel table={selInfo} win={selWin} tz={tz} seg={seg} onSeg={(sg) => navigate(go({ table, day, pick, win, seg: sg, split: split && sg && sg.column !== split ? null : undefined }), true)} />
             ) : null}
             {allSpan ? (
               <FindingList title="Scan findings in this span" marks={marks.filter((m) => m.f.start < win![1] && m.f.end > win![0])} tz={tz} hl={findingId} />
@@ -1918,10 +1989,10 @@ export function DailyCounts({ catalog, scan, anomalies, table, day, pick, findin
         ) : (
           <FindingList
             title="Row-count findings"
-            marks={marks.filter((m) => !table || m.f.table === table).sort((a, b) => a.f.start - b.f.start)}
+            marks={marks.filter((m) => !table || m.f.table === baseOf(table)).sort((a, b) => a.f.start - b.f.start)}
             tz={tz}
             hl={findingId}
-            onPick={(m) => navigate(countsHash({ table, day: dayOf(m.f.start, tz), pick: table ? null : m.f.table, finding: m.f.id }), true)}
+            onPick={(m) => navigate(go({ table, day: dayOf(m.f.start, tz), pick: table ? null : m.f.table, finding: m.f.id }), true)}
             empty={scan?.findings.length ? "None: the scan flagged no spikes or gaps here." : "Run the tests on the Anomalies page to see findings here."}
           />
         )}
@@ -2250,7 +2321,7 @@ interface EventItem {
   finding?: string;
 }
 
-function EventList({ title, empty, items, spike, day, pick, onPick }: { title: string; empty?: string; items: EventItem[]; spike: string; day: string | null; pick: string | null; onPick: (e: EventItem) => void }) {
+function EventList({ title, empty, items, spike, day, pick, name, onPick }: { title: string; empty?: string; items: EventItem[]; spike: string; day: string | null; pick: string | null; name: (t: string) => string; onPick: (e: EventItem) => void }) {
   const [all, setAll] = useState(false);
   const FEW = 4;
   return (
@@ -2261,7 +2332,7 @@ function EventList({ title, empty, items, spike, day, pick, onPick }: { title: s
         <button key={e.key} type="button" aria-pressed={e.day === day && e.t === pick} onClick={() => onPick(e)} title={e.what}>
           {e.kind === "stray" ? <i className="stray" /> : <i style={{ borderColor: e.kind === "gap" ? GAP : spike }} />}
           <span>
-            <b>{e.t}</b> · {fmtDay(e.day)}
+            <b>{name(e.t)}</b> · {fmtDay(e.day)}
             {e.days > 1 ? `, ${e.days} days` : ""}
             <small>{e.what}</small>
           </span>
@@ -2301,7 +2372,7 @@ function FindingList({ title, marks, tz, hl, onPick, empty }: { title: string; m
   );
 }
 
-function Tip({ n, x, y, w, tables, dayVal, value, rank, usual }: { n: Node; x: number; y: number; w: number; tables: string[]; dayVal: (t: string, k: string) => { n: number; med: number; v: number | null } | null; value: (n: Node) => { n: number; med: number; v: number | null } | null | undefined; rank?: { u: number; of: string }; usual: number | null }) {
+function Tip({ n, x, y, w, tables, name, dayVal, value, rank, usual }: { n: Node; x: number; y: number; w: number; tables: string[]; name: (t: string) => string; dayVal: (t: string, k: string) => { n: number; med: number; v: number | null } | null; value: (n: Node) => { n: number; med: number; v: number | null } | null | undefined; rank?: { u: number; of: string }; usual: number | null }) {
   let head = fmtDay(n.d.key);
   if (n.kind === "hour") head += ` ${pad2(n.hour!)}:00`;
   if (n.kind === "fine") head += ` ${pad2(n.hour!)}:${pad2(n.slot! * n.step!)} (+${n.step} min)`;
@@ -2324,7 +2395,7 @@ function Tip({ n, x, y, w, tables, dayVal, value, rank, usual }: { n: Node; x: n
       ) : null}
       {rows.map(([t, k, med, v]) => (
         <div key={t} className="tip-row">
-          <span>{t}</span>
+          <span>{name(t)}</span>
           <span>
             {fmtNum(k)} rows{Number.isFinite(med) ? ` · usual ~${fmtNum(med)}` : ""}{" "}
             {v != null ? (

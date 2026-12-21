@@ -2134,3 +2134,20 @@ td.seg-pick {
 td.seg-pick:hover {
   color: var(--blue);
 }
+
+/* Split by / only: a table's segments on the diagram pages */
+.seg-control {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 8px 0;
+}
+.seg-control label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.seg-control select {
+  max-width: 220px;
+}

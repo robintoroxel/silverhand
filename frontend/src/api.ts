@@ -656,15 +656,34 @@ export const api = {
     fetch(`/api/anomalies/${id}/dryrun`, { method: "POST" }).then((r) =>
       json<{ rows_in: number; rows_out: number; rows_touched: number; already_applied: number; kind: string; version: number }>(r),
     ),
-  counts: (table: string, grain: Grain) => fetch(`/api/counts/${encodeURIComponent(table)}?grain=${grain}`).then((r) => json<Counts>(r)),
+  counts: (table: string, grain: Grain, where?: WhereClause[]) => fetch(`/api/counts/${encodeURIComponent(table)}?grain=${grain}${whereQ(where)}`).then((r) => json<Counts>(r)),
   kinds: () => fetch("/api/kinds").then((r) => json<string[]>(r)),
   calendar: () => fetch("/api/calendar").then((r) => json<CalendarPlan>(r)),
-  countsFine: (table: string, day: string, step: number) =>
-    fetch(`/api/counts/${encodeURIComponent(table)}/fine?day=${day}&step=${step}`).then((r) => json<FineCells>(r)),
-  countsGrain: (table: string, step: number) => fetch(`/api/counts/${encodeURIComponent(table)}/grain?step=${step}`).then((r) => json<GrainCells>(r)),
+  countsFine: (table: string, day: string, step: number, where?: WhereClause[]) =>
+    fetch(`/api/counts/${encodeURIComponent(table)}/fine?day=${day}&step=${step}${whereQ(where)}`).then((r) => json<FineCells>(r)),
+  countsGrain: (table: string, step: number, where?: WhereClause[]) =>
+    fetch(`/api/counts/${encodeURIComponent(table)}/grain?step=${step}${whereQ(where)}`).then((r) => json<GrainCells>(r)),
   shapes: () => fetch("/api/shapes").then((r) => json<ShapeProfile>(r)),
+  /** one table's columns, or a segment's, on the grid of shapes() */
+  shapesOf: (table: string, where?: WhereClause[]) => fetch(`/api/shapes/${encodeURIComponent(table)}?${whereQ(where).slice(1)}`).then((r) => json<ShapeProfile>(r)),
   loom: () => fetch("/api/loom").then((r) => json<Loom>(r)),
+  /** one table, or a segment of it, on the grid of loom() */
+  loomOf: (table: string, where?: WhereClause[]) => fetch(`/api/loom/${encodeURIComponent(table)}?${whereQ(where).slice(1)}`).then((r) => json<Loom>(r)),
+  /** the columns a table can be split by */
+  splits: (table: string) => fetch(`/api/segments/${encodeURIComponent(table)}`).then((r) => json<{ table: string; columns: SplitColumn[] }>(r)),
 };
+
+/** `&where=…` for a segment's predicate clauses, or nothing. */
+const whereQ = (where?: WhereClause[]) => (where?.length ? `&where=${encodeURIComponent(JSON.stringify(where))}` : "");
+
+/** A column a table can be split by (GET /api/segments/{table}): its distinct values, empty ones, and the values with the most rows. */
+export interface SplitColumn {
+  column: string;
+  kind: string;
+  distinct: number;
+  nulls: number;
+  values: { value: string | number | boolean; n: number }[];
+}
 
 // ------------------------------------------------------------ binary tiles
 export interface QuantileTile {
