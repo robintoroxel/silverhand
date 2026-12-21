@@ -12,6 +12,7 @@ from urllib.parse import parse_qs
 from pathlib import Path
 from typing import Any
 
+import duckdb
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -21,6 +22,7 @@ from silverhand import KINDS, Control, TransitionError, apply_countermeasures, d
 from silverhand.predicate import OPS
 
 from . import classify as classify_mod
+from . import issues as issues_mod
 from . import stats
 from . import loom as loom_mod
 from . import shapes as shapes_mod
@@ -445,6 +447,8 @@ class AnomalyIn(BaseModel):
     stats_snapshot: dict[str, Any] = {}
     thumbnail_png_b64: str | None = None
     countermeasure: CountermeasureIn | None = None
+    scope: str | None = None  # standing | one-off; from the predicate when left out
+    page_url: str | None = None  # the page it was proposed from, linked in the issue
 
 
 class AnomalyPatch(BaseModel):
@@ -476,20 +480,59 @@ def list_anomalies(status: str | None = None) -> list[dict[str, Any]]:
 
 @app.post("/api/anomalies")
 def create_anomaly(body: AnomalyIn) -> dict[str, Any]:
-    _table(body.table_name)
+    t = _table(body.table_name)
     thumb = None
     if body.thumbnail_png_b64:
         b64 = body.thumbnail_png_b64.split(",", 1)[-1]
         thumb = base64.b64decode(b64)
+    cm = body.countermeasure.model_dump() if body.countermeasure else None
+    snapshot = dict(body.stats_snapshot)
+    filed = None
+    gh = issues_mod.client()
+    if gh is not None:
+        # with a rules repo the proposal is an issue there (and its rule a pull request); the local record
+        # below keeps its window out of the reference of contrast and PCA, as before
+        scope = body.scope or issues_mod.default_scope(body.predicate)
+        if scope not in ("standing", "one-off"):
+            raise HTTPException(400, f"scope must be standing or one-off, not {scope!r}")
+        try:
+            # what it covers in silver now, counted the way silverhand.apply counts rows touched
+            imp = issues_mod.impact(lambda sql: int(store().df(sql).iloc[0, 0]), t.name, [c.name for c in t.columns],
+                                    body.predicate, cm)
+        except duckdb.Error as e:
+            raise HTTPException(400, f"the predicate or countermeasure does not fit {t.name}: {e}")
+        try:
+            filed = issues_mod.file_proposal(
+                gh, dataset=dataset().name, table=body.table_name, title=body.title, description=body.description,
+                columns=body.columns, predicate=body.predicate, scope=scope, snapshot=body.stats_snapshot,
+                page_url=body.page_url, countermeasure=cm, impact=imp,
+            ).as_dict()
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        except issues_mod.GitHubError as e:
+            raise HTTPException(502, str(e))
+        snapshot["github"] = {"repo": gh.repo, **filed}
     try:
         a = control().create_anomaly(
             table_name=body.table_name, columns=body.columns, predicate=body.predicate, title=body.title,
-            description=body.description, stats_snapshot=body.stats_snapshot, thumbnail=thumb,
-            countermeasure=body.countermeasure.model_dump() if body.countermeasure else None,
+            description=body.description, stats_snapshot=snapshot, thumbnail=thumb, countermeasure=cm,
         )
     except ValueError as e:
         raise HTTPException(400, str(e))
-    return _decorate(a)
+    return {**_decorate(a), "github": filed}
+
+
+@app.get("/api/issues")
+def list_issues(table: str) -> dict[str, Any]:
+    """Where proposals go, and the open ones on this table (none without a rules repo)."""
+    _table(table)
+    gh = issues_mod.client()
+    if gh is None:
+        return {"repo": None, "open": []}
+    try:
+        return {"repo": gh.repo, "open": issues_mod.open_issues(gh, dataset().name, table)}
+    except issues_mod.GitHubError as e:
+        return {"repo": gh.repo, "open": [], "error": str(e)}
 
 
 def _get(aid: str) -> dict[str, Any]:
