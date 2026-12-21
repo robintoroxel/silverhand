@@ -4,6 +4,8 @@
 // and a move of a slider only goes through the cells that can be a spike at all.
 
 import { ROWS_TRACK, type CountEvent, type Counts } from "../api";
+import { EARLIER_MIN, EARLIER_WEEKS, usualSeries, type Ref } from "../shared/reference";
+import { parseDay } from "./time";
 
 /** A cell (or a box around it) far from usual. */
 export interface Odd {
@@ -20,7 +22,6 @@ export const HOUR_MULTIPLE = 2.5;
 
 /** The rest of the backend's hour rule: the grain carries counts only, so it is applied here. */
 export const HOUR_RULE = { min_rows: 50, gap_baseline: 10 };
-const WEEKS = 9; // as counts.py: the same slot within ±9 weeks, the cell itself included
 
 /** Distance from usual in powers of ten, defined for empty cells and for cells where nothing is usual too. */
 export const strengthOf = (n: number, usual: number) => Math.abs(Math.log10((n + 1) / (usual + 1)));
@@ -55,19 +56,82 @@ export function rowEvents(c: Counts, multiple: number): CountEvent[] {
   return out;
 }
 
-const near = new Float64Array(2 * WEEKS + 1);
-/** Median of the same slot on the same weekday within ±9 weeks; days that are not complete are left out. */
-export function usualAt(n: ArrayLike<number>, slots: number, complete: Uint8Array, d: number, slot: number): number {
-  let k = 0;
-  for (let e = Math.max(d - 7 * WEEKS, d % 7); e <= d + 7 * WEEKS && e < complete.length; e += 7) {
-    if (!complete[e]) continue;
-    const v = n[e * slots + slot];
-    let j = k++; // insertion sort: at most 19 values, tens of thousands of times
-    for (; j > 0 && near[j - 1] > v; j--) near[j] = near[j - 1];
-    near[j] = v;
+/** What is usual for one cell of a table's grain (`slots` cells a day): see usualAtRef. */
+export type UsualAt = (n: ArrayLike<number>, slots: number, complete: Uint8Array, d: number, slot: number) => number;
+
+const near = new Float64Array(2 * EARLIER_WEEKS);
+/**
+ * Usual for a cell of the grain, by the reference (shared/reference.ts): the median of the same slot in the 6 weeks
+ * before (the next ones while there are fewer than 3), the day before, or the average of the slot on the picked
+ * window's days (`inWin`). Days that are not complete are left out. Where nothing is usual, the cell itself.
+ */
+export function usualAtRef(ref: Ref, inWin: (d: number) => boolean = () => false): UsualAt {
+  if (ref.kind === "prev") return (n, slots, complete, d, slot) => (d > 0 && complete[d - 1] ? n[(d - 1) * slots + slot] : n[d * slots + slot]);
+  if (ref.kind === "win")
+    return (n, slots, complete, d, slot) => {
+      let x = 0;
+      let k = 0;
+      for (let e = 0; e < complete.length; e++)
+        if (complete[e] && inWin(e)) {
+          x += n[e * slots + slot];
+          k++;
+        }
+      return k ? x / k : n[d * slots + slot];
+    };
+  return (n, slots, complete, d, slot) => {
+    const take = (dir: 1 | -1) => {
+      let k = 0;
+      for (let w = 1; w <= EARLIER_WEEKS; w++) {
+        const e = d + dir * 7 * w;
+        if (e < 0 || e >= complete.length || !complete[e]) continue;
+        const v = n[e * slots + slot];
+        let j = k++; // insertion sort: at most 6 values, tens of thousands of times
+        for (; j > 0 && near[j - 1] > v; j--) near[j] = near[j - 1];
+        near[j] = v;
+      }
+      return k;
+    };
+    let k = take(-1);
+    if (k < EARLIER_MIN) k = take(1);
+    const m = k >> 1;
+    return !k ? n[d * slots + slot] : k % 2 ? near[m] : (near[m - 1] + near[m]) / 2;
+  };
+}
+
+/**
+ * A table's day or hour counts against the reference: every track's usual (`median`) and value taken anew, as
+ * counts.py takes them against its own. Cells where nothing is usual count as usual. `keys`: each cell's local day
+ * ("YYYY-MM-DD") or hour ("YYYY-MM-DD HH"), which puts the cells on a regular grid of `per` cells a day, so that the
+ * hours of the days the clock changes line up as well.
+ */
+export function rebase(c: Counts, ref: Ref, keys: string[], per: 1 | 24): Counts {
+  if (!c.starts.length) return c;
+  const at = keys.map((k) => {
+    const [y, m, d] = parseDay(k.slice(0, 10));
+    return Math.round(Date.UTC(y, m, d) / 864e5) * per + (per === 24 ? Number(k.slice(11, 13)) : 0);
+  });
+  const p0 = Math.min(...at);
+  const len = Math.max(...at) - p0 + 1;
+  const known = new Uint8Array(len);
+  const inWin = new Uint8Array(len);
+  for (let i = 0; i < at.length; i++) {
+    known[at[i] - p0] = 1;
+    if (ref.kind === "win" && c.starts[i] >= ref.win[0] && c.ends[i] <= ref.win[1]) inWin[at[i] - p0] = 1;
   }
-  const m = k >> 1;
-  return !k ? 0 : k % 2 ? near[m] : (near[m - 1] + near[m]) / 2;
+  const tracks: Counts["tracks"] = {};
+  for (const [name, tr] of Object.entries(c.tracks)) {
+    const grid = new Float64Array(len);
+    for (let i = 0; i < at.length; i++) grid[at[i] - p0] += tr.n[i];
+    const u = usualSeries(grid, per, ref, { known: (j) => !!known[j], inWin: (j) => !!inWin[j] });
+    const median = tr.n.map((n, i) => u.usual(at[i] - p0) ?? n);
+    const value = tr.n.map((n, i) => {
+      const med = median[i];
+      if (n === 0 && med < c.rule.gap_baseline) return null;
+      return Math.round(Math.max(c.floor, Math.min(c.ceiling, Math.log10(Math.max(n / Math.max(med, 1), 1e-12)))) * 1000) / 1000;
+    });
+    tracks[name] = { n: tr.n, median, value };
+  }
+  return { ...c, tracks, events: [] };
 }
 
 /** An hour that is a spike for some position of the slider. */
@@ -98,7 +162,7 @@ export interface OddCells {
  * is), within a gap hour all of them. Every cell of a day without any rows, by the day rule, is marked too.
  * Only the gaps are marked at first; `mark` adds the spikes.
  */
-export function oddCells(n: ArrayLike<number>, step: number, complete: Uint8Array, dayGap: (d: number) => boolean, hourExists: (d: number, h: number) => boolean): OddCells {
+export function oddCells(n: ArrayLike<number>, step: number, complete: Uint8Array, dayGap: (d: number) => boolean, hourExists: (d: number, h: number) => boolean, usualAt: UsualAt): OddCells {
   const days = complete.length;
   const per = 60 / step;
   const slots = 24 * per;

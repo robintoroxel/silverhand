@@ -9,6 +9,7 @@ import { useScan } from "./scan";
 import { findingStatus } from "./shared/findings";
 import { anomalyHash, dayOf, findingHash, groupHash, navigate, parseRange, parseSeg, parseSpan, parseWin, type Win } from "./links";
 import { NOWHERE, pageLink, remember, type PlaceContext, type Route } from "./place";
+import { parseRef } from "./shared/reference";
 
 const VERSION = "0.3.2";
 
@@ -108,7 +109,7 @@ export function App() {
     navigate(linkTo(page, bare));
   };
   // what every diagram page shares besides its own cell (links.ts)
-  const shared = { win: parseWin(params), seg: parseSeg(params.get("seg")), split: params.get("split"), span: parseSpan(params), onSpan };
+  const shared = { win: parseWin(params), seg: parseSeg(params.get("seg")), split: params.get("split"), against: parseRef(params.get("ref")), span: parseSpan(params), onSpan };
   const nOpen = (scan.scan?.findings ?? []).filter((f) => findingStatus(f, anomalies) === "open").length;
 
   return (
@@ -151,31 +152,23 @@ export function App() {
       ) : null}
       {catalog && catalog.tables.length > 0 ? (
         route === "counts" ? (
-          <DailyCounts catalog={catalog} scan={scan.scan} anomalies={anomalies} table={params.get("table")} day={params.get("day")} pick={params.get("pick")} findingId={findingId} onCreated={reload} onLink={(ids, aid) => scan.link(ids, aid)} {...shared} />
+          <DailyCounts catalog={catalog} table={params.get("table")} day={params.get("day")} pick={params.get("pick")} onCreated={reload} {...shared} />
         ) : route === "loom" ? (
           <WeekdayPatterns
             catalog={catalog}
-            scan={scan.scan}
-            anomalies={anomalies}
             table={params.get("table")}
             day={params.get("day")}
             hour={params.get("hour") != null && params.get("hour") !== "" ? Number(params.get("hour")) : null}
-            findingId={findingId}
             onCreated={reload}
-            onLink={(ids, aid) => scan.link(ids, aid)}
             {...shared}
           />
         ) : route === "shapes" ? (
           <ValueShapes
             catalog={catalog}
-            scan={scan.scan}
-            anomalies={anomalies}
             table={params.get("table")}
             column={params.get("column")}
             day={params.get("day")}
-            findingId={findingId}
             onCreated={reload}
-            onLink={(ids, aid) => scan.link(ids, aid)}
             {...shared}
           />
         ) : (

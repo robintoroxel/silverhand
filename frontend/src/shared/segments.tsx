@@ -94,7 +94,7 @@ export function SegmentControl({ table, splits, split, seg, canSplit, onChange }
               onChange(v, v && seg && seg.column !== v ? null : seg);
             }}
           >
-            <option value="">—</option>
+            <option value="">none (whole table)</option>
             {splits.map((c) => (
               <option key={c.column} value={c.column}>
                 {c.column} ({c.distinct > LANES ? `top ${LANES} of ${fmtNum(c.distinct)}` : `${c.distinct} values`})

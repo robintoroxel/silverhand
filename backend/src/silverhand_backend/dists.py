@@ -35,6 +35,8 @@ REFS = {
     "around": "the same length of time before and after",
     "weekly": "the same weekday and hour, ±4 weeks",
     "earlier": "the same weekday and hour in earlier weeks",
+    "prev": "the day before",
+    "window": "a picked window",
 }
 
 
@@ -96,8 +98,10 @@ def _earlier(t: TableInfo, start: float, end: float) -> tuple[list[tuple[float, 
     return wins, f"the same slot in the {len(wins)} weeks after" if wins else ""
 
 
-def reference(t: TableInfo, pred: dict[str, Any], ref: str, exclude: list[dict[str, Any]] | None = None) -> Reference:
-    """Reference rows for a selection. Rows of known anomalies (`exclude` predicates) never count as normal."""
+def reference(t: TableInfo, pred: dict[str, Any], ref: str, exclude: list[dict[str, Any]] | None = None,
+              ref_win: tuple[float, float] | None = None) -> Reference:
+    """Reference rows for a selection. Rows of known anomalies (`exclude` predicates) never count as normal.
+    `ref_win` (ms): the picked window of `ref="window"`."""
     cond = to_sql(pred)
     # same category filters (device, country, …), outside the selected time and value window
     base = to_sql(_without(pred, "time", "value"))
@@ -113,6 +117,20 @@ def reference(t: TableInfo, pred: dict[str, Any], ref: str, exclude: list[dict[s
 
     if ref == "rest":
         return rest
+    if ref == "window":
+        if not ref_win or ref_win[1] <= ref_win[0]:
+            rest.note = "no window picked: compared with the rest"
+            return rest
+        a, b = float(ref_win[0]), float(ref_win[1])
+        if start is not None and end is not None and end - start < DAY_MS:
+            # a part of a day: the same clock window on each day of the picked window, as the pages take an hour
+            k0, k1 = int(np.ceil((a - start) / DAY_MS)), int(np.floor((b - end) / DAY_MS))
+            wins = [(start + k * DAY_MS, end + k * DAY_MS) for k in range(k0, k1 + 1)]
+            if wins:
+                return Reference(f"({base}) AND {within(wins)} AND NOT ({cond}){excl}", "window",
+                                 f"the same clock window on the {len(wins)} days of the picked window", None, wins)
+        wins = [(a, b)]
+        return Reference(f"({base}) AND {within(wins)} AND NOT ({cond}){excl}", "window", f"the picked window, {_days(b - a)}", None, wins)
     if ref == "auto":
         wins, label, note = _auto(t, start, end)
         if not wins:
@@ -123,6 +141,15 @@ def reference(t: TableInfo, pred: dict[str, Any], ref: str, exclude: list[dict[s
         rest.note = "no closed time window in the selection: compared with the rest"
         return rest
     dur = max(end - start, 60_000.0)
+    if ref == "prev":
+        # the same window a day before; a window of several days: as many days before
+        shift = max(1.0, float(np.ceil(dur / DAY_MS - 1e-9))) * DAY_MS
+        if start - shift < t.x_min:
+            rest.note = "no day before in the data: compared with the rest"
+            return rest
+        wins = [(start - shift, end - shift)]
+        label = "the day before" if shift == DAY_MS else f"the {_days(shift)} before"
+        return Reference(f"({base}) AND {within(wins)} AND NOT ({cond}){excl}", "prev", label, None, wins)
     if ref == "earlier":
         if dur > 7 * DAY_MS - 1:
             r = reference(t, pred, "auto", exclude)
