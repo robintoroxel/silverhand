@@ -21,6 +21,7 @@ import { laneName, laneOf, lanesOf, laneWhere, SegmentControl, useSplits, type L
 import { bySpanNoise, fmtWin, RefPicker, SelectionPanel, selPredicate, SpanTables } from "../shared/SelectionPanel";
 import { fmtNum, isoNoZ } from "../format";
 import { clockChange, clockShort, clockText, fmtDay, fmtMult, localToUtc, MONTHS, pad2, parseDay, tzOffset, WEEKDAYS, type ClockChange } from "./time";
+import { LoadingNote } from "../shared/LoadingNote";
 
 const BG = "#0f1114";
 const OUT = "#14171b"; // outside the data
@@ -1047,7 +1048,7 @@ export function WeekdayPatterns({ catalog, table, day, hour, win, seg, split, ag
               }}
             />
           ) : null}
-          {!loom ? <div className="canvas-note">Lining up the weeks…</div> : null}
+          {!loom ? <LoadingNote>Lining up the weeks…</LoadingNote> : null}
           {overClock && clock.has(overClock.g) ? (
             <div className="tip" style={{ left: Math.min(overClock.x + 14, size.w - 300), top: overClock.y + 14, maxWidth: 280 }}>
               <b>Clock change · {fmtDay(dayKeyOf(overClock.g))}</b>

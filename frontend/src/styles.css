@@ -1074,6 +1074,35 @@ h3.tabs button.active {
   color: var(--muted);
   pointer-events: none;
 }
+.loading-note {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(360px, 80%);
+  text-align: center;
+}
+.loading-note b {
+  color: var(--text);
+  font-weight: 600;
+}
+.loading-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--bg3);
+  overflow: hidden;
+}
+.loading-bar > div {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.35s ease-out;
+}
+.loading-sub {
+  font-size: 12px;
+}
+.app-wait {
+  position: relative;
+  flex: 1;
+}
 .side {
   border-left: 1px solid var(--line);
   background: var(--bg2);

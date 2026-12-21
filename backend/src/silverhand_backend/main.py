@@ -196,6 +196,13 @@ def _or_404(table: str, f: Callable[[], bytes]) -> Response:
         raise HTTPException(400, str(e))
 
 
+@app.get("/api/loading")
+def loading() -> dict[str, Any]:
+    """How far the dataset's tables are in loading (null fields when they are not): for a page that waits on them.
+    Never waits itself."""
+    return {"loading": dataset().loading.snapshot()}
+
+
 @app.get("/api/catalog")
 def catalog() -> Response:
     return _json(_catalog(dataset()))

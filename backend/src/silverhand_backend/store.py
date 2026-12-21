@@ -1,9 +1,15 @@
-"""Silver data access: Parquet → in-memory DuckDB tables. refresh() reloads the ones whose files changed; datasets.py
-decides when to look, so reading a table costs no file access."""
+"""Silver data access: Parquet → DuckDB tables. refresh() reloads the ones whose files changed; datasets.py decides when
+to look, so reading a table costs no file access.
+
+The tables, and what was learned about their columns, are kept in a DuckDB file in the dataset's cache/ directory,
+so a server that starts again (or a Store made again) reads only the tables whose file, entry in meta.json or
+loading code changed. When another process holds that file, the tables are loaded into memory instead."""
 
 from __future__ import annotations
 
+import hashlib
 import itertools
+import logging
 import os
 import json
 import threading
@@ -137,6 +143,90 @@ def _duck_config() -> dict[str, str]:
     return {"memory_limit": mem, "temp_directory": tmp}
 
 
+TABLES_FILE = "tables.duckdb"  # in the dataset's cache/ directory
+_LOADED = "_sh_loaded"  # a table in that file: per loaded table, what it was loaded from and its TableInfo
+# what makes a loaded table: this file's code. Another version of it loads every table again.
+_LOADER = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:16]
+log = logging.getLogger("uvicorn.error")
+
+
+class Loading:
+    """How far a Store is in loading its tables, for a page to show while it waits. Safe to read from any thread."""
+
+    READ = 0.7  # share of a table's time spent reading its file; the column statistics take the rest
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._con: duckdb.DuckDBPyConnection | None = None
+        self._sizes: dict[str, int] = {}  # the tables to load, by bytes of their file
+        self._done: list[str] = []
+        self._table: str | None = None
+        self._stats = 0.0  # share of the current table's columns done
+        self._part = 0.0  # the most of the current table seen done: the queries after its read start again at 0
+
+    def start(self, con: duckdb.DuckDBPyConnection, sizes: dict[str, int]) -> None:
+        with self._lock:
+            self._con, self._sizes, self._done, self._table, self._stats, self._part = con, dict(sizes), [], None, 0.0, 0.0
+
+    def table(self, name: str) -> None:
+        with self._lock:
+            if self._table is not None:
+                self._done.append(self._table)
+            self._table, self._stats, self._part = name, 0.0, 0.0
+
+    def stats(self, share: float) -> None:
+        with self._lock:
+            self._stats = share
+
+    def end(self) -> None:
+        with self._lock:
+            self._con, self._sizes, self._done, self._table = None, {}, [], None
+
+    def snapshot(self) -> dict[str, Any] | None:
+        """None when nothing is loading; else the share done (by bytes), the table being read, and counts."""
+        with self._lock:
+            if not self._sizes:
+                return None
+            total = sum(self._sizes.values()) or 1
+            part = 0.0
+            if self._table is not None:
+                if self._stats:
+                    part = self.READ + (1 - self.READ) * self._stats
+                else:
+                    try:  # the running query's own progress, in percent (-1: none)
+                        part = self.READ * max(0.0, self._con.query_progress()) / 100 if self._con else 0.0
+                    except duckdb.Error:
+                        part = 0.0
+            self._part = max(self._part, min(1.0, part))
+            done = sum(self._sizes[n] for n in self._done) + self._sizes.get(self._table or "", 0) * self._part
+            return {"fraction": min(1.0, done / total), "table": self._table, "tables_done": len(self._done),
+                    "tables": len(self._sizes)}
+
+
+def _connect(data_dir: Path) -> duckdb.DuckDBPyConnection:
+    """The dataset's tables file, or memory when it cannot be used (another process holds it, a read-only disk)."""
+    path = data_dir / "cache" / TABLES_FILE
+    for attempt in range(2):
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            return duckdb.connect(str(path), config=_duck_config())
+        except duckdb.IOException as e:  # locked by another process, or no access
+            log.warning("tables of %s load into memory: %s", data_dir.name, str(e).splitlines()[0])
+            break
+        except (duckdb.Error, OSError) as e:  # e.g. a file from another DuckDB version: start it again
+            if attempt or not path.exists():
+                log.warning("tables of %s load into memory: %s", data_dir.name, e)
+                break
+            log.warning("starting %s again: %s", path, e)
+            for p in (path, path.with_name(path.name + ".wal")):
+                p.unlink(missing_ok=True)
+    return duckdb.connect(":memory:", config=_duck_config())
+
+
+def _from_json(d: dict[str, Any]) -> TableInfo:
+    return TableInfo(**{**d, "columns": [ColumnInfo(**c) for c in d["columns"]]})
+
+
 def silver_files(silver: Path) -> dict[str, Path]:
     """The table files of a silver directory (not quarantines, temporary or hidden files), by table name."""
     if not silver.exists():
@@ -157,17 +247,41 @@ def signature(data_dir: Path) -> tuple:
 
 
 class Store:
-    def __init__(self, data_dir: Path):
+    def __init__(self, data_dir: Path, loading: Loading | None = None):
         self.data_dir = Path(data_dir)
         self.silver = self.data_dir / "silver"
-        self.con = duckdb.connect(":memory:", config=_duck_config())
+        self.loading = loading or Loading()
+        self.con = _connect(self.data_dir)
+        self.con.execute("SET enable_progress_bar = true; SET enable_progress_bar_print = false")  # for query_progress
         self.lock = threading.RLock()
         self.tables: dict[str, TableInfo] = {}
         self.generation = 0
         self.signature: tuple | None = None  # the files the loaded tables came from; None while (re)loading
         self._stamps: dict[str, tuple[int, int]] = {}
         self.meta: dict[str, Any] = {}
+        self._open()
         self.refresh()
+
+    def _open(self) -> None:
+        """Set up the tables file: its record of what is loaded, without the tables whose file is gone. (Views of
+        segments stay: segments.py makes each again, by the same name, when asked for it.)"""
+        c = self.con
+        c.execute(f"CREATE TABLE IF NOT EXISTS {_LOADED} (name VARCHAR PRIMARY KEY, made_from VARCHAR, info VARCHAR)")
+        files = silver_files(self.silver)
+        for (t,) in c.execute("SELECT table_name FROM duckdb_tables() WHERE database_name = current_database()").fetchall():
+            if t != _LOADED and t not in files:
+                c.execute(f"DROP TABLE IF EXISTS {q(t)}")
+        c.execute(f"DELETE FROM {_LOADED} WHERE name NOT IN (SELECT table_name FROM duckdb_tables() WHERE database_name = current_database())")
+
+    def _made_from(self, name: str, stamp: Any) -> str:
+        return json.dumps([_LOADER, stamp, self.meta.get(name), list(self.meta).index(name) if name in self.meta else len(self.meta)], default=str)
+
+    def _saved(self, name: str, made_from: str) -> TableInfo | None:
+        """The table as an earlier Store loaded it from the same file, entry in meta.json and code."""
+        r = self.con.execute(f"SELECT made_from, info FROM {_LOADED} WHERE name = ?", [name]).fetchone()
+        if r is None or r[0] != made_from:
+            return None
+        return _from_json(json.loads(r[1]))
 
     # -------------------------------------------------------------- loading
     def refresh(self) -> bool:
@@ -182,17 +296,39 @@ class Store:
             meta_path = self.data_dir / "meta.json"
             before, self.meta = self.meta, json.loads(meta_path.read_text())["tables"] if meta_path.exists() else {}
             changed = set(files) != set(self.tables)
+            todo: dict[str, str] = {}
             for name, path in files.items():
                 stamp = stamps.get(name)
                 if name in self.tables and self._stamps.get(name) == stamp and before.get(name) == self.meta.get(name):
                     continue
-                self._load(name, path, path.stat().st_mtime)
+                made_from = self._made_from(name, stamp)
+                saved = self._saved(name, made_from)
+                if saved is not None:
+                    self.tables[name] = saved
+                else:
+                    todo[name] = made_from
                 self._stamps[name] = stamp
                 changed = True
+            self.loading.start(self.con, {n: files[n].stat().st_size for n in todo})
+            try:
+                for name, made_from in todo.items():
+                    self.loading.table(name)
+                    path = files[name]
+                    self.con.execute(f"DELETE FROM {_LOADED} WHERE name = ?", [name])
+                    self._load(name, path, path.stat().st_mtime)
+                    info = json.dumps(self.tables[name].to_json() | {"mtime": self.tables[name].mtime})
+                    self.con.execute(f"INSERT OR REPLACE INTO {_LOADED} VALUES (?, ?, ?)", [name, made_from, info])
+            except BaseException:
+                for n in todo:  # loaded again next time
+                    self._stamps.pop(n, None)
+                raise
+            finally:
+                self.loading.end()
             for gone in set(self.tables) - set(files):
                 del self.tables[gone]
                 self._stamps.pop(gone, None)
                 self.con.execute(f"DROP TABLE IF EXISTS {q(gone)}")
+                self.con.execute(f"DELETE FROM {_LOADED} WHERE name = ?", [gone])
             if changed:
                 self.generation = next(_GENERATIONS)
             self.signature = sig
@@ -218,7 +354,8 @@ class Store:
         infos: list[ColumnInfo] = []
         ids = set(m.get("ids", []))
         logs = set(m.get("log", []))
-        for c, t in cols:
+        for i, (c, t) in enumerate(cols):
+            self.loading.stats((i + 0.5) / len(cols))
             if c.startswith("_sh_"):
                 continue
             kind = _kind(t)

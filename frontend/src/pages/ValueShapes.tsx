@@ -18,6 +18,7 @@ import { laneWhere, SegmentControl, useSplits } from "../shared/segments";
 import { brief, fmtNum, fmtPct, isoNoZ, longDecimals, shapeName } from "../format";
 import { fmtDay } from "./time";
 import { COARSE, drawStrip, layStrips, readStrip, repeatsAt, scaleOf, type Strip } from "./valueStrips";
+import { LoadingNote } from "../shared/LoadingNote";
 
 const LW = 200; // label column, px
 const AXIS = 16; // the dates along the top, px
@@ -809,7 +810,7 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
               }}
             />
           ) : null}
-          {!prof ? <div className="canvas-note">Reading every value…</div> : null}
+          {!prof ? <LoadingNote>Reading every value…</LoadingNote> : null}
           {hover && prof ? <ShapeTip col={hover.col} i={hover.i} strip={hover.strip} f={hover.f} x={hover.x} y={hover.y} w={size.w} prof={prof} shapesAt={shapesAt} /> : null}
         </div>
         <aside className="side">
