@@ -1664,6 +1664,8 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
       title: x && stray ? `${named}: ${fmtNum(x.n)} rows dated ${selDay.key}${known ? ` (${known})` : ""}` : x && x.v != null ? `${named}: ${fmtNum(x.n)} rows on ${fmtDay(selDay.key)} (usually ~${fmtNum(x.med)})` : `${named} on ${fmtDay(selDay.key)}`,
       columns: [],
       snapshot: { source: "daily-counts", day: selDay.key, tz, rows: x?.n ?? null, usual: stray ? null : (x?.med ?? null), multiple: x && !stray ? x.n / Math.max(x.med, 1) : null },
+      // a stray date (a placeholder such as 1970-01-01) comes back with every load: a rule for it stands
+      ...(stray ? { scope: "standing" as const } : {}),
     });
   };
 

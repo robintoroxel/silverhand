@@ -610,6 +610,23 @@ tr.clickable {
 .propose-form select {
   color: var(--text);
 }
+.propose-where {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.propose-open ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  max-height: 120px;
+  overflow: auto;
+}
+.propose-error {
+  white-space: pre-wrap;
+}
+.propose-filed {
+  width: min(560px, 94vw);
+}
 .propose-thumb img {
   width: 100%;
   border: 1px solid var(--line);

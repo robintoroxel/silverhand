@@ -97,20 +97,48 @@ The end-to-end loop:
    - A light **placeholder?** badge under a column's name lists values that probably stand for a missing one, with a light cap on the periods that have them and a table in the panel. It is a hint, not a finding: numbers of all nines (`-999999`, `9999`) or 32-bit limits outside the column's usual range, and, when under 5 % of the column's values, words such as `N/A` or `unknown`, empty text, and default dates such as `1900-01-01`. What may well be real (`999`, `1970-01-01`) has to occur three times.
    - **Odd in view** in the panel lists, per column, the runs of periods in view with something odd (rare shapes, numbers and lags far outside their range, repeated ids, a likely placeholder), the largest share of odd values first. Click a bar for that day's shapes with counts and examples, the column's shape inventory, and **Propose anomaly…** for the column on that day.
    - Ctrl+scroll or pinch zooms time, drag pans, scroll or the bar at the right edge moves through the columns; the name of the table at the top stays in view. The selection is in the URL: `#/shapes?table=customers&column=country&day=2026-11-25`.
-4. Run the ETL job:
-   ```bash
-   uv run python examples/etl_job.py
+4. **Propose…** on any of the three pages opens the propose dialog: a title, what was seen, the affected columns, an optional countermeasure, and whether a rule for it should stand for every load (a placeholder date) or fix one incident (a bulk import). Where it goes depends on the server:
+   - With `SILVERHAND_RULES_REPO=owner/repo`, it opens an issue in that GitHub repo with what was seen, a link back to the page and the rule. With a countermeasure it also opens a draft pull request that adds the rule file `rules/<dataset>/<table>/<table>-<issue>.yaml` and closes the issue. Review happens there, and merging deploys the rule. The dialog lists the issues already open for the table, so the same thing isn't filed twice. The token stays on the server: `GH_TOKEN`, `GITHUB_TOKEN`, or else `gh auth token`; it needs issues, contents and pull requests (read and write) on that repo. The rule is checked against the schema before anything is sent. The test repo is [robintoroxel/test_silverhand_issues](https://github.com/robintoroxel/test_silverhand_issues).
+   - Either way it is also recorded in `data/<name>/control.sqlite`. Without a rules repo, that is all.
+
+   A rule file is one countermeasure for one table, in YAML, following [`rule.v1.json`](lib/silverhand/src/silverhand/schema/rule.v1.json):
+   ```yaml
+   schema: silverhand.rule/v1
+   id: orders-1
+   title: 'orders: 140 rows dated 1970-01-01 (Unix epoch)'
+   issue: 1
+   dataset: warehouse
+   table: orders
+   scope: standing
+   predicate:
+     time: {column: order_ts, start: '1970-01-01T00:00:00', end: '1970-01-02T00:00:00'}
+   countermeasure:
+     kind: set_null
+     params: {columns: [order_ts]}
    ```
-   It reads `data/raw`, applies the deployed countermeasures, writes `data/silver` and logs the rows touched. The app reloads on its own.
+   `python -m silverhand check <rules repo>` checks every file against the schema and its path (the rules repo runs it on every pull request).
+5. Run the ETL job:
+   ```bash
+   uv run python examples/etl_job.py --rules <checkout of the rules repo>   # the merged rule files
+   uv run python examples/etl_job.py                                       # the deployed anomalies in control.sqlite
+   ```
+   It reads `data/raw`, applies the countermeasures, writes `data/silver` and logs the rows touched: per rule, with the rules repo's commit, in `data/<name>/apply_log.jsonl`, or in `control.sqlite`. In a silver job of your own:
+   ```python
+   import silverhand as sh
+
+   rules = sh.load_rules("path/to/rules-repo", dataset="warehouse")   # refuses to load when any rule file is invalid
+   df_clean, report = rules.apply(df, table="orders")
+   ```
+   The app reloads on its own.
 
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `lib/silverhand/` | ETL library: predicates, 9 declarative countermeasures, control schema, `sh.connect(...).apply(df, table=...)` |
+| `lib/silverhand/` | ETL library: predicates, 9 declarative countermeasures, rule files and their schema (`sh.load_rules(...).apply(df, table=...)`, `python -m silverhand check`), control schema (`sh.connect(...).apply(df, table=...)`) |
 | `synth/` | `silverhand-synth`: seeded generators for the eight datasets (`generate.py` is warehouse, then `atelier.py`, `freight.py`, `stream.py`, `inventory.py`, `meters.py`, `registry.py`, `tenants.py`, sharing `common.py`), each with planted anomalies and decoys in its `truth.json` |
-| `backend/` | FastAPI: datasets (`datasets.py`), catalog, day/hour/minute count cells and the calendar plan, the weekday patterns (`loom.py`), value shapes (`shapes.py`) and what else fits each column type (`values.py`), segments and what a table can be split by (`segments.py`), contrast with distributions, PCA, anomaly CRUD and workflow, dry run |
+| `backend/` | FastAPI: datasets (`datasets.py`), catalog, day/hour/minute count cells and the calendar plan, the weekday patterns (`loom.py`), value shapes (`shapes.py`) and what else fits each column type (`values.py`), segments and what a table can be split by (`segments.py`), contrast with distributions, PCA, anomaly CRUD and workflow, dry run, proposals as GitHub issues and rule pull requests (`issues.py`) |
 | `frontend/` | Vite + React + TS: Daily Counts, Weekday Patterns and Value Shapes (canvas, `src/pages/`) |
 | `examples/etl_job.py` | Demo silver job |
 | `tests/` | Ground-truth tests: contrast ranks the planted column first, Q catches the correlation break, `apply` restores clean values and is idempotent; the datasets generate and can be switched (`test_datasets.py`); the snapshot, grid, Excel and tenant datasets load every page and apply their countermeasures (`test_new_datasets.py`) |

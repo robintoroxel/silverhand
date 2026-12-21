@@ -1,0 +1,188 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/robintoroxel/silverhand/lib/silverhand/src/silverhand/schema/rule.v1.json",
+  "title": "Silver Hand rule, version 1",
+  "description": "One countermeasure for one silver table: which rows (predicate) and what to do with them (countermeasure). One rule per file, at rules/<dataset>/<table>/<id>.yaml.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "id", "title", "dataset", "table", "scope", "predicate", "countermeasure"],
+  "properties": {
+    "schema": { "const": "silverhand.rule/v1" },
+    "id": {
+      "description": "Unique within the dataset and the file's name without .yaml. Never reuse an id: silver rows remember the ids that touched them.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,79}$"
+    },
+    "title": { "type": "string", "minLength": 1 },
+    "description": { "type": "string" },
+    "issue": { "description": "The issue the rule answers, in the rules repo.", "type": "integer", "minimum": 1 },
+    "enabled": { "description": "false keeps the rule on file without applying it (a roll back).", "type": "boolean", "default": true },
+    "dataset": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+    "table": { "type": "string", "pattern": "^[A-Za-z0-9_]+$" },
+    "scope": {
+      "description": "standing: applies to every load from now on (a placeholder date, a unit that is always wrong). one-off: repairs one incident, usually inside a time window.",
+      "enum": ["standing", "one-off"]
+    },
+    "proposed_by": { "type": "string" },
+    "proposed_from": { "description": "Link back to the page the anomaly was proposed from.", "type": "string" },
+    "predicate": { "$ref": "#/$defs/predicate" },
+    "countermeasure": { "$ref": "#/$defs/countermeasure" }
+  },
+  "$defs": {
+    "column": { "type": "string", "minLength": 1 },
+    "columns": { "type": "array", "items": { "$ref": "#/$defs/column" }, "minItems": 1, "uniqueItems": true },
+    "scalar": { "type": ["string", "number", "boolean", "null"] },
+    "predicate": {
+      "description": "All parts must hold (AND). Time ranges are half-open [start, end); value ranges are closed. Timestamps are naive UTC. An empty predicate matches every row.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "time": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["column"],
+          "properties": {
+            "column": { "$ref": "#/$defs/column" },
+            "start": { "type": ["string", "null"] },
+            "end": { "type": ["string", "null"] }
+          }
+        },
+        "value": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["column"],
+          "properties": {
+            "column": { "$ref": "#/$defs/column" },
+            "lo": { "$ref": "#/$defs/scalar" },
+            "hi": { "$ref": "#/$defs/scalar" }
+          }
+        },
+        "where": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["column", "op"],
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "column": { "$ref": "#/$defs/column" },
+                  "op": { "enum": ["in", "not_in"] },
+                  "values": { "type": "array", "items": { "$ref": "#/$defs/scalar" } }
+                },
+                "required": ["values"]
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "column": { "$ref": "#/$defs/column" },
+                  "op": { "enum": ["eq", "ne", "gt", "ge", "lt", "le"] },
+                  "value": { "$ref": "#/$defs/scalar" }
+                },
+                "required": ["value"]
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "column": { "$ref": "#/$defs/column" },
+                  "op": { "enum": ["is_null", "not_null"] }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "countermeasure": {
+      "type": "object",
+      "required": ["kind"],
+      "oneOf": [
+        {
+          "description": "quarantine: move the rows to <table>__quarantine. drop: remove them.",
+          "additionalProperties": false,
+          "properties": { "kind": { "enum": ["quarantine", "drop"] }, "params": { "type": "object", "additionalProperties": false } }
+        },
+        {
+          "description": "Keep the first of each group of rows equal on keys (all columns when keys is left out).",
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "dedupe" },
+            "params": { "type": "object", "additionalProperties": false, "properties": { "keys": { "$ref": "#/$defs/columns" } } }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["params"],
+          "properties": {
+            "kind": { "const": "set_null" },
+            "params": { "type": "object", "additionalProperties": false, "required": ["columns"], "properties": { "columns": { "$ref": "#/$defs/columns" } } }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["params"],
+          "properties": {
+            "kind": { "const": "clip" },
+            "params": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["columns"],
+              "anyOf": [{ "required": ["lo"] }, { "required": ["hi"] }],
+              "properties": { "columns": { "$ref": "#/$defs/columns" }, "lo": { "type": ["number", "null"] }, "hi": { "type": ["number", "null"] } }
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["params"],
+          "properties": {
+            "kind": { "const": "impute" },
+            "params": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["columns", "value"],
+              "properties": { "columns": { "$ref": "#/$defs/columns" }, "value": { "$ref": "#/$defs/scalar" }, "only_null": { "type": "boolean" } }
+            }
+          }
+        },
+        {
+          "description": "value · factor + offset",
+          "additionalProperties": false,
+          "required": ["params"],
+          "properties": {
+            "kind": { "const": "scale" },
+            "params": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["columns"],
+              "anyOf": [{ "required": ["factor"] }, { "required": ["offset"] }],
+              "properties": { "columns": { "$ref": "#/$defs/columns" }, "factor": { "type": "number" }, "offset": { "type": "number" } }
+            }
+          }
+        },
+        {
+          "description": "Replace text values; values not in mapping stay.",
+          "additionalProperties": false,
+          "required": ["params"],
+          "properties": {
+            "kind": { "const": "map_values" },
+            "params": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["column", "mapping"],
+              "properties": { "column": { "$ref": "#/$defs/column" }, "mapping": { "type": "object", "minProperties": 1, "additionalProperties": { "$ref": "#/$defs/scalar" } } }
+            }
+          }
+        },
+        {
+          "description": "Keep the rows and add the flag (the rule id when left out) to _sh_flags.",
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "flag" },
+            "params": { "type": "object", "additionalProperties": false, "properties": { "flag": { "type": "string", "minLength": 1 } } }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,8 +1,10 @@
 // "Propose an anomaly": record a predicate (a table, a time window, optionally columns), what was seen, and
 // an optional countermeasure. Opened from Daily Counts, Weekday Patterns or Value Shapes.
+// With a rules repo set on the server (SILVERHAND_RULES_REPO), it files an issue there, and a draft pull request
+// with the rule file when there is a countermeasure; merging that pull request deploys the rule.
 
-import { useState } from "react";
-import { api, type Anomaly, type Predicate, type TableInfo } from "../api";
+import { useEffect, useState } from "react";
+import { api, type Anomaly, type Filed, type OpenIssue, type Predicate, type TableInfo } from "../api";
 import { KIND_HELP, KINDS } from "./kinds";
 
 export interface Proposal {
@@ -13,6 +15,8 @@ export interface Proposal {
   columns: string[];
   /** where it was proposed from, kept with the record */
   snapshot: Record<string, unknown>;
+  /** standing (every load) or one-off (this incident); by default one-off when the predicate has a time window */
+  scope?: "standing" | "one-off";
 }
 
 function templateFor(kind: string, table: TableInfo, columns: string[]): Record<string, unknown> {
@@ -23,7 +27,7 @@ function templateFor(kind: string, table: TableInfo, columns: string[]): Record<
     case "set_null":
       return { columns: columns.length ? columns : [col] };
     case "clip":
-      return { column: col, lo: null, hi: null };
+      return { columns: columns.length ? columns : [col], lo: null, hi: null };
     case "impute":
       return { columns: columns.length ? columns : [col], value: 0, only_null: false };
     case "scale":
@@ -43,8 +47,18 @@ export function ProposeDialog({ p, table, onDone, onCancel }: { p: Proposal; tab
   const [columns, setColumns] = useState(p.columns.join(", "));
   const [kind, setKind] = useState<string>("none");
   const [params, setParams] = useState("{}");
+  const [scope, setScope] = useState<"standing" | "one-off">(p.scope ?? (p.predicate.time?.start || p.predicate.time?.end ? "one-off" : "standing"));
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [repo, setRepo] = useState<{ repo: string | null; open: OpenIssue[]; error?: string } | null>(null);
+  const [filed, setFiled] = useState<{ a: Anomaly; github: Filed } | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.issues(p.table).then((r) => live && setRepo(r), (e) => live && setRepo({ repo: null, open: [], error: String((e as Error).message ?? e) }));
+    return () => {
+      live = false;
+    };
+  }, [p.table]);
   const cols = () => columns.split(",").map((c) => c.trim()).filter(Boolean);
 
   const changeKind = (k: string) => {
@@ -70,14 +84,54 @@ export function ProposeDialog({ p, table, onDone, onCancel }: { p: Proposal; tab
         description,
         stats_snapshot: p.snapshot,
         countermeasure: kind === "none" ? null : { kind, params: prm },
+        scope,
+        page_url: window.location.href,
       });
-      onDone(a);
+      if (a.github) setFiled({ a, github: a.github });
+      else onDone(a);
     } catch (e) {
       setErr(String((e as Error).message ?? e));
     } finally {
       setBusy(false);
     }
   };
+
+  if (filed) {
+    const g = filed.github;
+    const close = () => onDone(filed.a);
+    return (
+      <div className="modal-back" onClick={close}>
+        <div className="modal propose-filed" onClick={(e) => e.stopPropagation()}>
+          <h2>Proposed in {repo?.repo}</h2>
+          <p>
+            Issue{" "}
+            <a href={g.issue_url} target="_blank" rel="noreferrer">
+              #{g.issue_number}
+            </a>{" "}
+            is open for review.
+          </p>
+          {g.pull_url ? (
+            <p>
+              Pull request{" "}
+              <a href={g.pull_url} target="_blank" rel="noreferrer">
+                #{g.pull_number}
+              </a>{" "}
+              adds the rule <span className="mono">{g.rule_path}</span>. Merging it deploys the rule.
+            </p>
+          ) : g.pull_error ? (
+            <p className="error">The pull request with the rule could not be opened: {g.pull_error}. The issue says so.</p>
+          ) : (
+            <p className="muted">No countermeasure yet: the issue holds the rows, for a rule to be added later.</p>
+          )}
+          <div className="modal-actions">
+            <button className="primary" onClick={close} autoFocus>
+              Done
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="modal-back" onClick={onCancel}>
@@ -112,9 +166,47 @@ export function ProposeDialog({ p, table, onDone, onCancel }: { p: Proposal; tab
               <textarea className="mono" rows={6} value={params} onChange={(e) => setParams(e.target.value)} />
             </label>
           ) : null}
+          <label>
+            Scope
+            <select value={scope} onChange={(e) => setScope(e.target.value as "standing" | "one-off")}>
+              <option value="standing">standing: every load from now on</option>
+              <option value="one-off">one-off: this incident only</option>
+            </select>
+          </label>
           <div className="muted small mono">applies to: {JSON.stringify(p.predicate)}</div>
+          <div className="propose-where small">
+            {repo === null ? (
+              <span className="muted">Looking for the rules repo…</span>
+            ) : repo.repo ? (
+              <>
+                <span>
+                  Files an issue in <span className="mono">{repo.repo}</span>
+                  {kind !== "none" ? ", and a draft pull request with the rule" : ""}.
+                </span>
+                {repo.error ? <span className="error">Could not list its open issues: {repo.error}</span> : null}
+                {repo.open.length ? (
+                  <div className="propose-open">
+                    <span className="muted">Already open for {p.table}:</span>
+                    <ul>
+                      {repo.open.map((i) => (
+                        <li key={i.number}>
+                          <a href={i.url} target="_blank" rel="noreferrer">
+                            #{i.number}
+                          </a>{" "}
+                          {i.title}
+                          {i.has_fix ? <span className="muted"> · has a rule</span> : null}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+              </>
+            ) : (
+              <span className="muted">No rules repo is set (SILVERHAND_RULES_REPO): recorded on this machine only.</span>
+            )}
+          </div>
         </div>
-        {err ? <div className="error">{err}</div> : null}
+        {err ? <div className="error propose-error">{err}</div> : null}
         <div className="modal-actions">
           <button onClick={onCancel}>Cancel</button>
           <button className="primary" onClick={submit} disabled={busy || !title.trim()}>
