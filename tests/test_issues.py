@@ -16,7 +16,16 @@ from silverhand_backend import issues
 from silverhand_backend.issues import GitHubError, file_proposal
 
 EPOCH = {"table": "orders", "where": [{"column": "order_ts", "op": "eq", "value": "1970-01-01T00:00:00"}]}
+W0 = pd.Timestamp("2026-11-18T03:00:00").value / 1e6  # WINDOW, as ms
+W1 = W0 + 3_600_000
 WINDOW = {"table": "orders", "time": {"column": "order_ts", "start": "2026-11-18T03:00:00", "end": "2026-11-18T04:00:00"}}
+
+
+@pytest.fixture(autouse=True)
+def _fresh_listing() -> None:
+    """Every test starts with nothing remembered from GitHub."""
+    issues._cache.clear()
+    issues._recent.clear()
 
 
 class FakeGitHub:
@@ -247,3 +256,157 @@ def test_the_issue_says_where_it_sits() -> None:
     meta = json.loads(m.group(1))
     assert meta["rule_id"] == f.rule_id == "orders-7" and meta["table"] == "orders" and meta["scope"] == "one-off"
     assert meta["predicate"]["where"][0]["value"] == "a--b"
+
+
+# ------------------------------------------------------------------------------------- what became of them
+def _issue(n: int, state: str = "open", reason: str | None = None, body: str = "", labels: tuple[str, ...] = ()) -> dict:
+    return {"number": n, "title": f"issue {n}", "html_url": f"https://github.com/someone/rules/issues/{n}", "state": state,
+            "state_reason": reason, "created_at": "2026-12-01T00:00:00Z", "closed_at": None, "body": body,
+            "labels": [{"name": x} for x in ("anomaly", "dataset:warehouse", *labels)]}
+
+
+def _pull(n: int, rule: str, state: str = "open", merged: bool = False, prefix: str = "rule/") -> dict:
+    return {"number": n, "html_url": f"https://github.com/someone/rules/pull/{n}", "state": state, "draft": state == "open",
+            "merged_at": "2026-12-02T00:00:00Z" if merged else None, "head": {"ref": prefix + rule}}
+
+
+def _body(rule_id: str | None, predicate: dict, columns: list[str] | None = None) -> str:
+    return issues.issue_body(description="d", dataset="warehouse", table="orders", columns=columns or [], predicate=predicate,
+                             scope=issues.default_scope(predicate), snapshot={}, page_url=None, settings=issues.Settings(),
+                             rule=None if rule_id is None else {"id": rule_id, "dataset": "warehouse", "table": "orders"})
+
+
+class ListingGitHub(FakeGitHub):
+    def __init__(self, issue_list: list[dict], pull_list: list[dict], **kw: Any):
+        super().__init__(**kw)
+        self.issue_list, self.pull_list = issue_list, pull_list
+
+    def request(self, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
+        if method == "GET" and (path.startswith("/issues?state=all") or path.startswith("/pulls?state=all")):
+            self.calls.append((method, path, body))
+            items = self.issue_list if path.startswith("/issues") else self.pull_list
+            page = int(path.rsplit("page=", 1)[1])
+            return items[(page - 1) * 100 : page * 100]
+        return super().request(method, path, body)
+
+
+def test_status_of() -> None:
+    assert issues.status_of(_issue(1), None) == "proposed"
+    assert issues.status_of(_issue(1), _pull(2, "x")) == "in-review"
+    assert issues.status_of(_issue(1), _pull(2, "x", state="closed")) == "proposed"  # its pull request was turned down
+    assert issues.status_of(_issue(1, "closed", "completed"), _pull(2, "x", "closed", merged=True)) == "deployed"
+    assert issues.status_of(_issue(1), _pull(2, "x", "closed", merged=True)) == "deployed"  # merged, issue left open
+    assert issues.status_of(_issue(1, "closed", "not_planned"), None) == "dismissed"
+    assert issues.status_of(_issue(1, "closed", "completed"), None) == "closed"
+
+
+def test_meta_of_reads_old_and_new_issues() -> None:
+    s = issues.Settings()
+    new = issues.meta_of(_body("orders-3", WINDOW, ["order_ts"]), [], s)
+    assert (new["table"], new["rule_id"], new["columns"], new["scope"]) == ("orders", "orders-3", ["order_ts"], "one-off")
+    assert new["predicate"] == WINDOW
+    # issue 1 of the test repo was filed before the hidden comment: its YAML block, Columns row and labels
+    old = ("text\n\n| | |\n|---|---|\n| Columns | `order_ts` |\n\n```yaml\nschema: silverhand.rule/v1\nid: orders-1\ntable: orders\n"
+           "predicate:\n  time:\n    column: order_ts\n    start: '1970-01-01T00:00:00'\n    end: '1970-01-02T00:00:00'\n```\n")
+    m = issues.meta_of(old, ["anomaly", "dataset:warehouse", "table:orders", "standing"], s)
+    assert (m["table"], m["rule_id"], m["columns"], m["scope"]) == ("orders", "orders-1", ["order_ts"], "standing")
+    assert m["predicate"]["time"]["start"] == "1970-01-01T00:00:00"
+    bare = issues.meta_of("no block", ["sh:anomaly", "sh:table:customers"], issues.Settings(label_prefix="sh:"))
+    assert bare["table"] == "customers" and bare["predicate"] == {}
+
+
+def test_window() -> None:
+    day = 86_400_000
+    assert issues.window(WINDOW, "order_ts") == (W0, W1)
+    assert issues.window(EPOCH, "order_ts") == (0.0, 1000.0)  # a placeholder date: its second
+    assert issues.window(EPOCH, "other") == (None, None)
+    assert issues.window({"time": {"column": "x", "start": "1970-01-02", "end": None}}, "x") == (day, None)
+    assert issues.window({}, "x") == (None, None)
+
+
+def test_proposals_listing() -> None:
+    issues._cache.clear()
+    gh = ListingGitHub(
+        [_issue(5, body=_body("orders-5", WINDOW)), _issue(4, "closed", "not_planned", body=_body(None, EPOCH)),
+         _issue(3, "closed", "completed", body=_body("orders-3", EPOCH)), _issue(2, body=_body(None, WINDOW)),
+         {**_issue(9), "pull_request": {}}],
+        [_pull(6, "orders-5"), _pull(7, "orders-3", "closed", merged=True), _pull(8, "orders-3", "closed"),
+         _pull(1, "orders-5", prefix="feature/")],
+    )
+    ps = issues.proposals(gh, "warehouse")
+    assert [(p["number"], p["status"]) for p in ps] == [(5, "in-review"), (4, "dismissed"), (3, "closed"), (2, "proposed")]
+    # orders-3: its newest pull request (8, closed unmerged) counts, not the merged 7
+    assert ps[2]["pull"]["number"] == 8 and ps[0]["pull"] == {"number": 6, "url": "https://github.com/someone/rules/pull/6",
+                                                               "state": "open", "draft": True, "merged": False}
+    n = len(gh.calls)
+    assert issues.proposals(gh, "warehouse") is ps and len(gh.calls) == n  # reused for TTL seconds
+    issues.proposals(gh, "warehouse", fresh=True)
+    assert len(gh.calls) == n + 2
+    assert issues.known_statuses(gh.repo, "warehouse", gh.settings) == {5: "in-review", 4: "dismissed", 3: "closed", 2: "proposed"}
+    issues.forget(gh)
+    assert issues.known_statuses(gh.repo, "warehouse", gh.settings) == {}
+
+
+def test_proposals_pages_through() -> None:
+    issues._cache.clear()
+    gh = ListingGitHub([_issue(n, body=_body(None, WINDOW)) for n in range(250, 0, -1)], [])
+    assert len(issues.proposals(gh, "warehouse")) == 250
+    assert [p for m, p, _ in gh.calls if p.startswith("/issues")][-1].endswith("page=3")
+
+
+def test_proposals_api_and_the_reference(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+
+    from silverhand_backend import main
+
+    client = TestClient(main.app)
+    monkeypatch.setattr(issues, "client", lambda: None)
+    assert client.get("/api/proposals").json() == {"repo": None, "proposals": []}
+
+    issues._cache.clear()
+    gh = ListingGitHub([_issue(4, "closed", "not_planned", body=_body(None, EPOCH)), _issue(2, body=_body(None, WINDOW))], [])
+    monkeypatch.setattr(issues, "client", lambda: gh)
+    ps = client.get("/api/proposals").json()["proposals"]
+    assert [(p["number"], p["status"], p["start"], p["end"]) for p in ps] == [
+        (4, "dismissed", 0.0, 1000.0), (2, "proposed", W0, W1)]
+
+    # a recorded anomaly filed as issue 4, now judged ordinary: its rows are part of the reference again
+    c = main.control()
+    pred = {"table": "orders", "time": {"column": "order_ts", "start": "2026-11-01T00:00:00", "end": "2026-11-02T00:00:00"}}
+    a = c.create_anomaly(table_name="orders", columns=[], predicate=pred, title="t",
+                         stats_snapshot={"github": {"repo": gh.repo, "issue_number": 4}})
+    other = {"table": "orders"}
+    assert pred not in main._known(other)
+    issues._cache.clear()  # nothing known from GitHub: it stays out of the reference, as any recorded anomaly
+    assert pred in main._known(other)
+    c.delete_anomaly(a["anomaly_id"])
+
+    gh.fail["GET /labels?per_page=100"] = GitHubError(500, "x")  # not used by the listing
+    issues._cache.clear()
+    broken = ListingGitHub([], [])
+    broken.request = lambda *a, **k: (_ for _ in ()).throw(GitHubError(401, "Bad credentials"))  # type: ignore[method-assign]
+    monkeypatch.setattr(issues, "client", lambda: broken)
+    r = client.get("/api/proposals").json()
+    assert r["proposals"] == [] and "Bad credentials" in r["error"]
+
+
+def test_a_new_issue_is_listed_before_github_lists_it() -> None:
+    issues._cache.clear()
+    issues._recent.clear()
+    gh = ListingGitHub([_issue(2, body=_body(None, WINDOW))], [])
+    issues.proposals(gh, "warehouse")
+    gh.issue_list = gh.issue_list  # GitHub's listing has not caught up with issue 7 yet
+    issues.forget(gh, "warehouse", 7)
+    real = gh.request
+
+    def with_seven(method: str, path: str, body: dict[str, Any] | None = None) -> Any:
+        if (method, path) == ("GET", "/issues/7"):
+            gh.calls.append((method, path, body))
+            return _issue(7, body=_body(None, EPOCH))
+        return real(method, path, body)
+
+    gh.request = with_seven  # type: ignore[method-assign]
+    assert [p["number"] for p in issues.proposals(gh, "warehouse")] == [7, 2]
+    gh.issue_list = [_issue(7, body=_body(None, EPOCH)), *gh.issue_list]  # now it has
+    assert [p["number"] for p in issues.proposals(gh, "warehouse", fresh=True)] == [7, 2]
+    assert gh.calls.count(("GET", "/issues/7", None)) == 1 and issues._recent[(gh.repo, "warehouse")] == set()

@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { api, type Anomaly, type Filed, type OpenIssue, type Predicate, type TableInfo } from "../api";
 import { fmtNum } from "../format";
 import { KIND_HELP, KINDS } from "./kinds";
+import { PROPOSALS_CHANGED } from "./proposals";
 
 export interface Proposal {
   table: string;
@@ -88,8 +89,10 @@ export function ProposeDialog({ p, table, onDone, onCancel }: { p: Proposal; tab
         scope,
         page_url: window.location.href,
       });
-      if (a.github) setFiled({ a, github: a.github });
-      else onDone(a);
+      if (a.github) {
+        window.dispatchEvent(new Event(PROPOSALS_CHANGED)); // the pages' marks
+        setFiled({ a, github: a.github });
+      } else onDone(a);
     } catch (e) {
       setErr(String((e as Error).message ?? e));
     } finally {
