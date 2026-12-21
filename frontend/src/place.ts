@@ -8,16 +8,13 @@
 //
 // What is remembered lives in memory only: the URL alone opens a page, and switching the dataset reloads the app.
 
-import type { Anomaly, Finding } from "./api";
 import {
   countsHash,
   dayOf,
   dayWin,
-  fitsLoom,
   hourOf,
   hourWin,
   loomHash,
-  parseRange,
   parseSeg,
   parseWin,
   sameWin,
@@ -26,10 +23,9 @@ import {
   type ViewPage,
   type Win,
 } from "./links";
-import { parseGroupKey } from "./manage/groups";
 import { EARLIER, parseRef, type Ref } from "./shared/reference";
 
-export type Route = ViewPage | "manage";
+export type Route = ViewPage;
 
 export interface Place {
   table: string | null;
@@ -53,8 +49,6 @@ export interface PlaceContext {
   tz: string;
   /** the days the data covers, YYYY-MM-DD in `tz`: other days are suspicious dates, which only Daily Counts shows */
   span: [string, string] | null;
-  findings: Finding[];
-  anomalies: Anomaly[];
 }
 
 /** What each page shows, and so sets from its URL; the rest it carries along. */
@@ -62,36 +56,13 @@ const SHOWS: Record<Route, (keyof Place)[]> = {
   counts: ["table", "day", "win", "seg", "split", "against"],
   loom: ["table", "day", "hour", "win", "seg", "split", "against"],
   shapes: ["table", "day", "column", "win", "seg", "against"],
-  manage: ["table", "day", "hour", "column", "win", "seg"],
 };
 
 const isDay = (d: string | null, ctx: PlaceContext): d is string =>
   !!d && /^\d{4}-\d{2}-\d{2}$/.test(d) && !!ctx.span && d >= ctx.span[0] && d <= ctx.span[1];
 
-/** A time on the Anomalies page (a finding's, a group's or an anomaly's start) as a place. */
-function at(table: string, ms: number, ctx: PlaceContext, rest: Partial<Place> = {}, end?: number): Partial<Place> {
-  return { table, day: dayOf(ms, ctx.tz), hour: hourOf(ms, ctx.tz), win: end != null && end > ms ? [ms, end] : null, ...rest };
-}
-
-/** The place a URL shows; null where it shows none (the Anomalies list with nothing selected). */
-function read(route: Route, params: URLSearchParams, ctx: PlaceContext): Partial<Place> | null {
-  const finding = params.get("finding");
-  if (route === "manage") {
-    if (finding) {
-      const f = ctx.findings.find((x) => x.id === finding);
-      const r = f ?? parseRange(params);
-      // its hour only where Weekday Patterns shows the finding: elsewhere it would select an hour for no reason
-      return r ? at(r.table, r.start, ctx, { column: f?.column ?? null, ...(f && !fitsLoom(f) ? { hour: null } : {}) }, r.end) : null;
-    }
-    const g = params.get("group") ? parseGroupKey(params.get("group")!) : null;
-    if (g) return at(g.table, g.start, ctx, {}, g.end);
-    const a = ctx.anomalies.find((x) => x.anomaly_id === params.get("anomaly"));
-    if (!a) return null;
-    const start = a.predicate.time?.start ? Date.parse(`${a.predicate.time.start}Z`) : NaN;
-    const column = a.predicate.value?.column ?? a.columns[0] ?? null;
-    const end = a.predicate.time?.end ? Date.parse(`${a.predicate.time.end}Z`) : NaN;
-    return Number.isFinite(start) ? at(a.table_name, start, ctx, { column }, Number.isFinite(end) ? end : undefined) : { table: a.table_name, column };
-  }
+/** The place a URL shows. */
+function read(route: Route, params: URLSearchParams, ctx: PlaceContext): Partial<Place> {
   const raw = params.get("day");
   const h = params.get("hour");
   // a suspicious date or "No date" (Daily Counts only) keeps the table, not the day
@@ -121,7 +92,6 @@ function hourIn(win: Win | null, ctx: PlaceContext): number | null {
 /** The place after a page's URL: what it shows replaces what was remembered, the rest stays while it still applies. */
 export function remember(mem: Place, route: Route, params: URLSearchParams, ctx: PlaceContext): Place {
   const cur = read(route, params, ctx);
-  if (!cur) return mem;
   const shows = SHOWS[route];
   const out: Place = { ...mem };
   for (const k of shows) (out[k] as Place[typeof k]) = cur[k] ?? null;

@@ -18,7 +18,6 @@ dependencies = [
 
 [project.scripts]
 silverhand-api = "silverhand_backend.main:run"
-silverhand-eval = "silverhand_backend.evaluate:main"
 
 [build-system]
 requires = ["hatchling"]

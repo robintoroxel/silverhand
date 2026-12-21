@@ -1,7 +1,6 @@
 """Value shapes: every value reduced to its shape, `A` for capitals, `a` for lower case, `9` for digits.
 
-Shared by the Value Shapes page (shapes per period, per column) and the scan's `shape` test (values in an
-unusual shape, per bin). No semantics: every rule is learned from the column itself.
+For the Value Shapes page (shapes per period, per column). No semantics: every rule is learned from the column itself.
 
 - Digits: a column whose values have a fixed layout (codes, counts, ages: the three most common exact
   shapes cover 99 % of its values) keeps the exact digit count, so `9999` stands out among `9` and `99`.
@@ -72,7 +71,7 @@ _RUNS = re.compile("9+")
 
 def hourly(store: Store, t: TableInfo, c: ColumnInfo) -> pd.DataFrame:
     """Exact shapes per UTC hour: h (naive UTC), s, n, ex (one example value). The one pass over the column's
-    values that the page and the scan share; cached per data generation."""
+    values; cached per data generation."""
     key = (store.generation, t.name, c.name)
     df = _HOURLY.get(key)
     if df is None:

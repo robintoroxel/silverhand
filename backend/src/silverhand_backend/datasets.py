@@ -1,10 +1,9 @@
-"""Datasets: one directory each, with its own silver tables, ground truth, control schema and scan results.
+"""Datasets: one directory each, with its own silver tables, ground truth, and control schema.
 
     data/<name>/raw, silver, clean      the tables
     data/<name>/meta.json, truth.json   column roles and time zone; planted anomalies
     data/<name>/dataset.json            title, description, size, what dominates (for the picker)
     data/<name>/control.sqlite          recorded anomalies and countermeasures
-    data/<name>/scan.json               scan findings, dismissals, attachments
     data/<name>/cache/                  saved page results (pages.py)
 
 A request names its dataset in the X-Silverhand-Dataset header (or ?ds=); without one it gets the default:
@@ -36,7 +35,6 @@ from typing import Any, Callable
 
 from silverhand import Control
 
-from . import scan as scan_mod
 from .pages import PageCache, code_version
 from .store import Store, signature
 
@@ -60,7 +58,6 @@ class Dataset:
     control_path: Path
     _store: Store | None = None
     _control: Control | None = None
-    _scan: scan_mod.Scan | None = None
     before_load: Callable[[Dataset], None] | None = None  # makes room among the loaded datasets
     lock: threading.Lock = field(default_factory=threading.Lock)
     load_lock: threading.Lock = field(default_factory=threading.Lock)  # held while the tables load, which can take long
@@ -126,15 +123,8 @@ class Dataset:
                 self._control = Control(self.control_path)
             return self._control
 
-    @property
-    def scan(self) -> scan_mod.Scan:
-        with self.lock:
-            if self._scan is None:
-                self._scan = scan_mod.Scan(self.dir / "scan.json")
-            return self._scan
-
     def unload(self) -> None:
-        """Drop the DuckDB copy of the tables (a running scan keeps its own reference until it ends)."""
+        """Drop the DuckDB copy of the tables."""
         with self.load_lock:
             self._store = None
 

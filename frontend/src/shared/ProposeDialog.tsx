@@ -1,11 +1,8 @@
 // "Propose an anomaly": record a predicate (a table, a time window, optionally columns), what was seen, and
-// an optional countermeasure. Opened from a day on Daily Counts or Value Shapes, or from a finding or a group
-// on the Anomalies page. Findings ticked below are attached to the new anomaly.
+// an optional countermeasure. Opened from Daily Counts, Weekday Patterns or Value Shapes.
 
-import { brief } from "../format";
 import { useState } from "react";
-import { api, type Anomaly, type Finding, type Predicate, type TableInfo } from "../api";
-import { fmtSeverity } from "./findings";
+import { api, type Anomaly, type Predicate, type TableInfo } from "../api";
 import { KIND_HELP, KINDS } from "./kinds";
 
 export interface Proposal {
@@ -16,8 +13,6 @@ export interface Proposal {
   columns: string[];
   /** where it was proposed from, kept with the record */
   snapshot: Record<string, unknown>;
-  /** findings offered for attaching; ticked by default */
-  findings?: Finding[];
 }
 
 function templateFor(kind: string, table: TableInfo, columns: string[]): Record<string, unknown> {
@@ -42,13 +37,12 @@ function templateFor(kind: string, table: TableInfo, columns: string[]): Record<
   }
 }
 
-export function ProposeDialog({ p, table, onDone, onCancel }: { p: Proposal; table: TableInfo; onDone: (a: Anomaly, attached: string[]) => void; onCancel: () => void }) {
+export function ProposeDialog({ p, table, onDone, onCancel }: { p: Proposal; table: TableInfo; onDone: (a: Anomaly) => void; onCancel: () => void }) {
   const [title, setTitle] = useState(p.title);
   const [description, setDescription] = useState(p.description ?? "");
   const [columns, setColumns] = useState(p.columns.join(", "));
   const [kind, setKind] = useState<string>("none");
   const [params, setParams] = useState("{}");
-  const [attach, setAttach] = useState<Set<string>>(() => new Set((p.findings ?? []).map((f) => f.id)));
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const cols = () => columns.split(",").map((c) => c.trim()).filter(Boolean);
@@ -77,7 +71,7 @@ export function ProposeDialog({ p, table, onDone, onCancel }: { p: Proposal; tab
         stats_snapshot: p.snapshot,
         countermeasure: kind === "none" ? null : { kind, params: prm },
       });
-      onDone(a, [...attach]);
+      onDone(a);
     } catch (e) {
       setErr(String((e as Error).message ?? e));
     } finally {
@@ -117,28 +111,6 @@ export function ProposeDialog({ p, table, onDone, onCancel }: { p: Proposal; tab
               Params (JSON)
               <textarea className="mono" rows={6} value={params} onChange={(e) => setParams(e.target.value)} />
             </label>
-          ) : null}
-          {p.findings?.length ? (
-            <fieldset className="attach">
-              <legend>Attach findings</legend>
-              {p.findings.map((f) => (
-                <label key={f.id} className="check">
-                  <input
-                    type="checkbox"
-                    checked={attach.has(f.id)}
-                    onChange={(e) => {
-                      const s = new Set(attach);
-                      if (e.target.checked) s.add(f.id);
-                      else s.delete(f.id);
-                      setAttach(s);
-                    }}
-                  />
-                  <span>
-                    {f.test_label} {fmtSeverity(f.severity)} · {brief(f.text)}
-                  </span>
-                </label>
-              ))}
-            </fieldset>
           ) : null}
           <div className="muted small mono">applies to: {JSON.stringify(p.predicate)}</div>
         </div>

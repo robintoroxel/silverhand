@@ -149,10 +149,9 @@ interface Props {
   table: string | null;
   column: string | null;
   day: string | null;
-  onCreated: () => void;
 }
 
-export function ValueShapes({ catalog, table, column, day, onCreated, win, seg, split, against, span, onSpan }: Props & SharedProps) {
+export function ValueShapes({ catalog, table, column, day, win, seg, split, against, span, onSpan }: Props & SharedProps) {
   const [prof0, setProf] = useState<ShapeProfile | null>(null);
   // the selected table kept to a segment: its rivers drawn from its rows only
   const splits = useSplits(table);
@@ -969,10 +968,7 @@ export function ValueShapes({ catalog, table, column, day, onCreated, win, seg, 
             p={proposal}
             table={catalog.tables.find((t) => t.name === proposal.table)!}
             onCancel={() => setProposal(null)}
-            onDone={async () => {
-              setProposal(null);
-              onCreated();
-            }}
+            onDone={() => setProposal(null)}
           />
         ) : null}
       </div>

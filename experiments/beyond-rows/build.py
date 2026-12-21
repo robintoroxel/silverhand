@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 
 from silverhand_backend import shapes as shapes_mod
-from silverhand_backend.scan import MIN_HISTORY, WEEKS
+from silverhand_backend.loom import MIN_HISTORY, WEEKS
 from silverhand_backend.store import q
 
 HERE = Path(__file__).resolve().parent

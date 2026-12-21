@@ -1,4 +1,4 @@
-"""Value shapes: the learned rules, the scan's format-shape test, and the Value Shapes / Daily Counts endpoints."""
+"""Value shapes: the learned rules and the Value Shapes / Daily Counts endpoints."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from silverhand_backend import counts, scan, shapes
+from silverhand_backend import counts, shapes
 from silverhand_backend.store import Store
 
 TZ = "Europe/Berlin"
@@ -47,13 +47,6 @@ def test_profile_grain_and_shapes(store: Store) -> None:
     rare = [s for s in col["shapes"] if not s["usual"]]
     assert rare and all(s["cells"] for s in rare)
     assert all(sum(n for _, n, _ in s["cells"]) == s["count"] for s in col["shapes"])
-
-
-def test_scan_finds_format_shapes(store: Store) -> None:
-    ts = scan.TableScan(store, store.table("customers"), TZ)
-    fs = scan.findings_from(ts, ts.shape(store.table("customers").col("country")))
-    assert fs, "the free-text countries are a burst of unusual shapes"
-    assert fs[0]["test"] == "shape" and "unusual shape" in fs[0]["text"]
 
 
 def test_placeholders_in_the_synthetic_data(store: Store) -> None:
