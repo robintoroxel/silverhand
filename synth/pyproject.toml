@@ -1,6 +1,6 @@
 [project]
 name = "silverhand-synth"
-version = "0.7.1"
+version = "0.7.2"
 description = "Seeded synthetic silver data with planted anomalies and a ground-truth file."
 requires-python = ">=3.12"
 dependencies = ["silverhand", "pandas>=2.2", "numpy>=1.26", "pyarrow>=15", "scipy>=1.11"]

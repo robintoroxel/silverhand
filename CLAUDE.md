@@ -35,3 +35,27 @@ PORT=<free port> uv run silverhand-api        # serves this worktree's frontend/
 - `npm run dev` proxies `/api` to port 8000 (`frontend/vite.config.ts`), which is probably not your server. If you need it, point the proxy at your port, pass `-- --port <free port>`, and do not commit the proxy change.
 
 **End: shut the server down once the PR is open.** Stop your app server, and the Vite server if you started one, by its task or process id, not with `pkill` by name. Check with `ss -ltn` that the port is free. If you need the app again for review fixes, start it again and stop it when they are pushed.
+
+## A version and a release for every PR
+
+**In the PR: bump the version.** A new feature or a removal raises the minor version (0.7.1 → 0.8.0). A fix, a refinement or a docs change raises the patch (0.7.1 → 0.7.2). Change it everywhere it appears, and check with `grep -rn --exclude-dir=node_modules '<old version>' .` that none is left:
+
+- the four `pyproject.toml` files (root, `backend`, `synth`, `lib/silverhand`), then `uv lock`
+- `frontend/package.json` and `frontend/package-lock.json` (`npm install` updates the lock)
+- `version=` in `backend/src/silverhand_backend/main.py` and `VERSION` in `frontend/src/App.tsx`
+- the first line of `README.md`: the new number, plus a sentence on what this version changes if it is a minor one
+
+Put the version in the PR title or the body. If `main` gets a version of its own while your PR is open, rebase and take the next number up.
+
+**After the merge: tag and release it.** Tag the merge commit, push the tag by its full ref (a branch named like a version would otherwise clash), and create a release that lists the PR:
+
+```bash
+git fetch origin
+git tag -a v<version> <merge commit> -m "Silver Hand <version>: <summary>"
+git push origin refs/tags/v<version>:refs/tags/v<version>
+gh release create v<version> --verify-tag --title "Silver Hand <version>" --notes "<summary>
+
+- <PR title> (#<number>)"
+```
+
+If you are not around when it merges, the next session to open a PR tags and releases any merged PR that has no tag yet. Do not name branches like versions (`v0.2.1`).

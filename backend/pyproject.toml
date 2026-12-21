@@ -1,6 +1,6 @@
 [project]
 name = "silverhand-backend"
-version = "0.7.1"
+version = "0.7.2"
 description = "Silver Hand API: catalog, LOD tiles, contrast, PCA, anomaly management."
 requires-python = ">=3.12"
 dependencies = [

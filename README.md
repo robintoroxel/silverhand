@@ -1,6 +1,6 @@
 # Silver Hand
 
-Version 0.7.1. There is no stable version yet: expect breaking changes. 0.7 turns proposals into GitHub issues and countermeasures into rule files, and marks on the diagrams what became of them. 0.6 brings "split by" and one "usual is" reference to every diagram page, and removes the Anomalies page and the generic statistical tests. What each version changed, with its pull requests, is in the [releases](https://github.com/robintoroxel/silverhand/releases).
+Version 0.7.2. There is no stable version yet: expect breaking changes. 0.7 turns proposals into GitHub issues and countermeasures into rule files, and marks on the diagrams what became of them. 0.6 brings "split by" and one "usual is" reference to every diagram page, and removes the Anomalies page and the generic statistical tests. What each version changed, with its pull requests, is in the [releases](https://github.com/robintoroxel/silverhand/releases).
 
 Anomaly management, integrated into the ETL silver layer. See [docs/plan.md](docs/plan.md).
 
