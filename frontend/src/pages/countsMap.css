@@ -59,8 +59,7 @@
   letter-spacing: -0.02em;
   margin: 0;
 }
-.map-head button,
-.map-bar button {
+.map-head button {
   font: 600 13px "Red Hat Text", system-ui, sans-serif;
   color: var(--text);
   background: rgba(255, 255, 255, 0.08);
@@ -69,8 +68,7 @@
   padding: 7px 10px;
   cursor: pointer;
 }
-.map-head button:hover,
-.map-bar button:hover {
+.map-head button:hover {
   background: rgba(255, 255, 255, 0.16);
 }
 .map-lab {
@@ -103,24 +101,23 @@
   font-size: 13px;
   cursor: pointer;
 }
-.map-bar {
-  display: flex;
-  gap: 6px;
+.map-ctl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 5px 12px;
+  margin: 0;
+  font-size: 12px;
 }
-.map-bar button {
-  flex: 1;
-  padding: 8px 6px;
-}
-.map-about summary {
-  cursor: pointer;
-  font-size: 13px;
+.map-ctl dt {
   color: var(--text);
-  margin-bottom: 8px;
+  white-space: nowrap;
 }
-.map-about[open] {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+.map-ctl dd {
+  margin: 0;
+  color: var(--muted);
+}
+.map-ctl kbd + kbd {
+  margin-left: 2px;
 }
 .map-panel .side-sel {
   border-top-color: rgba(255, 255, 255, 0.12);
@@ -236,6 +233,29 @@
 }
 
 /* how many times usual makes a spike */
+.map-head-actions {
+  display: flex;
+  gap: 6px;
+}
+.map-head .map-gear {
+  position: relative;
+  font-size: 15px;
+  line-height: 1;
+}
+.map-gear.changed::after {
+  /* a setting is off its default */
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.modal.map-settings {
+  width: min(380px, 94vw);
+}
 .usual {
   display: flex;
   flex-direction: column;
@@ -282,4 +302,22 @@
 }
 .usual-row button:not(:disabled):hover {
   background: rgba(255, 255, 255, 0.1);
+}
+
+.view-bar .zoom-out {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 9px;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 6px;
+}
+.view-bar .zoom-out:not(:disabled):hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+.view-bar .zoom-out:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
