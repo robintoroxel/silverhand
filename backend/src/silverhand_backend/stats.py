@@ -122,12 +122,12 @@ def _ref_head(r: dists.Reference) -> dict[str, Any]:
 
 
 def contrast(store: Store, pred: dict[str, Any], pivot: str | None = None, ref: str = "auto",
-             exclude: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+             exclude: list[dict[str, Any]] | None = None, ref_win: tuple[float, float] | None = None) -> dict[str, Any]:
     t = store.table(pred["table"])
     cols = [c for c in t.columns if c.role != "x" and c.kind in ("numeric", "categorical", "boolean")]
     names = [c.name for c in cols if c.role == "value"]
     cond = to_sql(pred)
-    r = dists.reference(t, pred, ref, exclude)
+    r = dists.reference(t, pred, ref, exclude, ref_win)
     ref_cond = r.cond
     sel_list = ", ".join(q(n) for n in names) + ", _x"
     cur = store.cursor()

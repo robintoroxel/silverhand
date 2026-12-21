@@ -217,8 +217,9 @@ def _extremes(store: Store, t: TableInfo, c: ColumnInfo, rule: Rule, r: values.R
     return df[(df["i"] >= 0) & df["s"].isin(rule.usual)]
 
 
-def profile(store: Store, tz: str) -> dict[str, Any]:
-    """Every column of every table on one period grid: its shapes (text, numbers, booleans), and what else fits its type."""
+def profile(store: Store, tz: str, only: list[TableInfo] | None = None) -> dict[str, Any]:
+    """Every column of every table on one period grid: its shapes (text, numbers, booleans), and what else fits its type.
+    With `only`, just those tables (a segment of a table, say), on the same grid."""
     if not store.tables:
         return {"grain": "day", "tz": tz, "starts": [], "ends": [], "labels": [], "columns": []}
     grain = page_grain(store)
@@ -227,8 +228,8 @@ def profile(store: Store, tz: str) -> dict[str, Any]:
     starts, ends = _ms(loc, tz), _ms(loc + step, tz)
     g = values.Grid(f"date_trunc('{grain}', timezone('{tz}', to_timestamp(_x / 1000)))", loc)
     out = []
-    for name in sorted(store.tables, key=lambda n: store.tables[n].order):
-        t = store.table(name)
+    for t in only if only is not None else sorted(store.tables.values(), key=lambda t: t.order):
+        name = t.name
         tot = store.df(f"SELECT {g.sql} b, count(*) n FROM {q(name)} GROUP BY 1")
         rows = [0] * len(loc)
         for i, n in zip(g.index(tot["b"]), tot["n"]):

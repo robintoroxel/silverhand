@@ -2134,3 +2134,68 @@ td.seg-pick {
 td.seg-pick:hover {
   color: var(--blue);
 }
+
+/* Split by / only: a table's segments on the diagram pages */
+.seg-control {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 8px 0;
+}
+.seg-control label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.seg-control select {
+  max-width: 220px;
+}
+
+/* Usual is …: what every page compares with */
+.ref-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 6px 0;
+}
+.ref-picker label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ref-picker .link-button {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--accent, #5aa2f0);
+  text-decoration: underline;
+  cursor: pointer;
+  font-size: inherit;
+}
+
+/* What changes the main view, under the page tabs: the page's own switches, the table's segments and the reference */
+.view-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 22px;
+  padding: 6px 14px;
+  background: #121418;
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+}
+.view-bar label {
+  font-size: 11px;
+}
+.view-bar .seg-control,
+.view-bar .ref-picker {
+  margin: 0;
+}
+.view-ctl {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}

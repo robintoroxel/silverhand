@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 from .scan import HOURLY_MIN, HOUR_MS, MIN_HISTORY, WEEKS, _baseline
-from .store import Store, q
+from .store import Store, TableInfo, q
 
 HOUR_MAX_WEEKS = 106  # about two years of hours: ~18k cells per table
 
@@ -25,7 +25,8 @@ def _local(ms: float, tz: str) -> pd.Timestamp:
     return pd.Timestamp(ms, unit="ms", tz="UTC").tz_convert(tz).tz_localize(None)
 
 
-def loom(store: Store, tz: str) -> dict[str, Any]:
+def loom(store: Store, tz: str, only: list[TableInfo] | None = None) -> dict[str, Any]:
+    """Every table on the grid; with `only`, just those (segments of a table, say), on the same grid."""
     tables = sorted(store.tables.values(), key=lambda t: t.order)
     if not tables:
         return {"tz": tz, "grain": "hour", "slots": 24, "monday": None, "weeks": 0, "lo": 0, "hi": -1, "tables": []}
@@ -38,7 +39,7 @@ def loom(store: Store, tz: str) -> dict[str, Any]:
     n_cells = weeks * 7 * slots
     s_lo, s_hi = int((lo.floor(step) - monday) / step), int((hi.floor(step) - monday) / step)
     out = []
-    for t in tables:
+    for t in only if only is not None else tables:
         df = store.df(f"SELECT date_trunc('{grain}', timezone('{tz}', to_timestamp(_x / 1000))) b, count(*) n FROM {q(t.name)} GROUP BY 1")
         n = np.zeros(n_cells)
         ix = ((pd.DatetimeIndex(df["b"]) - monday) / step).to_numpy().astype(int)

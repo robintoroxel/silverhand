@@ -27,6 +27,7 @@ from . import stats
 from . import loom as loom_mod
 from . import shapes as shapes_mod
 from . import datasets as datasets_mod
+from . import segments as segments_mod
 from .datasets import Dataset, Registry
 from .counts import count_cells, fine_cells, grain_cells, holds_until, plan as counts_plan
 from .pages import dumps
@@ -263,10 +264,39 @@ def reporting_tz() -> str:
     return dataset().reporting_tz()
 
 
+def _segment(table: str, where: str) -> Any:
+    """The table, or with `where` (predicate clauses as JSON) its segment: a view of the rows that match."""
+    t = _table(table)
+    return segments_mod.view(store(), t, _where(where, t))
+
+
+def _cached(key: tuple, make: Callable[[], Any]) -> Response:
+    """A result computed on request (a segment's, which no page loads first), kept in memory per generation."""
+    data = cache.get(key)
+    if data is None:
+        try:
+            data = dumps(make())
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        cache.put(key, data)
+    return _json(data)
+
+
+@app.get("/api/segments/{table}")
+def segments(table: str) -> dict[str, Any]:
+    """The columns a table can be split by (2 to 100 distinct values, not its time or key), with their top values."""
+    return {"table": table, "columns": segments_mod.splits(store(), _table(table))}
+
+
 @app.get("/api/counts/{table}")
-def counts(table: str, grain: str = Query("day", pattern="^(day|hour)$")) -> Response:
-    """Row and non-null counts on a fixed day/hour grid with baseline, multiple, spikes and gaps."""
-    return _or_404(table, lambda: _counts(dataset(), table, grain))
+def counts(table: str, grain: str = Query("day", pattern="^(day|hour)$"), where: str = "") -> Response:
+    """Row and non-null counts on a fixed day/hour grid with baseline, multiple, spikes and gaps. `where`: only the
+    rows of a segment (predicate clauses as JSON), on the table's own grid."""
+    if not where:
+        return _or_404(table, lambda: _counts(dataset(), table, grain))
+    t = _segment(table, where)
+    tz = reporting_tz()
+    return _cached(("cs", store().generation, t.name, grain, tz), lambda: {**count_cells(store(), t, grain, tz), "table": table})
 
 
 @app.get("/api/calendar")
@@ -276,9 +306,10 @@ def calendar() -> Response:
 
 
 @app.get("/api/counts/{table}/fine")
-def counts_fine(table: str, day: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$"), step: int = 60) -> Response:
+def counts_fine(table: str, day: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$"), step: int = 60, where: str = "") -> Response:
     """Rows per `step`-minute cell of one local day against the same weekday in the weeks around it."""
-    t = _table(table)
+    t = _segment(table, where)
+    table = t.name
     tz = reporting_tz()
     key = ("cf", store().generation, table, day, step, tz)
     data = cache.get(key)
@@ -292,9 +323,13 @@ def counts_fine(table: str, day: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$"
 
 
 @app.get("/api/counts/{table}/grain")
-def counts_grain(table: str, step: int = 60) -> Response:
+def counts_grain(table: str, step: int = 60, where: str = "") -> Response:
     """Rows per `step`-minute cell of every day of the table's span, in one go (no baseline)."""
-    return _or_404(table, lambda: _grain(dataset(), table, step))
+    if not where:
+        return _or_404(table, lambda: _grain(dataset(), table, step))
+    t = _segment(table, where)
+    tz = reporting_tz()
+    return _cached(("gs", store().generation, t.name, step, tz), lambda: {**grain_cells(store(), t, tz, step), "table": table})
 
 
 @app.get("/api/shapes")
@@ -309,11 +344,42 @@ def loom() -> Response:
     return _json(_loom(dataset()))
 
 
+@app.get("/api/loom/{table}")
+def loom_table(table: str, where: str = "") -> Response:
+    """One table, or with `where` one segment of it, on the grid of GET /api/loom."""
+    t = _segment(table, where)
+    tz = reporting_tz()
+
+    def make() -> dict[str, Any]:
+        out = loom_mod.loom(store(), tz, [t])
+        for x in out["tables"]:
+            x["name"] = table
+        return out
+
+    return _cached(("ls", store().generation, t.name, tz), make)
+
+
+@app.get("/api/shapes/{table}")
+def shapes_table(table: str, where: str = "") -> Response:
+    """One table's columns, or with `where` one segment's, on the period grid of GET /api/shapes."""
+    t = _segment(table, where)
+    tz = reporting_tz()
+
+    def make() -> dict[str, Any]:
+        out = shapes_mod.profile(store(), tz, [t])
+        for c in out["columns"]:
+            c["table"] = table
+        return out
+
+    return _cached(("ss", store().generation, t.name, tz), make)
+
+
 # ------------------------------------------------------------------ analysis
 class ContrastReq(BaseModel):
     predicate: dict[str, Any]
     pivot: str | None = None
-    ref: str = "auto"  # auto | rest | around | weekly
+    ref: str = "auto"  # auto | rest | around | weekly | earlier | prev | window
+    ref_win: tuple[float, float] | None = None  # ms, for ref="window"
 
 
 class PcaReq(BaseModel):
@@ -438,7 +504,7 @@ def scan_context(fid: str) -> Response:
 @app.post("/api/contrast")
 def contrast(req: ContrastReq) -> dict[str, Any]:
     _table(req.predicate.get("table", ""))
-    return stats.contrast(store(), req.predicate, req.pivot, req.ref, exclude=_known(req.predicate))
+    return stats.contrast(store(), req.predicate, req.pivot, req.ref, exclude=_known(req.predicate), ref_win=req.ref_win)
 
 
 @app.post("/api/pca")

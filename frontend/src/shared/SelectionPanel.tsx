@@ -1,12 +1,14 @@
 // What is in the selection, the same on every diagram page and for any cell, with or without a finding: how many rows
-// it has against the reference, each column against the reference, and example rows. The reference is the same slot
-// in earlier weeks (the pages' own baseline); a window longer than a week is compared with the time before it.
-// Clicking a value in the example rows keeps the selection to its segment (`column = value`).
+// it has against the reference, each column against the reference, and example rows. The reference is the pages' own
+// (shared/reference.ts): by default the same slot in earlier weeks; a window longer than a week is compared with the
+// time before it.
+// Clicking a value in the example rows keeps the selection to its segment (`column = value`), and the diagrams too.
 
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { api, type Contrast, type ContrastRow, type Predicate, type TableInfo, type WhereClause } from "../api";
+import { EARLIER, fmtRef, refApi, refText, sameRef, type Ref } from "./reference";
+import { api, type RefMode, type Contrast, type ContrastRow, type Predicate, type TableInfo, type WhereClause } from "../api";
 import { brief, fmtNum, fmtPct, isoNoZ } from "../format";
-import type { Segment, Win } from "../links";
+import { segText, type Segment, type Win } from "../links";
 import { DistDetail, DistStrip } from "./Dist";
 import { countCss } from "./countScale";
 import { fmtMult } from "../pages/time";
@@ -25,9 +27,11 @@ const DEBOUNCE = 180; // ms: stepping through cells with the keys or clicks fetc
 /** The segment as a predicate clause, its value typed as the column is. */
 export function segClause(t: TableInfo, seg: Segment): WhereClause {
   const c = t.columns.find((x) => x.name === seg.column);
-  const n = Number(seg.value);
-  const v = c?.kind === "boolean" ? seg.value === "true" : c?.kind === "numeric" && seg.value.trim() !== "" && Number.isFinite(n) ? n : seg.value;
-  return { column: seg.column, op: "in", values: [v] };
+  const typed = (s: string) => {
+    const n = Number(s);
+    return c?.kind === "boolean" ? s === "true" : c?.kind === "numeric" && s.trim() !== "" && Number.isFinite(n) ? n : s;
+  };
+  return seg.not ? { column: seg.column, op: "not_in", values: seg.not.map(typed) } : { column: seg.column, op: "in", values: [typed(seg.value)] };
 }
 
 /** The selection as a predicate: the table's rows in the window, of the segment. */
@@ -56,11 +60,13 @@ interface Props {
   column?: string | null;
   seg: Segment | null;
   onSeg: (s: Segment | null) => void;
+  /** what the selection is compared with */
+  against: Ref;
 }
 
-export function SelectionPanel({ table, win, tz, column, seg, onSeg }: Props) {
-  const pred = useMemo(() => selPredicate(table, win, seg), [table, win[0], win[1], seg?.column, seg?.value]); // eslint-disable-line react-hooks/exhaustive-deps
-  const key = JSON.stringify(pred);
+export function SelectionPanel({ table, win, tz, column, seg, onSeg, against }: Props) {
+  const pred = useMemo(() => selPredicate(table, win, seg), [table, win[0], win[1], seg?.column, seg?.value, seg?.not?.join("\u0000")]); // eslint-disable-line react-hooks/exhaustive-deps
+  const key = JSON.stringify(pred) + (fmtRef(against) ?? "");
   const [contrast, setContrast] = useState<{ key: string; c: Contrast } | null>(null);
   const [sample, setSample] = useState<{ key: string; s: Sample } | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -69,7 +75,7 @@ export function SelectionPanel({ table, win, tz, column, seg, onSeg }: Props) {
     setErr(null);
     const t = setTimeout(() => {
       api
-        .contrast(pred, null, "earlier")
+        .contrast(pred, null, refApi(against).ref as RefMode, refApi(against).ref_win)
         .then((c) => live && setContrast({ key, c }))
         .catch((e) => live && setErr(String(e.message ?? e)));
       api
@@ -92,10 +98,8 @@ export function SelectionPanel({ table, win, tz, column, seg, onSeg }: Props) {
         <span>{fmtWin(win, tz)}</span>
         {column ? <span className="mono">{column}</span> : null}
         {seg ? (
-          <span className="seg-chip" title="Example rows and the comparison keep to these rows; the diagram still counts all of them">
-            <span className="mono">
-              {seg.column} = {brief(seg.value)}
-            </span>
+          <span className="seg-chip" title="The rows, the comparison and the example rows keep to this segment">
+            <span className="mono">{brief(segText(seg))}</span>
             <button type="button" onClick={() => onSeg(null)} title="All rows again">
               ×
             </button>
@@ -120,7 +124,7 @@ function RowsVsRef({ c, win, table }: { c: Contrast | null; win: Win; table: Tab
   const rate = c.rows.find((r) => r.kind === "rows" && r.column.includes("rate"));
   // windows of the same length as the selection: their median; otherwise the reference's rate over the selection's length
   const same = c.ref_counts.length && c.ref_windows.every((w) => Math.abs(w[1] - w[0] - dur) < 1000 && clip(w) > dur * 0.99);
-  const usual = same ? median(c.ref_counts) : refDur > 0 ? (c.n_non * dur) / refDur : rate?.median_non != null ? (rate.median_non * dur) / 3_600_000 : null;
+  const usual = same ? (c.ref === "window" ? c.ref_counts.reduce((a, b) => a + b, 0) / c.ref_counts.length : median(c.ref_counts)) : refDur > 0 ? (c.n_non * dur) / refDur : rate?.median_non != null ? (rate.median_non * dur) / 3_600_000 : null;
   const ratio = usual != null ? c.n_sel / Math.max(usual, 1) : null;
   const max = Math.max(c.n_sel, ...c.ref_counts, 1);
   return (
@@ -140,7 +144,7 @@ function RowsVsRef({ c, win, table }: { c: Contrast | null; win: Win; table: Tab
       </p>
       <p className="muted small">
         against {c.ref_label}
-        {same ? " (their median)" : ""}
+        {same && c.ref_counts.length > 1 ? (c.ref === "window" ? " (their average)" : " (their median)") : ""}
         {c.ref_note ? <span className="warn"> · {c.ref_note}</span> : null}
       </p>
       {same && c.ref_counts.length > 1 ? (
@@ -302,7 +306,7 @@ export interface SpanRow {
 export const bySpanNoise = (a: SpanRow, b: SpanRow) => Math.abs(b.n - b.med) / Math.sqrt(b.med + 1) - Math.abs(a.n - a.med) / Math.sqrt(a.med + 1);
 
 /** Every table in a span: its rows against usual, each a link to that table in the span. */
-export function SpanTables({ rows, href }: { rows: SpanRow[]; href: (table: string) => string }) {
+export function SpanTables({ rows, href, name = (t) => t }: { rows: SpanRow[]; href: (table: string) => string; name?: (t: string) => string }) {
   return (
     <table className="grid small">
       <thead>
@@ -317,8 +321,8 @@ export function SpanTables({ rows, href }: { rows: SpanRow[]; href: (table: stri
         {rows.map((r) => (
           <tr key={r.t}>
             <td>
-              <a href={href(r.t)} title={`Read ${r.t} in this span`}>
-                {r.t}
+              <a href={href(r.t)} title={`Read ${name(r.t)} in this span`}>
+                {name(r.t)}
               </a>
             </td>
             <td className="num">{fmtNum(r.n)}</td>
@@ -332,5 +336,38 @@ export function SpanTables({ rows, href }: { rows: SpanRow[]; href: (table: stri
         ))}
       </tbody>
     </table>
+  );
+}
+
+/** What the pages compare with: the same slot in earlier weeks, the day before, or a picked window (the selection's,
+ * taken with "Use the selection"). One choice for every page; a picked window keeps until it is changed. */
+export function RefPicker({ against, tz, selWin, onChange }: { against: Ref; tz: string; selWin: Win | null; onChange: (r: Ref) => void }) {
+  return (
+    <div className="ref-picker small">
+      <label title="What every cell, tip, list and the panel's comparison are measured against, on every page">
+        Usual is{" "}
+        <select
+          value={against.kind}
+          onChange={(e) => {
+            const k = e.target.value;
+            if (k === "earlier") onChange(EARLIER);
+            else if (k === "prev") onChange({ kind: "prev" });
+            else if (selWin) onChange({ kind: "win", win: selWin });
+          }}
+        >
+          <option value="earlier">same slot, {6} weeks before</option>
+          <option value="prev">the day before</option>
+          <option value="win" disabled={against.kind !== "win" && !selWin}>
+            a picked window{against.kind !== "win" && !selWin ? " (select one first)" : ""}
+          </option>
+        </select>
+      </label>
+      {against.kind === "win" ? <span className="muted"> {refText(against, tz)}</span> : null}
+      {selWin && !(against.kind === "win" && sameRef(against, { kind: "win", win: selWin })) ? (
+        <button type="button" className="link-button" onClick={() => onChange({ kind: "win", win: selWin })} title="Compare everything with the window selected now, e.g. a day known to be good">
+          use the selection
+        </button>
+      ) : null}
+    </div>
   );
 }

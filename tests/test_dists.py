@@ -100,3 +100,21 @@ def test_earlier_falls_back_for_more_than_a_week(store: Store, truth: dict) -> N
     p["time"] = {**p["time"], "start": "2026-11-01T00:00:00", "end": "2026-11-15T00:00:00"}
     res = stats.contrast(store, p, ref="earlier")
     assert res["ref"] == "auto" and "longer than a week" in res["ref_note"]
+
+
+def test_the_day_before_and_a_picked_window(store: Store, truth: dict) -> None:
+    a = _by_id(truth, "A20")  # the bulk import, 25 minutes
+    pred = {"table": "orders", "time": a["predicate"]["time"]}
+    start, end = dists._ms(pred["time"]["start"]), dists._ms(pred["time"]["end"])
+    prev = stats.contrast(store, pred, ref="prev")
+    assert prev["ref"] == "prev" and prev["ref_windows"] == [[start - dists.DAY_MS, end - dists.DAY_MS]]
+    # a picked week: the same 25 minutes on each of its days
+    week = (start - 14 * dists.DAY_MS, start - 7 * dists.DAY_MS)
+    win = stats.contrast(store, pred, ref="window", ref_win=week)
+    assert win["ref"] == "window" and len(win["ref_windows"]) == 7
+    assert all(w[1] - w[0] == end - start and week[0] <= w[0] and w[1] <= week[1] for w in win["ref_windows"])
+    # a whole day: the picked window as it is
+    day = {"table": "orders", "time": {"column": pred["time"]["column"], "start": "2026-11-18T00:00:00", "end": "2026-11-19T00:00:00"}}
+    whole = stats.contrast(store, day, ref="window", ref_win=week)
+    assert whole["ref_windows"] == [list(week)]
+    assert stats.contrast(store, day, ref="prev")["ref_label"] == "the day before"
