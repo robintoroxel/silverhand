@@ -152,31 +152,23 @@ export function App() {
       ) : null}
       {catalog && catalog.tables.length > 0 ? (
         route === "counts" ? (
-          <DailyCounts catalog={catalog} scan={scan.scan} anomalies={anomalies} table={params.get("table")} day={params.get("day")} pick={params.get("pick")} findingId={findingId} onCreated={reload} onLink={(ids, aid) => scan.link(ids, aid)} {...shared} />
+          <DailyCounts catalog={catalog} table={params.get("table")} day={params.get("day")} pick={params.get("pick")} onCreated={reload} {...shared} />
         ) : route === "loom" ? (
           <WeekdayPatterns
             catalog={catalog}
-            scan={scan.scan}
-            anomalies={anomalies}
             table={params.get("table")}
             day={params.get("day")}
             hour={params.get("hour") != null && params.get("hour") !== "" ? Number(params.get("hour")) : null}
-            findingId={findingId}
             onCreated={reload}
-            onLink={(ids, aid) => scan.link(ids, aid)}
             {...shared}
           />
         ) : route === "shapes" ? (
           <ValueShapes
             catalog={catalog}
-            scan={scan.scan}
-            anomalies={anomalies}
             table={params.get("table")}
             column={params.get("column")}
             day={params.get("day")}
-            findingId={findingId}
             onCreated={reload}
-            onLink={(ids, aid) => scan.link(ids, aid)}
             {...shared}
           />
         ) : (
