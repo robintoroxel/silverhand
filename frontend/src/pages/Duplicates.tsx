@@ -55,15 +55,19 @@ function odd(g: DuplicateRows["sample"][number], cols: string[]): (Set<number> |
   });
 }
 
-/** Between two rows of a group: an arrow, the time from one to the other, and the median of all groups that differ in the same columns. */
+/** Far from the median gap of its kind (three times as long, or a third): this group probably has another cause. */
+const unusual = (ms: number, median: number) => Math.abs(ms - median) >= 1000 && (ms > 3 * median || ms < median / 3);
+
+/** Between two rows of a group: an arrow and the time from one to the other, with the usual time only where this one is far from it. */
 function Gap({ ms, by, median, span: width }: { ms: number | null; by: string; median: number | null; span: number }) {
+  const far = ms !== null && median !== null && unusual(ms, median);
   return (
-    <tr className="gap">
+    <tr className={far ? "gap far" : "gap"}>
       <td colSpan={width}>
-        <span title={median === null ? undefined : `Measured in ${by}. The median is over all groups of this table that differ in the same columns.`}>
+        <span title={`Measured in ${by}`}>
           <i aria-hidden="true">↓</i>
-          {ms === null ? `no ${by} to compare` : ms === 0 ? `same ${by}` : <><b>{span(ms)}</b> later in {by}</>}
-          {median !== null && (median || ms) ? ` (median ${span(median)})` : ""}
+          {ms === null ? `no ${by} to compare` : ms === 0 ? `same ${by}` : <><b>{span(ms)}</b> later</>}
+          {far ? <em>, usually {median ? span(median) : `the same ${by}`}</em> : null}
         </span>
       </td>
     </tr>
@@ -319,6 +323,7 @@ export function Duplicates({ catalog, table, keyCols, pattern, on, seg }: {
                     ) : (
                       "identical in every column"
                     )}
+                    {p.median ? <span title={`The median time from one row to the next, in ${p.by}`}> · typically {span(p.median)} apart</span> : null}
                   </button>
                 ))}
                 {r.rest ? (

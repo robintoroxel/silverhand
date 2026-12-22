@@ -2299,6 +2299,14 @@ td.seg-pick:hover {
 .dup-body tr.gap b {
   color: var(--text);
 }
+.dup-body tr.gap em {
+  font-style: normal;
+}
+.dup-body tr.gap.far span,
+.dup-body tr.gap.far b,
+.dup-body tr.gap.far i {
+  color: var(--key);
+}
 .dup-body td.same {
   color: #7d8390;
 }

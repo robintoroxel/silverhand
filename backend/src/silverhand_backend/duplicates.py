@@ -186,7 +186,7 @@ def look(store: Store, t: TableInfo, key: list[str], tz: str, pattern: str | Non
     if not f.broad:
         by = (g["n"] - 1).groupby(g["pat"]).sum().sort_values(ascending=False, kind="stable")
         top = list(by.index[:TOP_PATTERNS])
-        out["patterns"] = [{"id": p, "columns": _named(f, p), "extra": int(by[p])} for p in top]
+        out["patterns"] = [{"id": p, "columns": _named(f, p), "extra": int(by[p]), "by": f.by.get(p), "median": f.median.get(p)} for p in top]
         out["rest"] = int(by.iloc[TOP_PATTERNS:].sum())
         if pattern is not None:
             g = g[~g["pat"].isin(top)] if pattern == REST else g[g["pat"] == pattern]

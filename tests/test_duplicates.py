@@ -67,6 +67,8 @@ def test_the_time_between_the_rows_of_a_group(store: Store) -> None:
     g = by[("loaded_at",)]  # loaded again eight days later; both such groups have the same gap
     assert (g["by"], g["gaps"], g["median"]) == ("loaded_at", [8 * 86_400_000.0], 8 * 86_400_000.0)
     assert (by[("v",)]["by"], by[("v",)]["gaps"], by[("v",)]["median"]) == ("ts", [0.0], 0.0)  # no time differs
+    p = {tuple(p["columns"]): p for p in look(store, ["id"])["patterns"]}
+    assert (p[("loaded_at",)]["by"], p[("loaded_at",)]["median"]) == ("loaded_at", 8 * 86_400_000.0)
     s = look(store, ["sensor", "note", "loaded_at"])["sample"]
     assert all(g["gaps"] == [] and g["median"] is None for g in s)  # broad: not measured
     # the gap is by the table's own time where that differs, and the median is over all groups of the pattern

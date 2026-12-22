@@ -683,7 +683,7 @@ export interface DuplicateRows {
   /** so many rows share theirs that the key does not make a row unique: nothing below is compared */
   broad: boolean;
   /** duplicates by the columns that differ, the most frequent first; `rest` have another pattern */
-  patterns: { id: string; columns: string[]; extra: number }[];
+  patterns: { id: string; columns: string[]; extra: number; by: string | null; median: number | null }[];
   rest: number;
   /** the chart: the first day of each bar, its rows, and its duplicates */
   grain: "day" | "week";
