@@ -15,7 +15,7 @@ from silverhand_backend.datasets import Registry
 from silverhand_backend.pages import KEEP_VERSIONS, PageCache
 from silverhand_synth import atelier
 
-PAGES = ["/api/catalog", "/api/calendar", "/api/loom", "/api/shapes", "/api/counts/bookings", "/api/counts/bookings?grain=hour"]
+PAGES = ["/api/catalog", "/api/calendar", "/api/loom", "/api/shapes", "/api/keys", "/api/counts/bookings", "/api/counts/bookings?grain=hour"]
 
 
 @pytest.fixture(scope="module")

@@ -354,6 +354,64 @@ export interface ShapeColumn {
   placeholders: Placeholder[];
 }
 
+export type KeyKind = "counter" | "spread" | "block" | "stripes" | "ranges";
+
+/** A range of a key column's values, with its own part of the panel. */
+export interface KeyBand {
+  lo: number;
+  hi: number;
+  /** cells up */
+  rows: number;
+  count: number;
+  red: number;
+  /** the first and last period with rows */
+  first: number | null;
+  last: number | null;
+  /** seen throughout: part of the numbering, not a finding */
+  steady: boolean;
+}
+
+/** A change in how a column is numbered, from period i to last. */
+export type KeyFinding = { i: number; last: number; band: number } & (
+  | { what: "range"; lo: number; hi: number; rows: number }
+  | { what: "restart" | "kind" | "level"; before: KeyKind; after: KeyKind; from: number; value: number }
+);
+
+export interface KeyColumn {
+  table: string;
+  column: string;
+  /** key: the table's own key · ref: found in another table's key · entity: what a versioned table is about · id: refers to nothing found */
+  mode: "key" | "ref" | "entity" | "id";
+  /** share: of the column's distinct values that are there · uses: of the other key's values that the column has */
+  ref: { table: string; column: string; share: number; uses: number } | null;
+  distinct: number;
+  count: number;
+  /** rows that break the rule: a number used before (key), or one with no row there (ref) */
+  red: number;
+  kind: KeyKind;
+  phases: { from: number; to: number; kind: KeyKind }[];
+  findings: KeyFinding[];
+  bands: KeyBand[];
+  /** period, cell from the bottom (through all bands), rows, red rows; four numbers per cell, by period */
+  cells: number[];
+}
+
+/** Every key column on the period grid of Value Shapes (GET /api/keys). */
+export interface KeyProfile {
+  grain: "day" | "week" | "month";
+  tz: string;
+  starts: number[];
+  ends: number[];
+  labels: string[];
+  columns: KeyColumn[];
+}
+
+export interface KeyVerdict {
+  subject: string;
+  target: string;
+  verdict: "confirmed" | "rejected";
+}
+
 /** Rows per hour (or day) of every table on a weeks × weekdays grid (GET /api/loom). Cell k is slot k % slots of
  * grid day ⌊k / slots⌋, counted from `monday` in `tz`; `b` is the baseline (median of the same slot in
  * earlier weeks), null outside the data [lo, hi]. */
@@ -577,6 +635,12 @@ export const api = {
   shapes: () => fetch("/api/shapes").then((r) => json<ShapeProfile>(r)),
   /** one table's columns, or a segment's, on the grid of shapes() */
   shapesOf: (table: string, where?: WhereClause[]) => fetch(`/api/shapes/${encodeURIComponent(table)}?${whereQ(where).slice(1)}`).then((r) => json<ShapeProfile>(r)),
+  /** every key column over time */
+  keys: () => fetch("/api/keys").then((r) => json<KeyProfile>(r)),
+  keyVerdicts: () => fetch("/api/keys/verdicts").then((r) => json<KeyVerdict[]>(r)),
+  /** confirm or reject a learned reference; null takes it back */
+  judgeKey: (v: { subject: string; target: string; verdict: KeyVerdict["verdict"] | null }) =>
+    fetch("/api/keys/verdicts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(v) }).then((r) => json<KeyVerdict[]>(r)),
   loom: () => fetch("/api/loom").then((r) => json<Loom>(r)),
   /** one table, or a segment of it, on the grid of loom() */
   loomOf: (table: string, where?: WhereClause[]) => fetch(`/api/loom/${encodeURIComponent(table)}?${whereQ(where).slice(1)}`).then((r) => json<Loom>(r)),

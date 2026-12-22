@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, settleDataset, type Catalog } from "./api";
 import { DatasetPicker } from "./shared/DatasetPicker";
 import { DailyCounts } from "./pages/DailyCounts";
+import { KeysOverTime } from "./pages/KeysOverTime";
 import { ValueShapes } from "./pages/ValueShapes";
 import { WeekdayPatterns } from "./pages/WeekdayPatterns";
 import { dayOf, navigate, parseSeg, parseSpan, parseWin, type Win } from "./links";
@@ -10,7 +11,7 @@ import { parseRef } from "./shared/reference";
 import { LoadingNote } from "./shared/LoadingNote";
 import { ChangelogDialog } from "./shared/ChangelogDialog";
 
-const VERSION = "0.13.0";
+const VERSION = "0.14.0";
 
 function useHash() {
   const [hash, setHash] = useState(window.location.hash || "#/counts");
@@ -64,7 +65,7 @@ export function App() {
     };
   }, []);
 
-  const route: Route = hash.startsWith("#/shapes") ? "shapes" : /^#\/(weekdays|loom)/.test(hash) ? "loom" : "counts";
+  const route: Route = hash.startsWith("#/shapes") ? "shapes" : hash.startsWith("#/keys") ? "keys" : /^#\/(weekdays|loom)/.test(hash) ? "loom" : "counts";
   const params = new URLSearchParams(hash.split("?")[1] ?? "");
 
   // the table, day and window the header links carry from page to page (place.ts)
@@ -108,6 +109,9 @@ export function App() {
           <a href={linkTo("shapes", "#/shapes")} onClick={follow("shapes", "#/shapes")} className={route === "shapes" ? "active" : ""}>
             Value Shapes
           </a>
+          <a href={linkTo("keys", "#/keys")} onClick={follow("keys", "#/keys")} className={route === "keys" ? "active" : ""}>
+            Keys
+          </a>
         </nav>
         <span className="spacer" />
         <DatasetPicker catalog={catalog} />
@@ -139,6 +143,8 @@ export function App() {
             hour={params.get("hour") != null && params.get("hour") !== "" ? Number(params.get("hour")) : null}
             {...shared}
           />
+        ) : route === "keys" ? (
+          <KeysOverTime catalog={catalog} table={params.get("table")} column={params.get("column")} day={params.get("day")} {...shared} />
         ) : (
           <ValueShapes
             catalog={catalog}
