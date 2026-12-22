@@ -2,6 +2,12 @@
 
 What each version of Silver Hand changed, newest first. There is no stable version yet: expect breaking changes. The app shows this file when you click the version in its header.
 
+## 0.15.0 · 2026-12-22
+
+A new page, Duplicates: click the columns that make a row unique, and the table shows the rows that share them, next to each other. What differs among them tells copies from records under a wrong key, and a chart shows on which days they lie. Columns that are unique together click shut in green.
+
+- 0.15.0: Duplicates, a table to choose a key and see what repeats
+
 ## 0.14.0 · 2026-12-22
 
 A new page, Keys: one panel per key column, the time across and the key's value up. Red cells hold numbers used twice or found nowhere in the table they refer to; numbers that start again and ranges far from the others are marked, with or without red rows. What a column refers to is learned from its values, and can be confirmed or rejected.

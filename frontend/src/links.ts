@@ -139,7 +139,18 @@ export function keysHash(o: { table?: string | null; column?: string | null; day
   return shapesHash(o).replace("#/shapes", "#/keys");
 }
 
-export type ViewPage = "counts" | "loom" | "shapes" | "keys";
+/** The rows of a table that share the values of `key` on Duplicates (left out: its recorded key, or the one picked last). */
+export function dupesHash(o: { table?: string | null; key?: string[] | null; pattern?: string | null; on?: string | null } & Shared): string {
+  const p = new URLSearchParams();
+  if (o.table) p.set("table", o.table);
+  if (o.key) p.set("key", o.key.join(","));
+  if (o.pattern != null) p.set("differs", o.pattern);
+  if (o.on) p.set("on", o.on);
+  addShared(p, o.table, o);
+  return `#/duplicates${p.size ? `?${p}` : ""}`;
+}
+
+export type ViewPage = "counts" | "loom" | "shapes" | "keys" | "dupes";
 
 /** The local hour (0–23) of a time in the reporting time zone. */
 export const hourOf = (ms: number, tz: string) => Number(dateFormat("en-GB", { timeZone: tz, hour: "2-digit", hourCycle: "h23" }).format(new Date(ms)));

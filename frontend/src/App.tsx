@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, settleDataset, type Catalog } from "./api";
 import { DatasetPicker } from "./shared/DatasetPicker";
 import { DailyCounts } from "./pages/DailyCounts";
+import { Duplicates } from "./pages/Duplicates";
 import { KeysOverTime } from "./pages/KeysOverTime";
 import { ValueShapes } from "./pages/ValueShapes";
 import { WeekdayPatterns } from "./pages/WeekdayPatterns";
@@ -11,7 +12,7 @@ import { parseRef } from "./shared/reference";
 import { LoadingNote } from "./shared/LoadingNote";
 import { ChangelogDialog } from "./shared/ChangelogDialog";
 
-const VERSION = "0.14.0";
+const VERSION = "0.15.0";
 
 function useHash() {
   const [hash, setHash] = useState(window.location.hash || "#/counts");
@@ -65,7 +66,7 @@ export function App() {
     };
   }, []);
 
-  const route: Route = hash.startsWith("#/shapes") ? "shapes" : hash.startsWith("#/keys") ? "keys" : /^#\/(weekdays|loom)/.test(hash) ? "loom" : "counts";
+  const route: Route = hash.startsWith("#/shapes") ? "shapes" : hash.startsWith("#/keys") ? "keys" : hash.startsWith("#/duplicates") ? "dupes" : /^#\/(weekdays|loom)/.test(hash) ? "loom" : "counts";
   const params = new URLSearchParams(hash.split("?")[1] ?? "");
 
   // the table, day and window the header links carry from page to page (place.ts)
@@ -112,6 +113,9 @@ export function App() {
           <a href={linkTo("keys", "#/keys")} onClick={follow("keys", "#/keys")} className={route === "keys" ? "active" : ""}>
             Keys
           </a>
+          <a href={linkTo("dupes", "#/duplicates")} onClick={follow("dupes", "#/duplicates")} className={route === "dupes" ? "active" : ""}>
+            Duplicates
+          </a>
         </nav>
         <span className="spacer" />
         <DatasetPicker catalog={catalog} />
@@ -143,6 +147,8 @@ export function App() {
             hour={params.get("hour") != null && params.get("hour") !== "" ? Number(params.get("hour")) : null}
             {...shared}
           />
+        ) : route === "dupes" ? (
+          <Duplicates catalog={catalog} table={params.get("table")} keyCols={params.get("key")} pattern={params.get("differs")} on={params.get("on")} seg={shared.seg} />
         ) : route === "keys" ? (
           <KeysOverTime catalog={catalog} table={params.get("table")} column={params.get("column")} day={params.get("day")} {...shared} />
         ) : (
