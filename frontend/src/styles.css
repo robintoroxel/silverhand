@@ -1602,3 +1602,314 @@ td.seg-pick:hover {
   align-items: center;
   gap: 10px;
 }
+
+/* Value Shapes: the canvas, and the value filter's drawer under it */
+.page-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.page-main > .canvas-wrap {
+  flex: 1;
+}
+.side-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* the value filter: bands of conditions on a number column's values, dragged over their histogram */
+/* a fixed height: what the side column says changes while dragging, and must not resize the canvas above */
+.vf {
+  flex: none;
+  height: 46%;
+  min-height: 340px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-top: 1px solid var(--line);
+  background: var(--bg2);
+  padding: 8px 12px 10px;
+}
+.vf-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-bottom: 6px;
+}
+.vf-head h3 {
+  margin: 0 6px 0 0;
+  font-size: 14px;
+}
+.vf-add {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.vf-add button,
+.vf-ab button {
+  padding: 3px 9px;
+}
+.vf-add button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.vf-icon {
+  display: block;
+  flex: none;
+}
+.vf-kind {
+  color: var(--c);
+  display: inline-flex;
+}
+.vf-hold {
+  border: 0;
+  cursor: pointer;
+}
+.vf-ab {
+  display: inline-flex;
+}
+.vf-ab button {
+  border-radius: 0;
+}
+.vf-ab button:first-child {
+  border-radius: 6px 0 0 6px;
+}
+.vf-ab button:last-child {
+  border-radius: 0 6px 6px 0;
+  border-left: 0;
+}
+.vf-ab button.on,
+.vf-card button.on {
+  background: #3a2d17;
+  border-color: var(--accent);
+  color: #ffd79a;
+}
+.vf-readout {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  width: 14em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vf-close {
+  margin-left: auto;
+}
+.vf-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 330px;
+  gap: 12px;
+}
+@media (max-width: 1100px) {
+  .vf-body {
+    grid-template-columns: minmax(0, 1fr);
+    overflow: auto;
+    scrollbar-gutter: stable;
+  }
+}
+.vf-plot {
+  min-width: 0;
+  overflow: hidden;
+}
+.vf-hist,
+.vf-strip {
+  display: block;
+  touch-action: none;
+  user-select: none;
+}
+.vf-hist {
+  cursor: grab;
+}
+.vf-strip {
+  cursor: ew-resize;
+}
+.vf-strip-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 0 2px;
+  border-top: 1px solid var(--line);
+}
+.vf-strip-head .vf-ab button {
+  padding: 1px 8px;
+  font-size: 12px;
+}
+.vf-strip-wrap {
+  position: relative;
+}
+.vf-strip-tip {
+  position: absolute;
+  top: 0;
+  width: 220px;
+  pointer-events: none;
+  background: #0e0f12;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 8px;
+  z-index: 2;
+}
+.vf-lane-n {
+  font-size: 11px;
+  font-weight: 700;
+  text-anchor: end;
+}
+.vf-lane-thin {
+  font-size: 10px;
+}
+.vf-lane-max {
+  font-size: 11px;
+  font-weight: 600;
+}
+.vf-tick,
+.vf-tick-s {
+  fill: var(--muted);
+  font-size: 11px;
+}
+.vf-tick {
+  text-anchor: middle;
+}
+.vf-node {
+  cursor: ew-resize;
+}
+.vf-node-n {
+  fill: #111;
+  font-size: 11px;
+  font-weight: 700;
+}
+.vf-node-t {
+  font-size: 12px;
+  font-weight: 600;
+}
+.vf-help {
+  margin: 4px 0 0;
+}
+.vf-side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.vf-side > * {
+  flex: none;
+}
+.vf-near.stale {
+  opacity: 0.5;
+}
+.vf-card {
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--c);
+  border-radius: 6px;
+  padding: 6px 8px;
+  background: var(--bg);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.vf-card.sel {
+  border-color: var(--c);
+  box-shadow: 0 0 0 1px var(--c) inset;
+}
+.vf-card.off {
+  opacity: 0.55;
+}
+.vf-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.vf-row input {
+  width: 92px;
+}
+.vf-row select {
+  max-width: 200px;
+}
+.vf-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--c);
+  color: #111;
+  font-weight: 700;
+  font-size: 12px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.vf-btns {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 4px;
+}
+.vf-btns button {
+  padding: 2px 7px;
+  font-size: 12px;
+}
+.vf-propose {
+  margin-left: auto;
+  padding: 3px 10px;
+}
+.vf-stat b {
+  color: var(--text);
+}
+.vf-scope {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.vf-scope.standing {
+  background: #16301f;
+  color: #7fe0a5;
+}
+.vf-scope.one-off {
+  background: #152536;
+  color: #8cc4ff;
+}
+.vf-tip {
+  color: #a9d0ff;
+  background: #14202e;
+  border: 1px solid #23384f;
+  border-radius: 5px;
+  padding: 4px 7px;
+}
+.vf-effect h4,
+.vf-near h4 {
+  margin: 4px 0;
+  font-size: 13px;
+}
+.vf-big {
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--accent);
+  line-height: 1.1;
+}
+.vf-big small {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.vf-effect p {
+  margin: 4px 0;
+}
+.vf-chg {
+  color: var(--accent);
+}
+.vf-near tr.in td:first-child {
+  color: var(--c);
+}
+.vf-together { display: flex; align-items: center; gap: 8px; margin: 6px 0 8px; flex-wrap: wrap; }
+.propose-parts { margin: 4px 0; padding-left: 1.6em; }

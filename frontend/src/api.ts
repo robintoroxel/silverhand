@@ -408,6 +408,8 @@ export interface Filed {
   issue_url: string;
   rule_id: string | null;
   rule_path: string | null;
+  /** rules proposed together: one file each, in one pull request */
+  rule_paths?: string[];
   pull_number: number | null;
   pull_url: string | null;
   pull_error: string | null;
@@ -574,7 +576,86 @@ export const api = {
   loomOf: (table: string, where?: WhereClause[]) => fetch(`/api/loom/${encodeURIComponent(table)}?${whereQ(where).slice(1)}`).then((r) => json<Loom>(r)),
   /** the columns a table can be split by */
   splits: (table: string) => fetch(`/api/segments/${encodeURIComponent(table)}`).then((r) => json<{ table: string; columns: SplitColumn[] }>(r)),
+  /** a number column's values on the value filter's axis */
+  values: (table: string, column: string) => fetch(`/api/values/${encodeURIComponent(table)}/${encodeURIComponent(column)}`).then((r) => json<ValueHistogram>(r)),
+  /** the column's value closest to v: where a dragged notch lands */
+  valueNearest: (table: string, column: string, v: number) =>
+    fetch(`/api/values/${encodeURIComponent(table)}/${encodeURIComponent(column)}/nearest?v=${v}`).then((r) => json<{ value: number | null }>(r)),
+  /** what bands of conditions on a number column would set to NULL */
+  valuePreview: (body: { table: string; column: string; bands: FilterBand[]; focus: number | null }, signal?: AbortSignal) =>
+    fetch("/api/values/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal }).then((r) => json<ValuePreview>(r)),
 };
+
+/** The value filter's axis: [lo, hi] (the usual range) in the middle, linear or log, and a log tail on each side up to
+ * min and max, taking tl and tr of the width (0 where nothing lies beyond the range). */
+export interface ValueAxis {
+  log: boolean;
+  lo: number;
+  hi: number;
+  min: number;
+  max: number;
+  tl: number;
+  tr: number;
+}
+
+/** GET /api/values/{table}/{column} */
+export interface ValueHistogram {
+  table: string;
+  column: string;
+  x: string;
+  rows: number;
+  values: number;
+  nulls: number;
+  axis: ValueAxis | null;
+  bins: number;
+  hist: number[];
+  /** the most frequent values: [value, rows] */
+  top: [number, number][];
+}
+
+/** One condition on a column's values; becomes one rule. start/end: naive UTC, as in a predicate. */
+export interface FilterBand {
+  kind: "notch" | "high" | "low" | "band";
+  value?: number;
+  lo?: number;
+  hi?: number;
+  start?: string | null;
+  end?: string | null;
+  where?: WhereClause[];
+  on?: boolean;
+}
+
+export interface ValueStats {
+  values: number;
+  mean: number | null;
+  median: number | null;
+  p99: number | null;
+  min: number | null;
+  max: number | null;
+}
+
+/** Rows right inside or outside an edge of a band: [value, time in ms], or [value, rows] where `counts`. */
+export interface ValueEdge {
+  edge: number;
+  side: "eq" | "ge" | "le";
+  inside: boolean;
+  counts?: boolean;
+  rows: [number, number][];
+}
+
+/** POST /api/values/preview */
+export interface ValuePreview {
+  predicates: Predicate[];
+  matches: number[];
+  /** per band, matches per period of the Value Shapes grid */
+  periods: number[][];
+  /** per band, per period: the values it judges among (its time window and segment), for the share it takes */
+  among: number[][];
+  /** [bin, band, rows]: matched values on the axis, each row with the first band that matches it */
+  hist: [number, number, number][];
+  stats: { rows: number; before: ValueStats; after: ValueStats };
+  near: ValueEdge[];
+}
 
 /** `&where=…` for a segment's predicate clauses, or nothing. */
 const whereQ = (where?: WhereClause[]) => (where?.length ? `&where=${encodeURIComponent(JSON.stringify(where))}` : "");

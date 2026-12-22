@@ -19,6 +19,7 @@ import { brief, fmtNum, fmtPct, isoNoZ, longDecimals, shapeName } from "../forma
 import { fmtDay } from "./time";
 import { COARSE, drawStrip, layStrips, readStrip, repeatsAt, scaleOf, type Strip } from "./valueStrips";
 import { LoadingNote } from "../shared/LoadingNote";
+import { ValueFilter, type BandKind } from "./ValueFilter";
 
 const LW = 200; // label column, px
 const AXIS = 16; // the dates along the top, px
@@ -198,6 +199,8 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
   const marks = useRef<Mark[]>([]); // the GitHub marks drawn, for clicks
   const [card, setCard] = useState<Card | null>(null); // a clicked mark's proposals, read before leaving for GitHub
   const [proposal, setProposal] = useState<Proposal | null>(null);
+  /** the value filter's column, and the band it opened with (a placeholder's notch); n tells openings apart */
+  const [filter, setFilter] = useState<{ table: string; column: string; start: { kind: BandKind; value: number; n: number } | null } | null>(null);
   /** Ctrl+drag across a column's periods: the span it will select */
   const [sweep, setSweep] = useState<{ col: Col; a: number; b: number } | null>(null);
   useEffect(() => localStorage.setItem("sh.shapes.onlyRare", onlyRare ? "1" : "0"), [onlyRare]);
@@ -766,6 +769,9 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
     });
   };
 
+  const filterCol = filter ? cols.find((c) => c.c.table === filter.table && c.c.column === filter.column) : undefined;
+  const openFilter = (t: string, c: string, start: { kind: BandKind; value: number } | null) => setFilter({ table: t, column: c, start: start && { ...start, n: Date.now() } });
+
   if (err) return <div className="empty">Couldn't load the value shapes: {err}</div>;
 
   return (
@@ -793,25 +799,43 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
         ) : null}
       </div>
       <div className="page-canvas">
-        <div className="canvas-wrap" ref={setWrap}>
-          <canvas ref={cv} style={overFold || overMark ? { cursor: "pointer" } : undefined} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => (setHover(null), setOverFold(null))} />
-          {card ? <MarkCard card={card} tz={tz} onClose={() => setCard(null)} /> : null}
-          {prof && view ? (
-            <Scrollbar
-              total={rows.h}
-              shown={size.h}
-              pos={view.y}
-              top={0}
-              height={size.h}
-              onScroll={(y) => {
-                setHover(null);
-                setOverFold(null);
-                setView((v) => v && { ...v, y: clampY(y) });
-              }}
+        <div className="page-main">
+          <div className="canvas-wrap" ref={setWrap}>
+            <canvas ref={cv} style={overFold || overMark ? { cursor: "pointer" } : undefined} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => (setHover(null), setOverFold(null))} />
+            {card ? <MarkCard card={card} tz={tz} onClose={() => setCard(null)} /> : null}
+            {prof && view ? (
+              <Scrollbar
+                total={rows.h}
+                shown={size.h}
+                pos={view.y}
+                top={0}
+                height={size.h}
+                onScroll={(y) => {
+                  setHover(null);
+                  setOverFold(null);
+                  setView((v) => v && { ...v, y: clampY(y) });
+                }}
+              />
+            ) : null}
+            {!prof ? <LoadingNote>Reading every value…</LoadingNote> : null}
+            {hover && prof ? <ShapeTip col={hover.col} i={hover.i} strip={hover.strip} f={hover.f} x={hover.x} y={hover.y} w={size.w} prof={prof} shapesAt={shapesAt} /> : null}
+          </div>
+          {filter && filterCol && prof ? (
+            <ValueFilter
+              key={`${filter.table}.${filter.column}`}
+              table={catalog.tables.find((t) => t.name === filter.table)!}
+              column={filter.column}
+              prof={prof}
+              tz={tz}
+              rows={filterCol.c.rows}
+              placeholders={filterCol.c.placeholders}
+              win={sel && selI !== null ? (win ?? [prof.starts[selI], prof.ends[selI]]) : win}
+              seg={filter.table === table ? seg : null}
+              start={filter.start}
+              onPropose={setProposal}
+              onClose={() => setFilter(null)}
             />
           ) : null}
-          {!prof ? <LoadingNote>Reading every value…</LoadingNote> : null}
-          {hover && prof ? <ShapeTip col={hover.col} i={hover.i} strip={hover.strip} f={hover.f} x={hover.x} y={hover.y} w={size.w} prof={prof} shapesAt={shapesAt} /> : null}
         </div>
         <aside className="side">
           {segLoading ? <p className="muted small">Reading {table}'s columns for {segText(seg!)} only…</p> : null}
@@ -886,9 +910,16 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
                     </tbody>
                   </table>
                   ) : null}
-                  <button className="primary" onClick={propose}>
-                    Propose anomaly…
-                  </button>
+                  <span className="side-actions">
+                    <button className="primary" onClick={propose}>
+                      Propose anomaly…
+                    </button>
+                    {sel.col.c.bands ? (
+                      <button onClick={() => openFilter(sel.col.c.table, sel.col.c.column, null)} title="Choose wrong values on a histogram, see what turns NULL, and propose a rule">
+                        Clean values…
+                      </button>
+                    ) : null}
+                  </span>
                   <ProposalList
                     list={proposals.filter((p) => {
                       const w = winOf(p);
@@ -921,6 +952,7 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
                         <th>looks like</th>
                         <th className="num">values</th>
                         <th>seen</th>
+                        {sel.col.c.bands ? <th /> : null}
                       </tr>
                     </thead>
                     <tbody>
@@ -935,6 +967,15 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
                               <a href={shapesHash({ table: sel.col.c.table, column: sel.col.c.column, day: prof.labels[a] })}>{prof.labels[a]}</a>
                               {b !== a ? ` → ${prof.labels[b]}` : ""}
                             </td>
+                            {sel.col.c.bands ? (
+                              <td>
+                                {Number.isFinite(Number(p.value)) ? (
+                                  <button className="link small" onClick={() => openFilter(sel.col.c.table, sel.col.c.column, { kind: "notch", value: Number(p.value) })} title="Open the value filter with a notch on this value">
+                                    notch…
+                                  </button>
+                                ) : null}
+                              </td>
+                            ) : null}
                           </tr>
                         );
                       })}

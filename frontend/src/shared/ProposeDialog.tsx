@@ -19,6 +19,10 @@ export interface Proposal {
   snapshot: Record<string, unknown>;
   /** standing (every load) or one-off (this incident); by default one-off when the predicate has a time window */
   scope?: "standing" | "one-off";
+  /** the countermeasure to start with (the value filter's set_null) */
+  countermeasure?: { kind: string; params: Record<string, unknown> };
+  /** several rules proposed together, one per part, in one issue and one pull request; predicate is what they share */
+  parts?: { title: string; predicate: Predicate }[];
 }
 
 function templateFor(kind: string, table: TableInfo, columns: string[]): Record<string, unknown> {
@@ -47,8 +51,8 @@ export function ProposeDialog({ p, table, onDone, onCancel }: { p: Proposal; tab
   const [title, setTitle] = useState(p.title);
   const [description, setDescription] = useState(p.description ?? "");
   const [columns, setColumns] = useState(p.columns.join(", "));
-  const [kind, setKind] = useState<string>("none");
-  const [params, setParams] = useState("{}");
+  const [kind, setKind] = useState<string>(p.countermeasure?.kind ?? "none");
+  const [params, setParams] = useState(p.countermeasure ? JSON.stringify(p.countermeasure.params, null, 2) : "{}");
   const [scope, setScope] = useState<"standing" | "one-off">(p.scope ?? (p.predicate.time?.start || p.predicate.time?.end ? "one-off" : "standing"));
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -88,6 +92,7 @@ export function ProposeDialog({ p, table, onDone, onCancel }: { p: Proposal; tab
         countermeasure: kind === "none" ? null : { kind, params: prm },
         scope,
         page_url: window.location.href,
+        ...(p.parts ? { parts: p.parts } : {}),
       });
       if (a.github) {
         window.dispatchEvent(new Event(PROPOSALS_CHANGED)); // the pages' marks
@@ -127,7 +132,22 @@ export function ProposeDialog({ p, table, onDone, onCancel }: { p: Proposal; tab
               <a href={g.pull_url} target="_blank" rel="noreferrer">
                 #{g.pull_number}
               </a>{" "}
-              adds the rule <span className="mono">{g.rule_path}</span>. Merging it deploys the rule.
+              {g.rule_paths?.length ? (
+                <>
+                  adds the rules{" "}
+                  {g.rule_paths.map((x, i) => (
+                    <span key={x}>
+                      {i ? ", " : ""}
+                      <span className="mono">{x}</span>
+                    </span>
+                  ))}
+                  . Merging it deploys them; dropping a file from it leaves that rule out.
+                </>
+              ) : (
+                <>
+                  adds the rule <span className="mono">{g.rule_path}</span>. Merging it deploys the rule.
+                </>
+              )}
             </p>
           ) : g.pull_error ? (
             <p className="error">The pull request with the rule could not be opened: {g.pull_error}. The issue says so.</p>
@@ -164,7 +184,7 @@ export function ProposeDialog({ p, table, onDone, onCancel }: { p: Proposal; tab
           <label>
             Countermeasure
             <select value={kind} onChange={(e) => changeKind(e.target.value)}>
-              <option value="none">none (detection only)</option>
+              {p.parts ? null : <option value="none">none (detection only)</option>}
               {KINDS.map((k) => (
                 <option key={k}>{k}</option>
               ))}
@@ -184,7 +204,21 @@ export function ProposeDialog({ p, table, onDone, onCancel }: { p: Proposal; tab
               <option value="one-off">one-off: this incident only</option>
             </select>
           </label>
-          <div className="muted small mono">applies to: {JSON.stringify(p.predicate)}</div>
+          {p.parts ? (
+            <div className="muted small">
+              {p.parts.length} rules, one file each:
+              <ol className="propose-parts mono">
+                {p.parts.map((x, i) => (
+                  <li key={i} title={JSON.stringify(x.predicate)}>
+                    {x.title}
+                  </li>
+                ))}
+              </ol>
+              <span className="mono">shared: {JSON.stringify(p.predicate)}</span>
+            </div>
+          ) : (
+            <div className="muted small mono">applies to: {JSON.stringify(p.predicate)}</div>
+          )}
           <div className="propose-where small">
             {repo === null ? (
               <span className="muted">Looking for the rules repo…</span>
@@ -192,7 +226,7 @@ export function ProposeDialog({ p, table, onDone, onCancel }: { p: Proposal; tab
               <>
                 <span>
                   Files an issue in <span className="mono">{repo.repo}</span>
-                  {kind !== "none" ? ", and a draft pull request with the rule" : ""}.
+                  {kind !== "none" ? `, and a draft pull request with the rule${p.parts ? "s" : ""}` : ""}.
                 </span>
                 {repo.error ? <span className="error">Could not list its open issues: {repo.error}</span> : null}
                 {repo.open.length ? (
