@@ -1,7 +1,9 @@
-"""Proposals as GitHub issues, countermeasures as rule files in pull requests.
+"""Findings as GitHub issues, countermeasures as rule files in pull requests.
 
-With ``SILVERHAND_RULES_REPO=owner/repo`` set, **Propose…** opens an issue in that repo: what was seen,
-where, how many rows it covers, and the rule it proposes. When the proposal has a countermeasure, a draft pull
+With ``SILVERHAND_RULES_REPO=owner/repo`` set, **Flag for review** opens an issue in that repo: what looks
+different, where, and how many rows it covers. Whoever flags it need not know the cause or a fix: the issue starts
+as ``needs-triage``, and someone who knows the data replaces that label with their verdict (``TRIAGE``). When the
+proposal has a countermeasure, a draft pull
 request adds the rule file at ``<rules folder>/<dataset>/<table>/<id>.yaml`` and closes the issue when merged;
 merging it deploys the rule (silver ETL jobs load the folder with ``silverhand.load_rules``).
 
@@ -37,7 +39,28 @@ from silverhand.rules import SCHEMA_ID, check_rule
 
 API = "https://api.github.com"
 NAMES = {"tz": "Time zone", "rows": "Rows", "usual": "Usually", "multiple": "× usual", "day": "Day", "hour": "Hour"}
-COLORS = {"anomaly": "d93f0b", "dataset": "5319e7", "table": "0e8a16", "standing": "1d76db", "one-off": "c5def5", "has-fix": "fbca04"}
+COLORS = {"anomaly": "d93f0b", "dataset": "5319e7", "table": "0e8a16", "standing": "1d76db", "one-off": "c5def5", "has-fix": "fbca04",
+          "needs-triage": "e4e669", "confirmed": "b60205", "expected": "c2e0c6", "duplicate": "cfd3d7", "unclear": "d4c5f9"}
+# What a finding looks like, in words that need no knowledge of the data (the dialog lists them in this order).
+SYMPTOMS = {
+    "rows-missing": "rows missing, or fewer than usual",
+    "rows-extra": "more rows than usual, or repeated rows",
+    "values-off": "values unusually high, low or constant",
+    "values-empty": "empty or placeholder values",
+    "values-new": "new or differently written values",
+    "dates-odd": "strange dates or times",
+    "columns-disagree": "columns that don't fit together",
+    "other": "something else",
+}
+# The triage labels, one per issue. When several are set the first here counts, so a verdict wins over a
+# ``needs-triage`` nobody removed, and "a real problem" over "nothing wrong".
+TRIAGE = {
+    "confirmed": "a real problem: it needs a fix, in the source or as a rule",
+    "duplicate": "the same as another finding: link it",
+    "expected": "real but unusual (a sale, a holiday, a clock change): nothing to fix",
+    "unclear": "can't tell yet: say what is missing",
+    "needs-triage": "nobody has judged it yet",
+}
 # the machine-readable part of an issue: where the proposal sits, so the pages can mark it
 META = re.compile(r"<!-- silverhand (\{.*?\}) -->", re.S)
 
@@ -230,9 +253,11 @@ def _fmt(v: Any) -> str:
 
 
 def meta_comment(*, dataset: str, table: str, columns: list[str], predicate: dict[str, Any], scope: str,
-                 rule_id: str | None) -> str:
+                 rule_id: str | None, symptom: str | None = None) -> str:
     m = {"v": 1, "dataset": dataset, "table": table, "columns": columns, "scope": scope, "predicate": predicate,
          "rule_id": rule_id}
+    if symptom:
+        m["symptom"] = symptom
     # "--" would end the comment early
     return "<!-- silverhand " + json.dumps(m, ensure_ascii=False).replace("--", "\\u002d\\u002d") + " -->"
 
@@ -241,11 +266,16 @@ def issue_body(
     *, description: str, dataset: str, table: str, columns: list[str], predicate: dict[str, Any], scope: str,
     snapshot: dict[str, Any], page_url: str | None, rule: dict[str, Any] | None, settings: Settings,
     impact: Impact | None = None, rules: list[dict[str, Any]] | None = None, rule_id: str | None = None,
+    symptom: str | None = None, possible_cause: str = "",
 ) -> str:
     """With ``rules``, several rules proposed together (one file each, in one pull request); ``rule_id`` names them
     all, as the pull request's branch does."""
     lines = [description.strip() or "_No description._", ""]
+    if possible_cause.strip():
+        lines += ["**Possible cause** (a guess, not confirmed): " + possible_cause.strip(), ""]
     lines += ["| | |", "|---|---|", f"| Dataset | `{dataset}` |", f"| Table | `{table}` |"]
+    if symptom:
+        lines.append(f"| Looks like | {SYMPTOMS[symptom]} |")
     if columns:
         lines.append(f"| Columns | {', '.join(f'`{c}`' for c in columns)} |")
     if rules:
@@ -274,11 +304,13 @@ def issue_body(
                   "```yaml", to_yaml(rule).rstrip(), "```"]
     else:
         pred = {k: v for k, v in predicate.items() if k != "table"}
-        lines += ["### Rows", "", "No countermeasure proposed yet: to fix these rows, open a pull request that adds a "
+        lines += ["### Rows", "", "No fix proposed yet. Once the finding is confirmed, a pull request can add a "
                   f"rule file under `{settings.rules_path}/{dataset}/{table}/` with this predicate.", "",
                   "```yaml", to_yaml({"predicate": pred}).rstrip(), "```"]
+    lines += ["", "### Triage", "", f"For someone who knows this data: replace the label `{settings.label('needs-triage')}` with one of", ""]
+    lines += [f"- `{settings.label(k)}`: {v}" for k, v in TRIAGE.items() if k != "needs-triage"]
     lines += ["", meta_comment(dataset=dataset, table=table, columns=columns, predicate=predicate, scope=scope,
-                               rule_id=rule_id or (rule["id"] if rule else None))]
+                               rule_id=rule_id or (rule["id"] if rule else None), symptom=symptom)]
     return "\n".join(lines) + "\n"
 
 
@@ -300,7 +332,7 @@ class Filed:
 
 
 def _labels(s: Settings, dataset: str, table: str, scope: str, has_fix: bool) -> list[str]:
-    names = ["anomaly", f"dataset:{dataset}", f"table:{table}", scope] + (["has-fix"] if has_fix else [])
+    names = ["anomaly", f"dataset:{dataset}", f"table:{table}", scope, "needs-triage"] + (["has-fix"] if has_fix else [])
     return [s.label(n) for n in names]
 
 
@@ -342,6 +374,7 @@ def file_proposal(
     gh: GitHub, *, dataset: str, table: str, title: str, description: str, columns: list[str],
     predicate: dict[str, Any], scope: str, snapshot: dict[str, Any], page_url: str | None,
     countermeasure: dict[str, Any] | None, impact: Impact | None = None, parts: list[dict[str, Any]] | None = None,
+    symptom: str | None = None, possible_cause: str = "",
 ) -> Filed:
     """Open the issue and, with a countermeasure, the pull request that adds its rule.
 
@@ -354,6 +387,8 @@ def file_proposal(
     (their time window, say), for the marks on the pages.
     """
     s = gh.settings
+    if symptom is not None and symptom not in SYMPTOMS:
+        raise ValueError(f"symptom must be one of {', '.join(SYMPTOMS)}, not {symptom!r}")
     if parts and not countermeasure:
         raise ValueError("rules proposed together need a countermeasure")
 
@@ -375,7 +410,8 @@ def file_proposal(
         return issue_body(description=description, dataset=dataset, table=table, columns=columns,
                           predicate=predicate, scope=scope, snapshot=snapshot, page_url=page_url, rule=rule,
                           settings=s, impact=impact, rules=rules,
-                          rule_id=f"{slug(table)}-{issue}" if parts and issue else None)
+                          rule_id=f"{slug(table)}-{issue}" if parts and issue else None,
+                          symptom=symptom, possible_cause=possible_cause)
 
     draft = make(1)
     for d in ([draft] if draft is not None else []) + make_all(1):
@@ -384,7 +420,7 @@ def file_proposal(
             raise ValueError("the rule would not pass the rules repo's check:\n" + "\n".join(problems))
 
     labels = _labels(s, dataset, table, scope, countermeasure is not None)
-    ensure_labels(gh, labels)
+    ensure_labels(gh, labels + [s.label(n) for n in TRIAGE if s.label(n) not in labels])  # the verdicts, ready to pick
     # without a countermeasure the body is final at once; with one, it names the rule once the number is known
     issue = gh.request("POST", "/issues", {"title": title, "body": body(None if draft is None else draft), "labels": labels})
     filed = Filed(issue_number=issue["number"], issue_url=issue["html_url"], labels=labels,
@@ -458,7 +494,7 @@ def open_rule_pull(gh: GitHub, rule: dict[str, Any] | list[dict[str, Any]], *, t
 #   proposed   the issue is open, no rule (or its pull request was closed unmerged)
 #   in-review  the issue is open, the rule's pull request too
 #   deployed   the rule's pull request is merged
-#   dismissed  the issue was closed as not planned: not an anomaly
+#   dismissed  labelled expected, or closed as not planned: not an anomaly
 #   closed     the issue was closed otherwise, without a merged rule
 STATUSES = ("proposed", "in-review", "deployed", "dismissed", "closed")
 TTL = 30.0  # seconds a listing is reused: the pages ask every minute, and after each proposal
@@ -516,9 +552,17 @@ def meta_of(body: str | None, labels: list[str], settings: Settings) -> dict[str
     return meta
 
 
-def status_of(issue: dict[str, Any], pull: dict[str, Any] | None) -> str:
+def triage_of(labels: list[str], settings: Settings) -> str | None:
+    """The verdict on an issue, from its labels; None for issues filed before there was triage."""
+    own = {settings.unlabel(n) for n in labels}
+    return next((t for t in TRIAGE if t in own), None)
+
+
+def status_of(issue: dict[str, Any], pull: dict[str, Any] | None, triage: str | None = None) -> str:
     if pull and pull.get("merged_at"):
         return "deployed"
+    if triage == "expected":
+        return "dismissed"
     if issue["state"] == "open":
         return "in-review" if pull and pull["state"] == "open" else "proposed"
     return "dismissed" if issue.get("state_reason") == "not_planned" else "closed"
@@ -584,11 +628,14 @@ def proposals(gh: GitHub, dataset: str, *, fresh: bool = False) -> list[dict[str
         labels = [lab["name"] for lab in i.get("labels", [])]
         meta = meta_of(i.get("body"), labels, s)
         pull = pulls.get(meta.get("rule_id") or "")
+        triage = triage_of(labels, s)
         out.append({
             "number": i["number"],
             "title": i["title"],
             "url": i["html_url"],
-            "status": status_of(i, pull),
+            "status": status_of(i, pull, triage),
+            "triage": triage,
+            "symptom": SYMPTOMS.get(meta.get("symptom") or ""),
             "created_at": i["created_at"],
             "closed_at": i.get("closed_at"),
             "table": meta.get("table"),

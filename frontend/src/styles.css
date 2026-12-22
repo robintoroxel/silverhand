@@ -1929,6 +1929,9 @@ td.seg-pick:hover {
   color: var(--c);
 }
 .vf-together { display: flex; align-items: center; gap: 8px; margin: 6px 0 8px; flex-wrap: wrap; }
+.propose-fix { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+.propose-fix summary { cursor: pointer; font-size: 12px; }
+.propose-fix label { margin-top: 10px; }
 .propose-parts { margin: 4px 0; padding-left: 1.6em; }
 /* the list of what the mouse and the keys do, in a page's side panel (shared/Controls.tsx) */
 .ctl-list {

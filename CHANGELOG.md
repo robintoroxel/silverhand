@@ -2,6 +2,12 @@
 
 What each version of Silver Hand changed, newest first. There is no stable version yet: expect breaking changes. The app shows this file when you click the version in its header.
 
+## 0.13.0 · 2026-12-22
+
+Anyone can flag what looks different, without knowing its cause or a fix; someone who knows the data triages it with a label on the GitHub issue.
+
+- 0.13.0: flag for review, and triage on GitHub (#57)
+
 ## 0.12.0 · 2026-12-22
 
 The mouse and the keys do the same on every diagram page. Double-click zooms in everywhere, also between the cells of Daily Counts. A click on Weekday Patterns selects without flying the view to the week. + − 0 and the arrows zoom and pan on Weekday Patterns and Value Shapes too. Every side panel lists its page's controls.

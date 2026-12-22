@@ -2,7 +2,7 @@
 // Text: each value reduced to its shape (A capitals, a lower case, 9 digits), one river per column, one stacked bar per period (day, week or month, from the data's span). The river shows true shares and
 // stays quiet: usual shapes in dark slate, nulls as darker gaps on top. Rare shapes have a lane of their own above
 // it, in hot colours (one hue per shape) and on a log scale, so a single value shows too. Click a bar to read that period
-// and propose an anomaly. The panel lists what is odd in the periods in view.
+// and flag it for review. The panel lists what is odd in the periods in view.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Catalog, type ShapeColumn, type ShapeProfile } from "../api";
@@ -959,7 +959,7 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
                   ) : null}
                   <span className="side-actions">
                     <button className="primary" onClick={propose}>
-                      Propose anomaly…
+                      Flag for review…
                     </button>
                     {sel.col.c.bands ? (
                       <button onClick={() => openFilter(sel.col.c.table, sel.col.c.column, null)} title="Choose wrong values on a histogram, see what turns NULL, and propose a rule">

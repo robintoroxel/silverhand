@@ -515,6 +515,8 @@ class AnomalyIn(BaseModel):
     page_url: str | None = None  # the page it was proposed from, linked in the issue
     # several rules proposed together, {"title", "predicate"} each; predicate is then what they share
     parts: list[dict[str, Any]] | None = None
+    symptom: str | None = None  # what it looks like, a key of issues.SYMPTOMS
+    possible_cause: str = ""  # a guess, if there is one
 
 
 class AnomalyPatch(BaseModel):
@@ -539,6 +541,12 @@ def kinds() -> list[str]:
     return list(KINDS)
 
 
+@app.get("/api/symptoms")
+def symptoms() -> dict[str, str]:
+    """What a finding can look like, for the dialog."""
+    return issues_mod.SYMPTOMS
+
+
 @app.get("/api/anomalies")
 def list_anomalies(status: str | None = None) -> list[dict[str, Any]]:
     return [_decorate(a) for a in control().list_anomalies(status)]
@@ -553,6 +561,12 @@ def create_anomaly(body: AnomalyIn) -> dict[str, Any]:
         thumb = base64.b64decode(b64)
     cm = body.countermeasure.model_dump() if body.countermeasure else None
     snapshot = dict(body.stats_snapshot)
+    if body.symptom is not None and body.symptom not in issues_mod.SYMPTOMS:
+        raise HTTPException(400, f"symptom must be one of {', '.join(issues_mod.SYMPTOMS)}, not {body.symptom!r}")
+    if body.symptom:
+        snapshot["symptom"] = body.symptom
+    if body.possible_cause.strip():
+        snapshot["possible_cause"] = body.possible_cause.strip()
     if body.parts is not None:
         if len(body.parts) < 2 or cm is None:
             raise HTTPException(400, "parts: two or more rules, with a countermeasure")
@@ -578,6 +592,7 @@ def create_anomaly(body: AnomalyIn) -> dict[str, Any]:
                 gh, dataset=dataset().name, table=body.table_name, title=body.title, description=body.description,
                 columns=body.columns, predicate=body.predicate, scope=scope, snapshot=body.stats_snapshot,
                 page_url=body.page_url, countermeasure=cm, impact=imp, parts=body.parts,
+                symptom=body.symptom, possible_cause=body.possible_cause,
             ).as_dict()
         except ValueError as e:
             raise HTTPException(400, str(e))

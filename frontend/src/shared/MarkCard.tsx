@@ -2,7 +2,7 @@
 // status, place and rule, and the links that open the issue or its rule's pull request in a new tab.
 
 import { useEffect, useRef } from "react";
-import { STATUS_COLOR, STATUS_TEXT, type Mark, type ProposalInfo } from "./proposals";
+import { STATUS_COLOR, statusText, type Mark, type ProposalInfo } from "./proposals";
 import { fmtWin } from "./SelectionPanel";
 
 /** where a card opens: the mark, and the point clicked (viewport px) */
@@ -45,7 +45,7 @@ export function MarkCard({ card, tz, onClose }: { card: Card; tz: string; onClos
         {card.m.p.map((p) => (
           <section key={p.number}>
             <div className="mark-card-status">
-              <span className="dot" style={{ background: STATUS_COLOR[p.status] }} /> {STATUS_TEXT[p.status]} · issue #{p.number}
+              <span className="dot" style={{ background: STATUS_COLOR[p.status] }} /> {statusText(p)} · issue #{p.number}
             </div>
             <div className="mark-card-title">{p.title}</div>
             <dl>
@@ -54,6 +54,12 @@ export function MarkCard({ card, tz, onClose }: { card: Card; tz: string; onClos
                 {p.table}
                 {p.columns.length ? ` · ${p.columns.join(", ")}` : ""}
               </dd>
+              {p.symptom ? (
+                <>
+                  <dt>looks like</dt>
+                  <dd>{p.symptom}</dd>
+                </>
+              ) : null}
               <dt>rows</dt>
               <dd>{when(p, tz)}</dd>
               {p.scope ? (

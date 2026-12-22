@@ -1,5 +1,6 @@
-// "Propose an anomaly": record a predicate (a table, a time window, optionally columns), what was seen, and
-// an optional countermeasure. Opened from Daily Counts, Weekday Patterns or Value Shapes.
+// "Flag for review": record a predicate (a table, a time window, optionally columns) and what looks different there.
+// Whoever flags it need not know the data: a possible cause is optional, and the countermeasure sits in a section
+// of its own, "I know the fix" (open when the page brings one, as the value filter does). Opened from Daily Counts, Weekday Patterns or Value Shapes.
 // With a rules repo set on the server (SILVERHAND_RULES_REPO), it files an issue there, and a draft pull request
 // with the rule file when there is a countermeasure; merging that pull request deploys the rule.
 
@@ -54,12 +55,17 @@ export function ProposeDialog({ p, table, onDone, onCancel }: { p: Proposal; tab
   const [kind, setKind] = useState<string>(p.countermeasure?.kind ?? "none");
   const [params, setParams] = useState(p.countermeasure ? JSON.stringify(p.countermeasure.params, null, 2) : "{}");
   const [scope, setScope] = useState<"standing" | "one-off">(p.scope ?? (p.predicate.time?.start || p.predicate.time?.end ? "one-off" : "standing"));
+  const [symptoms, setSymptoms] = useState<Record<string, string>>({});
+  const [symptom, setSymptom] = useState("");
+  const [cause, setCause] = useState("");
+  const [fixOpen, setFixOpen] = useState(!!p.countermeasure);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [repo, setRepo] = useState<{ repo: string | null; open: OpenIssue[]; error?: string } | null>(null);
   const [filed, setFiled] = useState<{ a: Anomaly; github: Filed } | null>(null);
   useEffect(() => {
     let live = true;
+    api.symptoms().then((r) => live && setSymptoms(r), () => undefined); // optional: the dialog works without the list
     api.issues(p.table).then((r) => live && setRepo(r), (e) => live && setRepo({ repo: null, open: [], error: String((e as Error).message ?? e) }));
     return () => {
       live = false;
@@ -78,6 +84,7 @@ export function ProposeDialog({ p, table, onDone, onCancel }: { p: Proposal; tab
       prm = params.trim() ? JSON.parse(params) : {};
     } catch (e) {
       setErr(`params: ${String(e)}`);
+      setFixOpen(true);
       return;
     }
     setBusy(true);
@@ -92,6 +99,8 @@ export function ProposeDialog({ p, table, onDone, onCancel }: { p: Proposal; tab
         countermeasure: kind === "none" ? null : { kind, params: prm },
         scope,
         page_url: window.location.href,
+        symptom: symptom || null,
+        possible_cause: cause,
         ...(p.parts ? { parts: p.parts } : {}),
       });
       if (a.github) {
@@ -111,13 +120,13 @@ export function ProposeDialog({ p, table, onDone, onCancel }: { p: Proposal; tab
     return (
       <div className="modal-back" onClick={close}>
         <div className="modal propose-filed" onClick={(e) => e.stopPropagation()}>
-          <h2>Proposed in {repo?.repo}</h2>
+          <h2>Flagged in {repo?.repo}</h2>
           <p>
             Issue{" "}
             <a href={g.issue_url} target="_blank" rel="noreferrer">
               #{g.issue_number}
             </a>{" "}
-            is open for review.
+            is open. Someone who knows the data decides whether it is a problem.
             {g.impact ? (
               <>
                 {" "}
@@ -152,7 +161,7 @@ export function ProposeDialog({ p, table, onDone, onCancel }: { p: Proposal; tab
           ) : g.pull_error ? (
             <p className="error">The pull request with the rule could not be opened: {g.pull_error}. The issue says so.</p>
           ) : (
-            <p className="muted">No countermeasure yet: the issue holds the rows, for a rule to be added later.</p>
+            <p className="muted">The issue holds the rows, so a fix can be added once it is confirmed.</p>
           )}
           <div className="modal-actions">
             <button className="primary" onClick={close} autoFocus>
@@ -167,43 +176,64 @@ export function ProposeDialog({ p, table, onDone, onCancel }: { p: Proposal; tab
   return (
     <div className="modal-back" onClick={onCancel}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h2>Propose anomaly</h2>
+        <h2>Flag for review</h2>
         <div className="propose-form">
           <label>
             Title
             <input value={title} onChange={(e) => setTitle(e.target.value)} autoFocus />
           </label>
           <label>
-            Description
-            <textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What happened, what's the suspected cause?" />
+            What does it look like?
+            <select value={symptom} onChange={(e) => setSymptom(e.target.value)}>
+              <option value="">choose what fits best (optional)</option>
+              {Object.entries(symptoms).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            What looks different from usual?
+            <textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Describe what you see. You don't need to know why." />
+          </label>
+          <label>
+            Possible cause (optional)
+            <input value={cause} onChange={(e) => setCause(e.target.value)} placeholder="Only if you have a guess" />
           </label>
           <label>
             Affected columns
             <input value={columns} onChange={(e) => setColumns(e.target.value)} placeholder="none: the rows themselves" />
           </label>
-          <label>
-            Countermeasure
-            <select value={kind} onChange={(e) => changeKind(e.target.value)}>
-              {p.parts ? null : <option value="none">none (detection only)</option>}
-              {KINDS.map((k) => (
-                <option key={k}>{k}</option>
-              ))}
-            </select>
-            <span className="muted small">{KIND_HELP[kind] ?? "No countermeasure: it can't be deployed until one is added."}</span>
-          </label>
-          {kind !== "none" ? (
+          <details className="propose-fix" open={fixOpen} onToggle={(e) => setFixOpen(e.currentTarget.open)}>
+            <summary>
+              I know the fix
+              <span className="muted"> · {kind === "none" ? "optional" : `${kind}, ${scope}`}</span>
+            </summary>
             <label>
-              Params (JSON)
-              <textarea className="mono" rows={6} value={params} onChange={(e) => setParams(e.target.value)} />
+              Countermeasure
+              <select value={kind} onChange={(e) => changeKind(e.target.value)}>
+                {p.parts ? null : <option value="none">none</option>}
+                {KINDS.map((k) => (
+                  <option key={k}>{k}</option>
+                ))}
+              </select>
+              <span className="muted small">{KIND_HELP[kind] ?? "No fix: the finding is only flagged."}</span>
             </label>
-          ) : null}
-          <label>
-            Scope
-            <select value={scope} onChange={(e) => setScope(e.target.value as "standing" | "one-off")}>
-              <option value="standing">standing: every load from now on</option>
-              <option value="one-off">one-off: this incident only</option>
-            </select>
-          </label>
+            {kind !== "none" ? (
+              <label>
+                Params (JSON)
+                <textarea className="mono" rows={6} value={params} onChange={(e) => setParams(e.target.value)} />
+              </label>
+            ) : null}
+            <label>
+              Scope
+              <select value={scope} onChange={(e) => setScope(e.target.value as "standing" | "one-off")}>
+                <option value="standing">standing: every load from now on</option>
+                <option value="one-off">one-off: this incident only</option>
+              </select>
+            </label>
+          </details>
           {p.parts ? (
             <div className="muted small">
               {p.parts.length} rules, one file each:
@@ -255,7 +285,7 @@ export function ProposeDialog({ p, table, onDone, onCancel }: { p: Proposal; tab
         <div className="modal-actions">
           <button onClick={onCancel}>Cancel</button>
           <button className="primary" onClick={submit} disabled={busy || !title.trim()}>
-            Propose
+            {kind === "none" ? "Flag for review" : "Flag with this fix"}
           </button>
         </div>
       </div>

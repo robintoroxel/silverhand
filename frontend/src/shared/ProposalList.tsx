@@ -1,7 +1,7 @@
 // The proposals filed on GitHub for what a page's panel shows: a link to each issue (and its rule's pull request),
 // with its status in the colour of its mark on the diagram.
 
-import { STATUS_COLOR, STATUS_TEXT, type ProposalInfo } from "./proposals";
+import { STATUS_COLOR, statusText, type ProposalInfo } from "./proposals";
 
 export function ProposalList({ list }: { list: ProposalInfo[] }) {
   if (!list.length) return null;
@@ -17,7 +17,7 @@ export function ProposalList({ list }: { list: ProposalInfo[] }) {
             </a>{" "}
             {p.title}{" "}
             <span className="muted small">
-              {STATUS_TEXT[p.status]}
+              {statusText(p)}
               {p.pull ? (
                 <>
                   {" · "}

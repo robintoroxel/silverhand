@@ -1173,11 +1173,11 @@ export function WeekdayPatterns({ catalog, table, day, hour, win, seg, split, ag
               <div className="side-row">
                 {sel.h != null ? (
                   <button className="primary" onClick={() => propose(false)}>
-                    Propose this hour…
+                    Flag this hour…
                   </button>
                 ) : null}
                 <button className={sel.h == null ? "primary" : ""} onClick={() => propose(true)}>
-                  Propose the day…
+                  Flag the day…
                 </button>
                 <a className="small" href={countsHash({ day: dayKeyOf(sel.g), pick: sel.t.table })}>
                   Daily Counts ↗

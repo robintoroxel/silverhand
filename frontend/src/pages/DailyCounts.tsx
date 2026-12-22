@@ -1,7 +1,7 @@
 // Daily Counts: rows per cell of a zoomable, nested calendar, coloured by how far each cell is from usual
 // (by default the same weekday, and hour, in the 6 weeks before; shared/reference.ts). The levels come from the data: years or months at the
 // top, then days, then, for a table busy enough, hours and finer cells (15, 5 or 1 minute).
-// Click a day to read it, see what is far from usual on it, and propose an anomaly. The panel lists what is odd in view.
+// Click a day to read it, see what is far from usual on it, and flag it for review. The panel lists what is odd in view.
 
 import { startTransition, useEffect, useMemo, useRef, useState } from "react";
 import { api, ROWS_TRACK, type CalendarPlan, type Catalog, type CountEvent, type Counts, type FineCells, type GrainCells } from "../api";
@@ -2095,8 +2095,8 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
                             )}
                           </td>
                           <td>
-                            <button className="small" onClick={() => propose(t.name)} title={`Propose an anomaly on ${labelOf(t.name)} for this day`}>
-                              Propose…
+                            <button className="small" onClick={() => propose(t.name)} title={`Flag for review: ${labelOf(t.name)} on this day`}>
+                              Flag…
                             </button>
                           </td>
                         </tr>
@@ -2414,7 +2414,7 @@ function DayTable({ t, k, known, dayVal, days, event, onPropose }: { t: string; 
         </p>
       ) : null}
       <button className="primary" onClick={onPropose}>
-        Propose anomaly…
+        Flag for review…
       </button>
     </>
   );

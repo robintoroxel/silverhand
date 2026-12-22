@@ -402,7 +402,7 @@ export interface Anomaly {
   last_apply?: { run_id: string; rows_touched: number; applied_at: string; version: number } | null;
 }
 
-/** what Propose… filed in the rules repo (SILVERHAND_RULES_REPO), when one is set */
+/** what Flag for review filed in the rules repo (SILVERHAND_RULES_REPO), when one is set */
 export interface Filed {
   issue_number: number;
   issue_url: string;
@@ -424,6 +424,10 @@ export interface ProposalInfo {
   title: string;
   url: string;
   status: "proposed" | "in-review" | "deployed" | "dismissed" | "closed";
+  /** the verdict on it, from the issue's labels (null: filed before there was triage) */
+  triage: "needs-triage" | "confirmed" | "expected" | "duplicate" | "unclear" | null;
+  /** what it looks like, in words */
+  symptom: string | null;
   created_at: string;
   closed_at: string | null;
   table: string | null;
@@ -562,6 +566,8 @@ export const api = {
   /** the rules repo proposals go to (null: recorded locally only), and its open proposals on this table */
   issues: (table: string) => fetch(`/api/issues?table=${encodeURIComponent(table)}`).then((r) => json<{ repo: string | null; open: OpenIssue[]; error?: string }>(r)),
   counts: (table: string, grain: Grain, where?: WhereClause[]) => fetch(`/api/counts/${encodeURIComponent(table)}?grain=${grain}${whereQ(where)}`).then((r) => json<Counts>(r)),
+  /** what a finding can look like: key → words */
+  symptoms: () => fetch("/api/symptoms").then((r) => json<Record<string, string>>(r)),
   kinds: () => fetch("/api/kinds").then((r) => json<string[]>(r)),
   calendar: () => fetch("/api/calendar").then((r) => json<CalendarPlan>(r)),
   countsFine: (table: string, day: string, step: number, where?: WhereClause[]) =>
