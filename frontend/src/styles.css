@@ -1602,6 +1602,23 @@ td.seg-pick:hover {
   align-items: center;
   gap: 10px;
 }
+.view-bar .zoom-out {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 9px;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 6px;
+}
+.view-bar .zoom-out:not(:disabled):hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+.view-bar .zoom-out:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 
 /* Value Shapes: the canvas, and the value filter's drawer under it */
 .page-main {

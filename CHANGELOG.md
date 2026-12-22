@@ -2,6 +2,12 @@
 
 What each version of Silver Hand changed, newest first. There is no stable version yet: expect breaking changes. The app shows this file when you click the version in its header.
 
+## 0.11.0 · 2026-12-22
+
+Every diagram page has the same bar under the header: a table picker, the page's own switches, split by and usual is, and a zoom-out. Weekday Patterns and Value Shapes gain the table picker, a zoom-out button and the 0 key. On those two pages, a click on empty space clears the selection but keeps the table, its segment and split.
+
+- 0.11.0: one view bar on every page, with a table picker and a zoom-out (#55)
+
 ## 0.10.0 · 2026-12-22
 
 Value Shapes has a value filter for number columns: bands of conditions dragged over the column's histogram, like an equalizer's, show what would turn NULL, each band is proposed as a set_null rule, or several together in one issue and one pull request.

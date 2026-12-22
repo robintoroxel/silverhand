@@ -12,8 +12,9 @@ import { MarkCard, type Card } from "../shared/MarkCard";
 import { drawMark, hitMark, markTitle, overlaps, shown as shownProposal, useProposals, winOf, type Mark, type ProposalInfo } from "../shared/proposals";
 import { clampCam, cutText, fit, fly, prepare, useSize, useWheel, zoomAt, type Box, type Camera } from "../shared/canvas";
 import { countsHash, dayOf, fmtSeg, navigate, sameWin, segText, type SharedProps, type Win } from "../links";
-import { bySpanNoise, fmtWin, RefPicker, segClause, SelectionPanel, selPredicate, SpanTables } from "../shared/SelectionPanel";
-import { laneName, laneOf, lanesOf, laneWhere, SegmentControl, useSplits, type Lane } from "../shared/segments";
+import { bySpanNoise, fmtWin, segClause, SelectionPanel, selPredicate, SpanTables } from "../shared/SelectionPanel";
+import { laneName, laneOf, lanesOf, laneWhere, useSplits, type Lane } from "../shared/segments";
+import { ViewBar } from "../shared/ViewBar";
 import { fmtNum, isoNoZ } from "../format";
 import { calmRanker, ranker } from "../shared/rank";
 import { DAY_MULTIPLE, HOUR_MULTIPLE, HOUR_RULE, MULTIPLES, oddCells, oddOf, rebase, rowEvents, strengthOf, stronger, usualAtRef, type Odd, type OddCells, type UsualAt } from "./countEvents";
@@ -1975,39 +1976,24 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
 
   return (
     <>
-      <div className="view-bar">
-        <label className="view-ctl small">
-          <span className="muted small">Table</span>
-          <select value={tableUrl ?? ""} onChange={(e) => navigate(countsHash({ table: e.target.value || null, day }), true)}>
-            <option value="">All tables, nested in each day</option>
-            {[...cat.tables].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((t) => (
-              <option key={t.name} value={t.name}>
-                {t.database}.{t.schema}.{t.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        {segTable ? (
-          <SegmentControl
-            table={segTable}
-            splits={splits}
-            split={split}
-            seg={seg}
-            canSplit
-            onChange={(sp, sg) => navigate(countsHash({ table: tableUrl, pick: tableUrl ? null : pickUrl, day, win, seg: sg, split: sp }), true)}
-          />
-        ) : null}
-        {!segTable ? <span className="muted small">Select a table to split it or keep to a segment.</span> : null}
-        {plan ? (
-          <RefPicker against={against} tz={tz} selWin={selWin} onChange={(r) => navigate(go({ table, day, pick, win, against: r }), true)} />
-        ) : null}
-        <button type="button" className="zoom-out" onClick={home} disabled={!cam || !L || cam.s <= whole().s * 1.001} title="Zoom out to the whole span (0)" aria-label="Zoom out to the whole span">
-          <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
-            <circle cx="8.5" cy="8.5" r="6" fill="none" stroke="currentColor" strokeWidth="2.4" />
-            <path d="M5.5 8.5h6M13 13l5 5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
-          </svg>
-        </button>
-      </div>
+      <ViewBar
+        tables={cat.tables}
+        table={tableUrl}
+        allTables="All tables, nested in each day"
+        onTable={(t) => navigate(countsHash({ table: t, day }), true)}
+        segTable={segTable}
+        splits={splits}
+        split={split}
+        seg={seg}
+        canSplit
+        onSeg={(sp, sg) => navigate(countsHash({ table: tableUrl, pick: tableUrl ? null : pickUrl, day, win, seg: sg, split: sp }), true)}
+        against={against}
+        tz={tz}
+        selWin={selWin}
+        onRef={plan ? (r) => navigate(go({ table, day, pick, win, against: r }), true) : null}
+        onHome={home}
+        homeOff={!cam || !L || cam.s <= whole().s * 1.001}
+      />
       <div className="page-canvas map">
         <div className="canvas-wrap" ref={setWrap}>
           <canvas ref={cv} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => setHover(null)} onDoubleClick={onDouble} />

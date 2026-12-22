@@ -13,8 +13,9 @@ import { drawMark, hitMark, markTitle, overlaps, shown as shownProposal, useProp
 import { cutText, prepare, useSize, useWheel } from "../shared/canvas";
 import { Scrollbar } from "../shared/Scrollbar";
 import { countsHash, dayOf, fmtSeg, navigate, segText, shapesHash, type SharedProps, type Win } from "../links";
-import { fmtWin, RefPicker, SelectionPanel, selPredicate } from "../shared/SelectionPanel";
-import { laneWhere, SegmentControl, useSplits } from "../shared/segments";
+import { fmtWin, SelectionPanel, selPredicate } from "../shared/SelectionPanel";
+import { laneWhere, useSplits } from "../shared/segments";
+import { ViewBar } from "../shared/ViewBar";
 import { brief, fmtNum, fmtPct, isoNoZ, longDecimals, shapeName } from "../format";
 import { fmtDay } from "./time";
 import { COARSE, drawStrip, layStrips, readStrip, repeatsAt, scaleOf, type Strip } from "./valueStrips";
@@ -692,7 +693,11 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
       return setOpened(next);
     }
     const h = hit(e.clientX - r.left, e.clientY - r.top);
-    if (!h) return navigate(shapesHash({}), true);
+    if (!h) {
+      // empty space clears the selection but keeps the table, its segment and split, and the view
+      shown.current = `${table}.null.null`;
+      return navigate(shapesHash({ table }), true);
+    }
     // the period that holds the day of the link keeps that day: another page goes back to it
     // a week or month is selected as its window, so that other pages keep all of it
     const to = shapesHash({ table: h.col.c.table, column: h.col.c.column, day: h.i === dayAt && day ? day : prof.labels[h.i], win: prof.grain === "day" ? null : [prof.starts[h.i], prof.ends[h.i]] });
@@ -706,6 +711,20 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
     return { x0: a, x1: a + ww };
   };
   const clampY = (y: number) => Math.max(0, Math.min(Math.max(0, rows.h - size.h), y));
+  /** The zoom-out button and the 0 key: the whole span in view again, on the same columns. */
+  const zoomedIn = !!view && view.x1 - view.x0 < n - 1e-6;
+  const zoomOut = () => view && zoomedIn && flyTo(view, { x0: 0, x1: n, y: view.y });
+  const zoomOutRef = useRef(zoomOut);
+  zoomOutRef.current = zoomOut;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (e.key !== "0" || e.metaKey || e.ctrlKey || e.altKey || el.tagName === "SELECT" || el.tagName === "INPUT" || el.tagName === "TEXTAREA" || document.querySelector(".modal-back")) return;
+      zoomOutRef.current();
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, []);
   const onWheel = (to: (v: NonNullable<typeof view>) => NonNullable<typeof view>) => {
     stopFlight();
     setHover(null); // another cell is under the pointer now
@@ -776,28 +795,31 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
 
   return (
     <>
-      <div className="view-bar">
-        <div className="view-ctl">
-          <label className="check" title="Draw the usual shapes in lighter tones, to tell them apart">
-            <input type="checkbox" checked={bright} onChange={(e) => setBright(e.target.checked)} /> bright rivers
-          </label>
-          <label className="check" title="Hide columns that never had a rare shape, a value far outside its range, repeated ids or a placeholder">
-            <input type="checkbox" checked={onlyRare} onChange={(e) => setOnlyRare(e.target.checked)} /> only columns with something odd
-          </label>
-        </div>
-        {table ? (
-          <SegmentControl table={table} splits={splits} split={split} seg={seg} canSplit={false} onChange={(sp, sg) => navigate(shapesHash({ table, column, day, win, seg: sg, split: sp }), true)} />
-        ) : null}
-        {!table ? <span className="muted small">Select a table to split it or keep to a segment.</span> : null}
-        {prof ? (
-          <RefPicker
-            against={against}
-            tz={tz}
-            selWin={sel && selI !== null ? (win ?? [prof.starts[selI], prof.ends[selI]]) : tableDay ? (win ?? [prof.starts[tableDay.i], prof.ends[tableDay.i]]) : null}
-            onChange={(r) => navigate(shapesHash({ table, column, day, win, against: r }), true)}
-          />
-        ) : null}
-      </div>
+      <ViewBar
+        tables={catalog.tables}
+        table={table}
+        allTables="All tables"
+        onTable={(t) => navigate(shapesHash({ table: t, day }), true)}
+        segTable={table}
+        splits={splits}
+        split={split}
+        seg={seg}
+        canSplit={false}
+        onSeg={(sp, sg) => navigate(shapesHash({ table, column, day, win, seg: sg, split: sp }), true)}
+        against={against}
+        tz={tz}
+        selWin={prof ? (sel && selI !== null ? (win ?? [prof.starts[selI], prof.ends[selI]]) : tableDay ? (win ?? [prof.starts[tableDay.i], prof.ends[tableDay.i]]) : null) : null}
+        onRef={prof ? (r) => navigate(shapesHash({ table, column, day, win, against: r }), true) : null}
+        onHome={zoomOut}
+        homeOff={!zoomedIn}
+      >
+        <label className="check" title="Draw the usual shapes in lighter tones, to tell them apart">
+          <input type="checkbox" checked={bright} onChange={(e) => setBright(e.target.checked)} /> bright rivers
+        </label>
+        <label className="check" title="Hide columns that never had a rare shape, a value far outside its range, repeated ids or a placeholder">
+          <input type="checkbox" checked={onlyRare} onChange={(e) => setOnlyRare(e.target.checked)} /> only columns with something odd
+        </label>
+      </ViewBar>
       <div className="page-canvas">
         <div className="page-main">
           <div className="canvas-wrap" ref={setWrap}>
