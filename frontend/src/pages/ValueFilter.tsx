@@ -15,7 +15,7 @@ import { useSize } from "../shared/canvas";
 
 export type BandKind = FilterBand["kind"];
 
-interface Band {
+export interface Band {
   id: number;
   kind: BandKind;
   v: number;
@@ -40,7 +40,7 @@ const KIND_HELP: Record<BandKind, string> = {
   high: "High cut: values at or above a threshold (a unit ×1000, cents as euros)",
 };
 /** The band's curve as on the histogram: up where values pass, down where they are cut. */
-const KIND_PATH: Record<BandKind, string> = {
+export const KIND_PATH: Record<BandKind, string> = {
   low: "M2 10 L8 3 H22",
   notch: "M2 3 H9 L12 10 L15 3 H22",
   band: "M2 3 H6 L9 10 H15 L18 3 H22",
@@ -66,7 +66,7 @@ const MAIN_H = 44;
 const THIN_H = 8;
 const SNAP_PX = 8;
 
-const colorOf = (b: Band) => COLORS[(b.id - 1) % COLORS.length];
+export const colorOf = (b: Band) => COLORS[(b.id - 1) % COLORS.length];
 
 // ------------------------------------------------------------------ axis
 const g = (ax: ValueAxis, v: number) => (ax.log ? slog(v) : v);
@@ -79,7 +79,7 @@ function toU(ax: ValueAxis, v: number): number {
   return ax.tl + ((1 - ax.tl - ax.tr) * (g(ax, v) - g(ax, ax.lo))) / (g(ax, ax.hi) - g(ax, ax.lo));
 }
 
-function fromU(ax: ValueAxis, u: number): number {
+export function fromU(ax: ValueAxis, u: number): number {
   if (u < ax.tl) return ax.lo - Math.expm1((1 - u / ax.tl) * Math.log1p(ax.lo - ax.min));
   if (u > 1 - ax.tr) return ax.hi + Math.expm1(((u - (1 - ax.tr)) / ax.tr) * Math.log1p(ax.max - ax.hi));
   return gInv(ax, g(ax, ax.lo) + ((u - ax.tl) / (1 - ax.tl - ax.tr)) * (g(ax, ax.hi) - g(ax, ax.lo)));
@@ -101,7 +101,7 @@ function roundNumbers(ax: ValueAxis): number[] {
   return out.filter((v) => v >= ax.min && v <= ax.max);
 }
 
-const fmtV = (v: number | null | undefined) => (v === null || v === undefined ? "–" : Math.abs(v) >= 1e6 && Number.isInteger(v) ? v.toLocaleString("en-US") : fmtNum(v, 6));
+export const fmtV = (v: number | null | undefined) => (v === null || v === undefined ? "–" : Math.abs(v) >= 1e6 && Number.isInteger(v) ? v.toLocaleString("en-US") : fmtNum(v, 6));
 const parseV = (s: string) => {
   const v = Number(s.replace(/[,\s]/g, "").replace("−", "-"));
   return s.trim() !== "" && Number.isFinite(v) ? v : null;
@@ -113,6 +113,18 @@ function condText(b: Band): string {
   if (b.kind === "low") return `≤ ${fmtV(b.v)}`;
   return `in [${fmtV(Math.min(b.lo, b.hi))}, ${fmtV(Math.max(b.lo, b.hi))}]`;
 }
+
+/** A band's name and condition in one line. */
+export const bandText = (b: Band) => `${KIND_SHORT[b.kind]} ${condText(b)}`;
+/** Where a band takes values, on the axis from 0 to 1; a notch is a point. */
+export function bandZone(ax: ValueAxis, b: Band): [number, number] {
+  if (b.kind === "high") return [toU(ax, b.v), 1];
+  if (b.kind === "low") return [0, toU(ax, b.v)];
+  if (b.kind === "band") return [toU(ax, Math.min(b.lo, b.hi)), toU(ax, Math.max(b.lo, b.hi))];
+  return [toU(ax, b.v), toU(ax, b.v)];
+}
+/** Whether a band counts: on, and not silenced by another one's solo. */
+export const shownIn = (bands: Band[], b: Band) => b.on && (b.solo || !bands.some((z) => z.solo && z.on));
 
 interface Props {
   table: TableInfo;
@@ -127,15 +139,17 @@ interface Props {
   seg: Segment | null;
   /** a band to add (a placeholder row's notch); n tells two requests for the same band apart */
   start: { kind: BandKind; value: number; n: number } | null;
+  /** the column's bands: the page keeps them, so closing the filter doesn't lose them */
+  bands: Band[];
+  onBands: (to: (b: Band[]) => Band[]) => void;
   onPropose: (p: Proposal) => void;
   onClose: () => void;
 }
 
-export function ValueFilter({ table, column, prof, tz, rows, placeholders, win, seg, start, onPropose, onClose }: Props) {
+export function ValueFilter({ table, column, prof, tz, rows, placeholders, win, seg, start, bands, onBands: setBands, onPropose, onClose }: Props) {
   const [hist, setHist] = useState<ValueHistogram | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [bands, setBands] = useState<Band[]>([]);
-  const [selId, setSelId] = useState<number | null>(null);
+  const [selId, setSelId] = useState<number | null>(() => bands[bands.length - 1]?.id ?? null);
   const [view, setView] = useState<[number, number]>([0, 1]);
   const [after, setAfter] = useState(false);
   const [prev, setPrev] = useState<{ key: string; ids: number[]; focus: number | null; p: ValuePreview } | null>(null);
@@ -143,7 +157,7 @@ export function ValueFilter({ table, column, prof, tz, rows, placeholders, win, 
   const [readout, setReadout] = useState("");
   const [stripShare, setStripShare] = useState(true);
   const [stripHover, setStripHover] = useState<number | null>(null);
-  const next = useRef(1);
+  const next = useRef(1 + Math.max(0, ...bands.map((b) => b.id)));
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const W = useSize(box).w;
   const svg = useRef<SVGSVGElement>(null);
@@ -159,6 +173,26 @@ export function ValueFilter({ table, column, prof, tz, rows, placeholders, win, 
     };
   }, [table.name, column]);
   const ax = hist?.axis ?? null;
+
+  // the page's selection, on the same axis: its values are what one band over all of them takes in that window
+  const [picked, setPicked] = useState<{ key: string; n: number; bins: [number, number][] } | null>(null);
+  const pickKey = win ? JSON.stringify([win, seg]) : null;
+  useEffect(() => {
+    if (!ax || !win || !pickKey) return;
+    const ac = new AbortController();
+    const every: FilterBand = { kind: "low", value: Math.abs(ax.max) * 2 + 1, start: isoNoZ(win[0]), end: isoNoZ(win[1]), where: seg ? [segClause(table, seg)] : [], on: true };
+    const t = setTimeout(() => {
+      api
+        .valuePreview({ table: table.name, column, bands: [every], focus: null }, ac.signal)
+        .then((p) => setPicked({ key: pickKey, n: p.matches[0], bins: p.hist.map(([b, , c]) => [b, c]) }))
+        .catch((e) => (e as Error).name !== "AbortError" && setErr(String((e as Error).message ?? e)));
+    }, DEBOUNCE);
+    return () => {
+      clearTimeout(t);
+      ac.abort();
+    };
+  }, [ax, pickKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pick = picked && picked.key === pickKey ? picked : null;
 
   /** numbers among the placeholders, and the most frequent values: what a notch snaps to */
   const holds = useMemo(() => placeholders.map((p) => Number(p.value)).filter((v) => Number.isFinite(v)), [placeholders]);
@@ -183,7 +217,7 @@ export function ValueFilter({ table, column, prof, tz, rows, placeholders, win, 
         if (hi <= lo) hi = nice(lo + Math.abs(lo) + 1);
       }
     }
-    setBands([...bands, { id, kind, v, lo, hi, on: true, solo: false, win: null, seg }]);
+    setBands((bs) => [...bs, { id, kind, v, lo, hi, on: true, solo: false, win: null, seg }]);
     setSelId(id);
   };
   // the band a placeholder row asked for, once the axis is there; one already there is selected instead
@@ -404,6 +438,12 @@ export function ValueFilter({ table, column, prof, tz, rows, placeholders, win, 
         if (show) els.push(<rect key={`m${i}`} x={a} y={base - hy(m.n)} width={w} height={hy(m.n)} fill={colorOf(mb)} />);
       }
     }
+    // the page's selection: its share of each bar, lighter, on the same scale
+    for (const [i, c] of pick?.bins ?? []) {
+      const a = X(i / nb);
+      const z = X((i + 1) / nb);
+      if (z >= x0 && a <= x1) els.push(<rect key={`p${i}`} x={a} y={base - hy(c)} width={Math.max(1, z - a - 0.6)} height={hy(c)} fill="#fff" opacity={0.45} />);
+    }
     // the curve: flat where values pass, down where a band takes them
     let d = "";
     for (let px = x0; px <= x1; px += 2) {
@@ -472,7 +512,7 @@ export function ValueFilter({ table, column, prof, tz, rows, placeholders, win, 
     els.push(<text key="nt" x={nx + nw / 2} y={base + 15} className="vf-tick" fill="#d9dce3">NULL</text>);
     els.push(<text key="nn" x={nx + nw / 2} y={TOP - 6} className="vf-tick" fill="var(--accent)">+{fmtNum(total)}</text>);
     return els;
-  }, [ax, hist, W, view, bands, selId, P, after]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ax, hist, W, view, bands, selId, P, after, pick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ------------------------------------------------------------ day strip
   const n = prof.starts.length;
@@ -555,12 +595,18 @@ export function ValueFilter({ table, column, prof, tz, rows, placeholders, win, 
       lastLab = x;
       els.push(<line key={`ml${i}`} x1={x} x2={x} y1={laneTop} y2={bottom + 4} stroke="#2c2f37" />, <text key={`mt${i}`} x={x + 3} y={bottom + 14} className="vf-tick-s">{prof.grain === "month" ? l.slice(0, 4) : new Date(`${l}T12:00:00Z`).toLocaleString("en-GB", { month: "short", timeZone: "UTC" })}</text>);
     });
+    // the page's selection, outlined as on the river above
+    if (win) {
+      const a = sx0 + periodOf(win[0]) * bw;
+      const w = Math.max(3, (periodOf(win[1] - 1) + 1) * bw + sx0 - a);
+      els.push(<rect key="sel" x={a - 1} y={laneTop - 1} width={w + 1.5} height={bottom - laneTop + 2} fill="#fff" fillOpacity={0.12} stroke="#fff" strokeWidth={1.5} pointerEvents="none" />);
+    }
     if (stripHover !== null) {
       const x = sx0 + (stripHover + 0.5) * bw;
       els.push(<line key="hv" x1={x} x2={x} y1={laneTop} y2={bottom} stroke="#d9dce3" opacity={0.5} />);
     }
     return els;
-  }, [W, n, P, bands, selId, prof, stripShare, stripHover, stripH]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [W, n, P, bands, selId, prof, stripShare, stripHover, stripH, win?.[0], win?.[1]]); // eslint-disable-line react-hooks/exhaustive-deps
   const periodAt = (e: React.PointerEvent) => Math.max(0, Math.min(n - 1, Math.floor((ptX(e, e.currentTarget) - sx0) / bw)));
   const onStripDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (!main) return;
@@ -705,6 +751,12 @@ export function ValueFilter({ table, column, prof, tz, rows, placeholders, win, 
           <svg ref={svg} width={W} height={H} className="vf-hist" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onPointerLeave={() => !drag.current && setReadout("")} onDoubleClick={(e) => !(e.target as Element).closest("[data-h]") && setView([0, 1])}>
             {histSvg}
           </svg>
+          {win ? (
+            <div className="vf-picked small" title="The selection on the river above: outlined on the strip below, its values light on the histogram">
+              <i /> {fmtWin(win, tz)}
+              {seg ? `, ${segText(seg)}` : ""}: {pick ? `${fmtNum(pick.n)} values` : "…"}
+            </div>
+          ) : null}
           <div className="vf-strip-head small">
             <span className="muted">
               {main ? (

@@ -1729,6 +1729,14 @@ td.seg-pick:hover {
     scrollbar-gutter: stable;
   }
 }
+.vf-picked i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 3px;
+  border: 1.5px solid #fff;
+  background: rgba(255, 255, 255, 0.45);
+}
 .vf-plot {
   min-width: 0;
   overflow: hidden;

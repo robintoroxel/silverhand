@@ -21,6 +21,7 @@ interface Sample {
 }
 
 const SHOWN = 8; // columns listed before "all columns"
+const SHORT = 5; // example rows shown where they are kept short
 const SEGMENTS_MAX = 100; // a text column with more distinct values (names, e-mails, dates as text) names no segment
 const DEBOUNCE = 180; // ms: stepping through cells with the keys or clicks fetches only where it stops
 
@@ -58,13 +59,15 @@ interface Props {
   tz: string;
   /** the column the page is about (Value Shapes): listed first */
   column?: string | null;
+  /** the page is about that column alone: no heading, no other columns, fewer example rows */
+  only?: boolean;
   seg: Segment | null;
   onSeg: (s: Segment | null) => void;
   /** what the selection is compared with */
   against: Ref;
 }
 
-export function SelectionPanel({ table, win, tz, column, seg, onSeg, against }: Props) {
+export function SelectionPanel({ table, win, tz, column, only = false, seg, onSeg, against }: Props) {
   const pred = useMemo(() => selPredicate(table, win, seg), [table, win[0], win[1], seg?.column, seg?.value, seg?.not?.join("\u0000")]); // eslint-disable-line react-hooks/exhaustive-deps
   const key = JSON.stringify(pred) + (fmtRef(against) ?? "");
   const [contrast, setContrast] = useState<{ key: string; c: Contrast } | null>(null);
@@ -93,10 +96,15 @@ export function SelectionPanel({ table, win, tz, column, seg, onSeg, against }: 
 
   return (
     <div className="sel-panel">
+      {only && !seg ? null : (
       <div className="sel-what">
-        <span className="mono">{table.name}</span>
-        <span>{fmtWin(win, tz)}</span>
-        {column ? <span className="mono">{column}</span> : null}
+        {only ? null : (
+          <>
+            <span className="mono">{table.name}</span>
+            <span>{fmtWin(win, tz)}</span>
+            {column ? <span className="mono">{column}</span> : null}
+          </>
+        )}
         {seg ? (
           <span className="seg-chip" title="The rows, the comparison and the example rows keep to this segment">
             <span className="mono">{brief(segText(seg))}</span>
@@ -106,11 +114,12 @@ export function SelectionPanel({ table, win, tz, column, seg, onSeg, against }: 
           </span>
         ) : null}
       </div>
-      <p className="muted small">Ctrl+drag across cells (⌘ on a Mac), or Ctrl+click a second cell, to select a span.</p>
+      )}
+      {only ? null : <p className="muted small">Ctrl+drag across cells (⌘ on a Mac), or Ctrl+click a second cell, to select a span.</p>}
       {err ? <p className="err small">{err}</p> : null}
       <RowsVsRef c={c} win={win} table={table} />
-      <Columns c={c} column={column ?? null} hide={seg?.column ?? null} />
-      <Examples s={s} table={table} seg={seg} tz={tz} onSeg={onSeg} few={few(c)} />
+      <Columns c={c} column={column ?? null} only={only} hide={seg?.column ?? null} />
+      <Examples s={s} table={table} seg={seg} tz={tz} onSeg={onSeg} few={few(c)} short={only} />
     </div>
   );
 }
@@ -186,19 +195,20 @@ function moved(r: ContrastRow): string {
 }
 
 /** Each column against the reference, the most changed first (the page's column always first). */
-function Columns({ c, column, hide }: { c: Contrast | null; column: string | null; /** the segment's column: one value only */ hide: string | null }) {
+function Columns({ c, column, only, hide }: { c: Contrast | null; column: string | null; only: boolean; /** the segment's column: one value only */ hide: string | null }) {
   const [open, setOpen] = useState<string | null>(null);
   const [all, setAll] = useState(false);
   if (!c) return null;
   // the row rate is told above; a row-level measure that did not move says nothing
   const rows = c.rows.filter((r) => !r.column.startsWith("(row rate") && r.column !== hide && !(r.kind === "rows" && r.median_sel === r.median_non));
   if (!rows.length) return c.n_sel ? null : <p className="muted small">No rows in the selection.</p>;
-  const ordered = column ? [...rows.filter((r) => r.column === column), ...rows.filter((r) => r.column !== column)] : rows;
+  const ordered = only ? rows.filter((r) => r.column === column) : column ? [...rows.filter((r) => r.column === column), ...rows.filter((r) => r.column !== column)] : rows;
+  if (!ordered.length) return null;
   const shown = all ? ordered : ordered.slice(0, SHOWN);
   const max = Math.max(1, ...rows.map((r) => r.score));
   return (
     <div className="sel-cols">
-      <h4>Columns against the reference</h4>
+      <h4>{only ? "Its values against the reference" : "Columns against the reference"}</h4>
       <table className="grid small">
         <tbody>
           {shown.map((r) => {
@@ -242,7 +252,8 @@ function Columns({ c, column, hide }: { c: Contrast | null; column: string | nul
 }
 
 /** Example rows of the selection; a value of a column one can split by keeps the selection to its rows. */
-function Examples({ s, table, seg, tz, onSeg, few }: { s: Sample | null; table: TableInfo; seg: Segment | null; tz: string; onSeg: (s: Segment) => void; few: Set<string> }) {
+function Examples({ s, table, seg, tz, onSeg, few, short }: { s: Sample | null; table: TableInfo; seg: Segment | null; tz: string; onSeg: (s: Segment) => void; few: Set<string>; /** the first few rows, the others behind a link */ short: boolean }) {
+  const [all, setAll] = useState(false);
   if (!s) return null;
   if (!s.rows.length) return null;
   const kind = new Map(table.columns.map((c) => [c.name, c]));
@@ -251,11 +262,13 @@ function Examples({ s, table, seg, tz, onSeg, few }: { s: Sample | null; table: 
     const c = kind.get(col);
     return !!c && !table.key.includes(col) && (few.has(col) || c.role === "id");
   };
+  const rows = short && !all ? s.rows.slice(0, SHORT) : s.rows;
+  const canPick = (col: string, v: Cell) => v !== null && splits(col) && !(seg && seg.column === col);
   const show = (col: string, v: Cell) => (v === null ? "∅" : col === table.x && typeof v === "string" ? localTime(v, tz) : String(v));
   return (
     <div className="sel-examples">
       <h4>
-        Example rows <span className="muted small">{s.n > s.rows.length ? `${s.rows.length} of ${fmtNum(s.n)}` : ""}</span>
+        Example rows <span className="muted small">{s.n > rows.length ? `${rows.length} of ${fmtNum(s.n)}` : ""}</span>
       </h4>
       <div className="sel-scroll">
         <table className="grid small mono">
@@ -267,11 +280,11 @@ function Examples({ s, table, seg, tz, onSeg, few }: { s: Sample | null; table: 
             </tr>
           </thead>
           <tbody>
-            {s.rows.map((r, i) => (
+            {rows.map((r, i) => (
               <tr key={i}>
                 {r.map((v, j) => {
                   const col = s.columns[j];
-                  const can = v !== null && splits(col) && !(seg && seg.column === col);
+                  const can = canPick(col, v);
                   return (
                     <td key={j} className={can ? "seg-pick" : v === null ? "muted" : ""} title={can ? `Only rows where ${col} = ${String(v)}` : undefined} onClick={can ? () => onSeg({ column: col, value: String(v) }) : undefined}>
                       {brief(show(col, v))}
@@ -283,7 +296,12 @@ function Examples({ s, table, seg, tz, onSeg, few }: { s: Sample | null; table: 
           </tbody>
         </table>
       </div>
-      <p className="muted small">Click an underlined value to keep the selection to its rows.</p>
+      {short && s.rows.length > SHORT ? (
+        <button type="button" className="small link" onClick={() => setAll(!all)}>
+          {all ? "fewer rows" : `${s.rows.length} rows`}
+        </button>
+      ) : null}
+      {rows.some((r) => r.some((v, j) => canPick(s.columns[j], v))) ? <p className="muted small">Click an underlined value to keep the selection to its rows.</p> : null}
     </div>
   );
 }

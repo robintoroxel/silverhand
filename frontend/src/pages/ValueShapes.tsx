@@ -5,7 +5,7 @@
 // and flag it for review. The panel lists what is odd in the periods in view.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type Catalog, type ShapeColumn, type ShapeProfile } from "../api";
+import { api, type Catalog, type ShapeColumn, type ShapeProfile, type ValueHistogram } from "../api";
 import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
 import { ProposalList } from "../shared/ProposalList";
 import { MarkCard, type Card } from "../shared/MarkCard";
@@ -21,7 +21,8 @@ import { brief, fmtNum, fmtPct, isoNoZ, longDecimals, shapeName } from "../forma
 import { fmtDay } from "./time";
 import { COARSE, drawStrip, layStrips, readStrip, repeatsAt, scaleOf, type Strip } from "./valueStrips";
 import { LoadingNote } from "../shared/LoadingNote";
-import { ValueFilter, type BandKind } from "./ValueFilter";
+import { ValueFilter, type Band, type BandKind } from "./ValueFilter";
+import { drawHistogram, HIST_GAP, HIST_H, readHistogram, useFilters, useHistograms } from "./valueHistogram";
 
 const LW = 200; // label column, px
 const AXIS = 16; // the dates along the top, px
@@ -52,7 +53,9 @@ function sizeOf(col: Col, loud: boolean): Size {
   return { lane, river, strips, h: Math.max(h, NAME_H) };
 }
 const RG = 10; // gap above a column
+const HIST_RG = 22; // and above one with a histogram, which must not read as part of the column over it
 const FH = 22; // the line that stands for a table's quiet columns
+const DOUBLE = 260; // ms a click waits for a second one before the filter opens
 const RARE_W = 3; // px a rare bar is wide at least
 const MONO = "13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 const BG = "#0f1114";
@@ -125,7 +128,7 @@ const holdText = (v: string) => (v.trim() === "" ? "empty text" : written(v));
 
 /** The line of a table's quiet columns (ids, flags and text with nothing odd): `cols` are the ones it stands for. */
 type Fold = { kind: "fold"; table: string; cols: Col[]; open: boolean; y: number };
-type Row = { kind: "table"; table: string; y: number } | Fold | { kind: "col"; col: Col; size: Size; y: number };
+type Row = { kind: "table"; table: string; y: number } | Fold | { kind: "col"; col: Col; size: Size; y: number; /** room above y for the histogram of a column with filters, else 0 */ hist: number };
 
 /** What a fold line says. Nulls are named: they are gaps in a river, and folding must not hide them. */
 function foldText(r: Fold): string {
@@ -204,6 +207,7 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
   const [proposal, setProposal] = useState<Proposal | null>(null);
   /** the value filter's column, and the band it opened with (a placeholder's notch); n tells openings apart */
   const [filter, setFilter] = useState<{ table: string; column: string; start: { kind: BandKind; value: number; n: number } | null } | null>(null);
+  const [overHist, setOverHist] = useState<{ col: Col; x: number; y: number } | null>(null);
   /** Ctrl+drag across a column's periods: the span it will select */
   const [sweep, setSweep] = useState<{ col: Col; a: number; b: number } | null>(null);
   useEffect(() => localStorage.setItem("sh.shapes.onlyRare", onlyRare ? "1" : "0"), [onlyRare]);
@@ -220,20 +224,23 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
   const most = useMemo(() => cols.reduce((m, c) => c.rareAt.reduce((a, b) => Math.max(a, b), m), 1), [cols]);
   const colorOf = (col: Col, j: number) => (bright ? col.color : col.quiet)[j];
 
+  const filters = useFilters(catalog.dataset);
   const rows = useMemo(() => {
     const out: Row[] = [];
     let y = AXIS;
     const add = (col: Col) => {
       const size = sizeOf(col, col.rare || col.hold.size > 0);
-      out.push({ kind: "col", col, size, y: y + RG });
-      y += RG + size.h;
+      const hist = filters.of(col.id).length ? HIST_H + HIST_GAP : 0;
+      const top = (hist ? HIST_RG : RG) + hist;
+      out.push({ kind: "col", col, size, y: y + top, hist });
+      y += top + size.h;
     };
     for (const name of new Set(cols.map((c) => c.c.table))) {
       const open = !onlyRare && opened.has(name);
       const all = cols.filter((c) => c.c.table === name);
       // the selected column is never folded away; in an open group it keeps its place
       const isOdd = (c: Col) => c.odd || c.hold.size > 0;
-      const loud = all.filter((c) => isOdd(c) || (!onlyRare && (c.c.bands || c.c.times)) || (!open && c.id === `${table}.${column}`));
+      const loud = all.filter((c) => isOdd(c) || filters.of(c.id).length > 0 || (!onlyRare && (c.c.bands || c.c.times)) || (!open && c.id === `${table}.${column}`));
       const quiet = all.filter((c) => !loud.includes(c));
       if (onlyRare && !loud.length) continue;
       out.push({ kind: "table", table: name, y });
@@ -245,7 +252,7 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
       if (open) quiet.forEach(add);
     }
     return { list: out, h: y + 12 };
-  }, [cols, onlyRare, opened, table, column]);
+  }, [cols, onlyRare, opened, table, column, filters.all]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // a link's day may be any day: the period that holds it (on weeks or months, a period's label is its first day)
   const dayAt = prof && day ? periodOfDay(prof, day) : -1;
@@ -317,7 +324,7 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
     shown.current = k;
     let { x0, x1, y } = view;
     if (r.kind !== "col") y = Math.max(0, Math.min(r.y - AXIS, rows.h - size.h));
-    else if (r.y - PIN < y || r.y + r.size.h > y + size.h) y = Math.max(0, r.y - size.h / 3);
+    else if (r.y - r.hist - PIN < y || r.y + r.size.h > y + size.h) y = Math.max(0, r.y - size.h / 3);
     if (clicked.current) {
       // a click on the page: the period is in view already
       clicked.current = false;
@@ -353,6 +360,22 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
   const plotW = Math.max(10, size.w - LW - 12);
   const xOf = (i: number) => (view ? LW + ((i - view.x0) / (view.x1 - view.x0)) * plotW : 0);
   const iOf = (px: number) => (view ? view.x0 + ((px - LW) / plotW) * (view.x1 - view.x0) : 0);
+
+  // the histograms of the columns with filters in view
+  const hists = useHistograms(
+    catalog.dataset,
+    catalog.generation,
+    view && size.h ? rows.list.flatMap((r) => (r.kind === "col" && r.hist && r.y + r.size.h > view.y && r.y - r.hist < view.y + size.h ? [{ id: r.col.id, table: r.col.c.table, column: r.col.c.column }] : [])) : [],
+  );
+  // the filter opens under the canvas and takes its height: its column stays in view
+  useEffect(() => {
+    if (!filter || !size.h) return;
+    const r = rows.list.find((x) => x.kind === "col" && x.col.c.table === filter.table && x.col.c.column === filter.column);
+    if (r?.kind !== "col") return;
+    const top = r.y - r.hist - PIN;
+    const low = r.y + r.size.h + 8 - size.h; // no farther than it takes: the column was just clicked
+    setView((v) => v && (top < v.y || low > v.y ? { ...v, y: Math.max(0, Math.min(top, Math.max(v.y, low), rows.h - size.h)) } : v));
+  }, [filter?.table, filter?.column, size.h]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------------------------------------------------------------- draw
   /**
@@ -451,7 +474,7 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
     }
     for (const r of rows.list) {
       const y = r.y - view.y;
-      if (y > size.h || y + (r.kind === "col" ? r.size.h : TH) + RG < 0) continue;
+      if (y - (r.kind === "col" ? r.hist : 0) > size.h || y + (r.kind === "col" ? r.size.h : TH) + RG < 0) continue;
       if (r.kind === "table") {
         ctx.fillStyle = "#e8eaee";
         ctx.font = "600 14px system-ui, sans-serif";
@@ -472,14 +495,15 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
       }
       const col = r.col;
       const { lane: LH, river: RH, strips, h: CH } = r.size;
-      const mid = Math.max(16, (LH + RH) / 2); // the name stands beside the lane and river, or at the top
       const isSel = sel?.col === col;
       ctx.fillStyle = isSel ? "#ffffff" : "#b5bcc7";
       ctx.font = `${isSel ? 600 : 400} 14px system-ui, sans-serif`;
       ctx.textAlign = "left";
       const up = col.hold.size ? 9 : 0; // room for a third line
       const nameW = LW - 20;
-      ctx.fillText(cutText(ctx, col.c.column, nameW), 16, y + mid - 8 - up);
+      // the name stands beside the lane and river, or at the top: of its histogram, where it has one
+      const mid = r.hist ? 18 + up - r.hist : Math.max(16, (LH + RH) / 2);
+      ctx.fillText(cutText(ctx, col.c.column, r.hist ? nameW - 62 : nameW), 16, y + mid - 8 - up);
       ctx.fillStyle = "#6c7480";
       ctx.font = "11px system-ui, sans-serif";
       ctx.fillText(cutText(ctx, aboutCol(col.c), strips.length && !(LH + RH) ? 96 : nameW), 16, y + mid + 9 - up);
@@ -501,6 +525,17 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
           ctx.fillText(ends[0], LW - 6, y + s.y + 5);
           ctx.fillText(ends[1], LW - 6, y + s.y + s.h - 5);
         }
+      }
+      if (r.hist) {
+        const hy = y - HIST_GAP - HIST_H;
+        const on = filters.of(col.id);
+        const isOpen = filter?.table === col.c.table && filter.column === col.c.column;
+        drawHistogram(ctx, hists[col.id], on, LW, hy, plotW, isOpen || overHist?.col === col);
+        ctx.textBaseline = "middle";
+        ctx.textAlign = "right";
+        ctx.font = "10px system-ui, sans-serif";
+        ctx.fillStyle = "#e8eaee";
+        ctx.fillText(`${on.length} ${on.length === 1 ? "filter" : "filters"}`, LW - 6, hy + HIST_H / 2);
       }
       inPlot(() => {
         for (const s of strips) drawStrip(ctx, col.c, s, y, { x: xOf, i0, i1, grain: prof.grain, w: Math.max(1, bw - gap), left: LW, width: plotW });
@@ -614,11 +649,25 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
   const hit = (px: number, py: number): { col: Col; i: number; strip: Strip | null; f: number } | null => {
     if (!view || !prof || px < LW) return null;
     const y = py + view.y;
-    const r = rows.list.find((x) => x.kind === "col" && y >= x.y - RG && y < x.y + x.size.h);
+    const r = rows.list.find((x) => x.kind === "col" && y >= x.y - (x.hist ? HIST_GAP : RG) && y < x.y + x.size.h);
     if (!r || r.kind !== "col") return null;
     const i = Math.floor(iOf(px));
     const strip = r.size.strips.find((s) => y >= r.y + s.y && y < r.y + s.y + s.h) ?? null;
     return i >= 0 && i < n ? { col: r.col, i, strip, f: strip ? (y - r.y - strip.y) / strip.h : 0 } : null;
+  };
+  /** The column whose histogram is there. */
+  const histAt = (px: number, py: number): Col | null => {
+    if (!view || px < LW || px > LW + plotW || py < AXIS) return null;
+    const y = py + view.y + HIST_GAP;
+    const r = rows.list.find((x) => x.kind === "col" && x.hist > 0 && y >= x.y - HIST_H && y < x.y);
+    return r?.kind === "col" ? r.col : null;
+  };
+  /** The column whose name is there. */
+  const nameAt = (px: number, py: number): Col | null => {
+    if (!view || px >= LW) return null;
+    const y = py + view.y;
+    const r = rows.list.find((x) => x.kind === "col" && y >= x.y - x.hist - RG && y < x.y + x.size.h);
+    return r?.kind === "col" ? r.col : null;
   };
   const foldAt = (py: number): Fold | null => {
     if (!view) return null;
@@ -626,6 +675,8 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
     const r = rows.list.find((x) => x.kind === "fold" && y >= x.y && y < x.y + FH);
     return r?.kind === "fold" ? r : null;
   };
+  const opening = useRef<number | undefined>(undefined);
+  useEffect(() => () => clearTimeout(opening.current), []);
   const drag = useRef<{ x: number; y: number; v: { x0: number; x1: number; y: number }; moved: boolean } | null>(null);
   const onDown = (e: React.PointerEvent) => {
     if (!view) return;
@@ -657,6 +708,7 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
         const w = g.v.x1 - g.v.x0;
         setView({ ...clampX(g.v.x0 - (dx / plotW) * w, w), y: clampY(g.v.y - dy) });
         setHover(null);
+        setOverHist(null);
         setOverFold(null);
         return;
       }
@@ -665,6 +717,8 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
     const m = hitMark(marks.current, e.clientX - r.left, e.clientY - r.top);
     setOverMark(!!m);
     (e.currentTarget as HTMLCanvasElement).title = m ? markTitle(m) : "";
+    const hc = m ? null : histAt(e.clientX - r.left, e.clientY - r.top);
+    setOverHist(hc && { col: hc, x: e.clientX - r.left, y: e.clientY - r.top });
     const h = hit(e.clientX - r.left, e.clientY - r.top);
     setHover(h ? { ...h, x: e.clientX - r.left, y: e.clientY - r.top } : null);
   };
@@ -694,6 +748,14 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
       if (!next.delete(fold.table)) next.add(fold.table);
       return setOpened(next);
     }
+    // a column's name or histogram: the column, with the day or span that is selected
+    const name = histAt(e.clientX - r.left, e.clientY - r.top) ?? nameAt(e.clientX - r.left, e.clientY - r.top);
+    if (name) {
+      const to = shapesHash({ table: name.c.table, column: name.c.column, day, win, seg: name.c.table === table ? seg : null });
+      clicked.current = to !== window.location.hash;
+      navigate(to, true);
+      return follow(name);
+    }
     const h = hit(e.clientX - r.left, e.clientY - r.top);
     if (!h) {
       // empty space clears the selection but keeps the table, its segment and split, and the view
@@ -705,6 +767,7 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
     const to = shapesHash({ table: h.col.c.table, column: h.col.c.column, day: h.i === dayAt && day ? day : prof.labels[h.i], win: prof.grain === "day" ? null : [prof.starts[h.i], prof.ends[h.i]] });
     clicked.current = to !== window.location.hash;
     navigate(to, true);
+    follow(h.col);
   };
   /** Time can't be panned or zoomed past the data's ends. */
   const clampX = (x0: number, w: number) => {
@@ -733,14 +796,16 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
   });
   /** Double-click: three times closer in time, at the pointer (not on the names, a fold or a mark). */
   const onDouble = (e: React.MouseEvent) => {
+    clearTimeout(opening.current);
     const r = (e.currentTarget as Element).getBoundingClientRect();
     const x = e.clientX - r.left;
-    if (x < LW || foldAt(e.clientY - r.top) || hitMark(marks.current, x, e.clientY - r.top)) return;
+    if (x < LW || histAt(x, e.clientY - r.top) || foldAt(e.clientY - r.top) || hitMark(marks.current, x, e.clientY - r.top)) return;
     zoomTo(3, (x - LW) / plotW);
   };
   const onWheel = (to: (v: NonNullable<typeof view>) => NonNullable<typeof view>) => {
     stopFlight();
     setHover(null); // another cell is under the pointer now
+    setOverHist(null);
     setOverFold(null);
     setView((v) => (v ? to(v) : v));
   };
@@ -804,190 +869,18 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
   const filterCol = filter ? cols.find((c) => c.c.table === filter.table && c.c.column === filter.column) : undefined;
   const openFilter = (t: string, c: string, start: { kind: BandKind; value: number } | null) => setFilter({ table: t, column: c, start: start && { ...start, n: Date.now() } });
 
-  if (err) return <div className="empty">Couldn't load the value shapes: {err}</div>;
+  /** The filter follows the clicked row: a number column's opens under the canvas, any other column closes it. */
+  const follow = (col: Col) => {
+    clearTimeout(opening.current);
+    const go = () => (col.c.bands ? openFilter(col.c.table, col.c.column, null) : setFilter(null));
+    // opening or closing moves the rows: not before a double-click could have come
+    if (!!filter === !!col.c.bands) go();
+    else opening.current = window.setTimeout(go, DOUBLE);
+  };
 
-  return (
-    <>
-      <ViewBar
-        tables={catalog.tables}
-        table={table}
-        allTables="All tables"
-        onTable={(t) => navigate(shapesHash({ table: t, day }), true)}
-        segTable={table}
-        splits={splits}
-        split={split}
-        seg={seg}
-        canSplit={false}
-        onSeg={(sp, sg) => navigate(shapesHash({ table, column, day, win, seg: sg, split: sp }), true)}
-        against={against}
-        tz={tz}
-        selWin={prof ? (sel && selI !== null ? (win ?? [prof.starts[selI], prof.ends[selI]]) : tableDay ? (win ?? [prof.starts[tableDay.i], prof.ends[tableDay.i]]) : null) : null}
-        onRef={prof ? (r) => navigate(shapesHash({ table, column, day, win, against: r }), true) : null}
-        onHome={zoomOut}
-        homeOff={!zoomedIn}
-      >
-        <label className="check" title="Draw the usual shapes in lighter tones, to tell them apart">
-          <input type="checkbox" checked={bright} onChange={(e) => setBright(e.target.checked)} /> bright rivers
-        </label>
-        <label className="check" title="Hide columns that never had a rare shape, a value far outside its range, repeated ids or a placeholder">
-          <input type="checkbox" checked={onlyRare} onChange={(e) => setOnlyRare(e.target.checked)} /> only columns with something odd
-        </label>
-      </ViewBar>
-      <div className="page-canvas">
-        <div className="page-main">
-          <div className="canvas-wrap" ref={setWrap}>
-            <canvas ref={cv} style={overFold || overMark ? { cursor: "pointer" } : undefined} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => (setHover(null), setOverFold(null))} onDoubleClick={onDouble} />
-            {card ? <MarkCard card={card} tz={tz} onClose={() => setCard(null)} /> : null}
-            {prof && view ? (
-              <Scrollbar
-                total={rows.h}
-                shown={size.h}
-                pos={view.y}
-                top={0}
-                height={size.h}
-                onScroll={(y) => {
-                  setHover(null);
-                  setOverFold(null);
-                  setView((v) => v && { ...v, y: clampY(y) });
-                }}
-              />
-            ) : null}
-            {!prof ? <LoadingNote>Reading every value…</LoadingNote> : null}
-            {hover && prof ? <ShapeTip col={hover.col} i={hover.i} strip={hover.strip} f={hover.f} x={hover.x} y={hover.y} w={size.w} prof={prof} shapesAt={shapesAt} /> : null}
-          </div>
-          {filter && filterCol && prof ? (
-            <ValueFilter
-              key={`${filter.table}.${filter.column}`}
-              table={catalog.tables.find((t) => t.name === filter.table)!}
-              column={filter.column}
-              prof={prof}
-              tz={tz}
-              rows={filterCol.c.rows}
-              placeholders={filterCol.c.placeholders}
-              win={sel && selI !== null ? (win ?? [prof.starts[selI], prof.ends[selI]]) : win}
-              seg={filter.table === table ? seg : null}
-              start={filter.start}
-              onPropose={setProposal}
-              onClose={() => setFilter(null)}
-            />
-          ) : null}
-        </div>
-        <aside className="side">
-          {segLoading ? <p className="muted small">Reading {table}'s columns for {segText(seg!)} only…</p> : null}
-          <p className="muted small">
-            Every column over time, one bar per {prof?.grain ?? "day"}. Hover to read it, click to select it.
-          </p>
-          <details className="side-more muted small">
-            <summary>How to read this</summary>
-            <p>
-              <b>Text</b> is reduced to its shape: <b>A</b> for a run of capitals, <b>a</b> for lower case, <b>9</b> for digits. Usual shapes (≥ {fmtPct(prof?.usual_share ?? 0.05)} of the values, or seen on at least half of the days) are{" "}
-              <span className="dot" style={{ background: (bright ? SLATE : QUIET)[0] }} /> slate, nulls dark gaps. Rare shapes stand in the lane above in hot colours <span className="dot" style={{ background: HOT[0] }} />
-              <span className="dot" style={{ background: HOT[1] }} />, on a log scale shared by all columns, the biggest one with an example.
-            </p>
-            <p>
-              <b>Numbers</b>: the median as a light line, the middle 50 % and 90 % of the values as bands. Values far outside the column's usual range, and numbers in a rare shape, stand in the lane above.
-            </p>
-            <p>
-              <b>Times</b>: the hour of day ({tz}) and the day of the month, lighter where more values fall, amber where they pile up as they hardly ever do in this column; the precision, stepped back where it is usual for the column (
-              {(prof?.precisions ?? []).map((name, k) => (
-                <span key={name}>
-                  {k ? ", " : ""}
-                  <span className="dot" style={{ background: COARSE[k] }} /> {name}
-                </span>
-              ))}
-              ); and the time since the table's other timestamps, with red ticks for values far outside its usual range.
-            </p>
-            <p>
-              <b>Every column</b>: nulls, and distinct values. For ids that is the share that is distinct: red where values repeat that usually don't.
-            </p>
-            <p>
-              <span className="hold-chip">placeholder?</span> names values that probably stand for a missing one (-999999, N/A, 1900-01-01), with a light cap on the periods that have them. <b>Odd in view</b> lists the runs of periods in view with something odd, per column, the largest share of odd values first. Ids, flags and text with nothing odd are folded into one line per table: click it to show them.
-            </p>
-            <Controls
-              items={[
-                [<>Scroll, <kbd>↑</kbd><kbd>↓</kbd></>, "more columns"],
-                [<>Shift+scroll, drag, <kbd>←</kbd><kbd>→</kbd></>, "pan in time"],
-                [<>Ctrl+scroll, pinch, <kbd>+</kbd><kbd>−</kbd></>, "zoom in time"],
-                [<kbd>0</kbd>, "whole span"],
-                ["Double-click", "zoom in there"],
-                ["Click", `read a ${prof?.grain ?? "day"} of a column; on empty space, clear`],
-                ["Click a folded line", "show its columns"],
-                ...CTL_SELECT,
-              ]}
-            />
-          </details>
-          {sel && prof ? (
-            <section className="side-sel">
-              <h3>
-                {sel.col.c.table}.{sel.col.c.column}
-              </h3>
-              {selI !== null ? (
-                <>
-                  <p>
-                    <b>{prof.grain === "day" ? fmtDay(prof.labels[selI]) : `${prof.grain} of ${prof.labels[selI]}`}</b> · {fmtNum(sel.col.c.rows[selI])} rows, {fmtNum(sel.col.c.rows[selI] - sel.col.nonnull[selI])} null
-                  </p>
-                  <Facts col={sel.col} i={selI} prof={prof} />
-                  {sel.col.c.shapes.length ? (
-                  <table className="grid small">
-                    <thead>
-                      <tr>
-                        <th />
-                        <th>shape</th>
-                        <th className="num">values</th>
-                        <th className="num">share</th>
-                        <th>example</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {shapesAt(sel.col, selI).map((x) => (
-                        <tr key={x.j} className={x.s.usual ? "" : "rare"}>
-                          <td>
-                            <span className="dot" style={{ background: sel.col.color[x.j] }} title={x.s.usual ? "usual" : "rare"} />
-                          </td>
-                          <td className="mono" title={x.s.shape}>
-                            {shapeName(x.s.shape)}
-                          </td>
-                          <td className="num">{fmtNum(x.k)}</td>
-                          <td className="num">{fmtPct(x.k / Math.max(1, sel.col.nonnull[selI]), 1)}</td>
-                          <td className="mono ellipsis" title={x.ex}>
-                            {brief(x.ex)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  ) : null}
-                  <span className="side-actions">
-                    <button className="primary" onClick={propose}>
-                      Flag for review…
-                    </button>
-                    {sel.col.c.bands ? (
-                      <button onClick={() => openFilter(sel.col.c.table, sel.col.c.column, null)} title="Choose wrong values on a histogram, see what turns NULL, and propose a rule">
-                        Clean values…
-                      </button>
-                    ) : null}
-                  </span>
-                  <ProposalList
-                    list={proposals.filter((p) => {
-                      const w = winOf(p);
-                      const [a, b] = win ?? [prof.starts[selI], prof.ends[selI]];
-                      return p.table === sel.col.c.table && (!p.columns.length || p.columns.includes(sel.col.c.column)) && !!w && overlaps(w, a, b);
-                    })}
-                  />
-                  <SelectionPanel
-                    table={catalog.tables.find((x) => x.name === sel.col.c.table)!}
-                    win={win ?? [prof.starts[selI], prof.ends[selI]]}
-                    tz={tz}
-                    column={sel.col.c.column}
-                    seg={seg}
-                    against={against}
-                    onSeg={(sg) => navigate(shapesHash({ table, column, day, win, seg: sg, split: split && sg && sg.column !== split ? null : undefined }), true)}
-                  />
-                </>
-              ) : (
-                <p className="muted">Click a bar of this column to read that {prof.grain}.</p>
-              )}
-              {sel.col.c.placeholders.length ? (
+  /** the selected column's likely placeholders, under the day's numbers: often the reason to filter */
+  const holdTable =
+    sel && prof && sel.col.c.placeholders.length ? (
                 <>
                   <h4>
                     <span className="hold-chip">placeholder?</span>
@@ -1029,7 +922,204 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
                     </tbody>
                   </table>
                 </>
-              ) : null}
+              ) : null;
+
+  // a column picked elsewhere (a link, Odd in view): an open filter goes with it
+  useEffect(() => {
+    if (filter && sel && filterCol !== sel.col) follow(sel.col);
+  }, [sel?.col.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (err) return <div className="empty">Couldn't load the value shapes: {err}</div>;
+
+  return (
+    <>
+      <ViewBar
+        tables={catalog.tables}
+        table={table}
+        allTables="All tables"
+        onTable={(t) => navigate(shapesHash({ table: t, day }), true)}
+        segTable={table}
+        splits={splits}
+        split={split}
+        seg={seg}
+        canSplit={false}
+        onSeg={(sp, sg) => navigate(shapesHash({ table, column, day, win, seg: sg, split: sp }), true)}
+        against={against}
+        tz={tz}
+        selWin={prof ? (sel && selI !== null ? (win ?? [prof.starts[selI], prof.ends[selI]]) : tableDay ? (win ?? [prof.starts[tableDay.i], prof.ends[tableDay.i]]) : null) : null}
+        onRef={prof ? (r) => navigate(shapesHash({ table, column, day, win, against: r }), true) : null}
+        onHome={zoomOut}
+        homeOff={!zoomedIn}
+      >
+        <label className="check" title="Draw the usual shapes in lighter tones, to tell them apart">
+          <input type="checkbox" checked={bright} onChange={(e) => setBright(e.target.checked)} /> bright rivers
+        </label>
+        <label className="check" title="Hide columns that never had a rare shape, a value far outside its range, repeated ids or a placeholder">
+          <input type="checkbox" checked={onlyRare} onChange={(e) => setOnlyRare(e.target.checked)} /> only columns with something odd
+        </label>
+      </ViewBar>
+      <div className="page-canvas">
+        <div className="page-main">
+          <div className="canvas-wrap" ref={setWrap}>
+            <canvas ref={cv} style={overFold || overMark || overHist ? { cursor: "pointer" } : undefined} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => (setHover(null), setOverHist(null), setOverFold(null))} onDoubleClick={onDouble} />
+            {card ? <MarkCard card={card} tz={tz} onClose={() => setCard(null)} /> : null}
+            {prof && view ? (
+              <Scrollbar
+                total={rows.h}
+                shown={size.h}
+                pos={view.y}
+                top={0}
+                height={size.h}
+                onScroll={(y) => {
+                  setHover(null);
+                  setOverFold(null);
+                  setView((v) => v && { ...v, y: clampY(y) });
+                }}
+              />
+            ) : null}
+            {!prof ? <LoadingNote>Reading every value…</LoadingNote> : null}
+            {hover && prof ? <ShapeTip col={hover.col} i={hover.i} strip={hover.strip} f={hover.f} x={hover.x} y={hover.y} w={size.w} prof={prof} shapesAt={shapesAt} /> : null}
+            {overHist && !sweep ? <HistTip col={overHist.col} h={hists[overHist.col.id]} bands={filters.of(overHist.col.id)} share={(overHist.x - LW) / plotW} x={overHist.x} y={overHist.y} w={size.w} tz={tz} /> : null}
+          </div>
+          {filter && filterCol && prof ? (
+            <ValueFilter
+              key={`${filter.table}.${filter.column}`}
+              table={catalog.tables.find((t) => t.name === filter.table)!}
+              column={filter.column}
+              prof={prof}
+              tz={tz}
+              rows={filterCol.c.rows}
+              placeholders={filterCol.c.placeholders}
+              win={sel && selI !== null ? (win ?? [prof.starts[selI], prof.ends[selI]]) : win}
+              seg={filter.table === table ? seg : null}
+              start={filter.start}
+              bands={filters.of(filterCol.id)}
+              onBands={(to) => filters.set(filterCol.id, to)}
+              onPropose={setProposal}
+              onClose={() => setFilter(null)}
+            />
+          ) : null}
+        </div>
+        <aside className="side">
+          {segLoading ? <p className="muted small">Reading {table}'s columns for {segText(seg!)} only…</p> : null}
+          <details className="side-more muted small">
+            <summary>How to read this</summary>
+            <p>Every column over time, one bar per {prof?.grain ?? "day"}. Hover to read it, click to select it.</p>
+            <p>
+              <b>Text</b> is reduced to its shape: <b>A</b> for a run of capitals, <b>a</b> for lower case, <b>9</b> for digits. Usual shapes (≥ {fmtPct(prof?.usual_share ?? 0.05)} of the values, or seen on at least half of the days) are{" "}
+              <span className="dot" style={{ background: (bright ? SLATE : QUIET)[0] }} /> slate, nulls dark gaps. Rare shapes stand in the lane above in hot colours <span className="dot" style={{ background: HOT[0] }} />
+              <span className="dot" style={{ background: HOT[1] }} />, on a log scale shared by all columns, the biggest one with an example.
+            </p>
+            <p>
+              <b>Numbers</b>: the median as a light line, the middle 50 % and 90 % of the values as bands. Values far outside the column's usual range, and numbers in a rare shape, stand in the lane above. A click opens the value filter below; a column with filters gets a small histogram of its values, low to high, with the cuts marked.
+            </p>
+            <p>
+              <b>Times</b>: the hour of day ({tz}) and the day of the month, lighter where more values fall, amber where they pile up as they hardly ever do in this column; the precision, stepped back where it is usual for the column (
+              {(prof?.precisions ?? []).map((name, k) => (
+                <span key={name}>
+                  {k ? ", " : ""}
+                  <span className="dot" style={{ background: COARSE[k] }} /> {name}
+                </span>
+              ))}
+              ); and the time since the table's other timestamps, with red ticks for values far outside its usual range.
+            </p>
+            <p>
+              <b>Every column</b>: nulls, and distinct values. For ids that is the share that is distinct: red where values repeat that usually don't.
+            </p>
+            <p>
+              <span className="hold-chip">placeholder?</span> names values that probably stand for a missing one (-999999, N/A, 1900-01-01), with a light cap on the periods that have them. <b>Odd in view</b> lists the runs of periods in view with something odd, per column, the largest share of odd values first. Ids, flags and text with nothing odd are folded into one line per table: click it to show them.
+            </p>
+            <Controls
+              items={[
+                [<>Scroll, <kbd>↑</kbd><kbd>↓</kbd></>, "more columns"],
+                [<>Shift+scroll, drag, <kbd>←</kbd><kbd>→</kbd></>, "pan in time"],
+                [<>Ctrl+scroll, pinch, <kbd>+</kbd><kbd>−</kbd></>, "zoom in time"],
+                [<kbd>0</kbd>, "whole span"],
+                ["Double-click", "zoom in there"],
+                ["Click", `read a ${prof?.grain ?? "day"} of a column; on empty space, clear`],
+                ["Click a folded line", "show its columns"],
+                ["Click a number column", "also open its value filter, below"],
+                ...CTL_SELECT,
+              ]}
+            />
+          </details>
+          {sel && prof ? (
+            <section className="side-sel">
+              <h3>
+                {sel.col.c.table}.{sel.col.c.column}
+              </h3>
+              {selI !== null ? (
+                <>
+                  <p>
+                    <b>{prof.grain === "day" ? fmtDay(prof.labels[selI]) : `${prof.grain} of ${prof.labels[selI]}`}</b> · {fmtNum(sel.col.c.rows[selI])} rows, {fmtNum(sel.col.c.rows[selI] - sel.col.nonnull[selI])} null
+                  </p>
+                  <Facts col={sel.col} i={selI} prof={prof} />
+                  {/* a number's shapes only where one is rare: "9.9, 100 %" says nothing */}
+                  {sel.col.c.shapes.length && (!sel.col.c.bands || shapesAt(sel.col, selI).some((x) => !x.s.usual)) ? (
+                  <table className="grid small">
+                    <thead>
+                      <tr>
+                        <th />
+                        <th>shape</th>
+                        <th className="num">values</th>
+                        <th className="num">share</th>
+                        <th>example</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {shapesAt(sel.col, selI).map((x) => (
+                        <tr key={x.j} className={x.s.usual ? "" : "rare"}>
+                          <td>
+                            <span className="dot" style={{ background: sel.col.color[x.j] }} title={x.s.usual ? "usual" : "rare"} />
+                          </td>
+                          <td className="mono" title={x.s.shape}>
+                            {shapeName(x.s.shape)}
+                          </td>
+                          <td className="num">{fmtNum(x.k)}</td>
+                          <td className="num">{fmtPct(x.k / Math.max(1, sel.col.nonnull[selI]), 1)}</td>
+                          <td className="mono ellipsis" title={x.ex}>
+                            {brief(x.ex)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  ) : null}
+                  {holdTable}
+                  <span className="side-actions">
+                    <button className="primary" onClick={propose}>
+                      Flag for review…
+                    </button>
+                    {sel.col.c.bands && filterCol !== sel.col ? (
+                      <button onClick={() => openFilter(sel.col.c.table, sel.col.c.column, null)} title="Choose wrong values on a histogram, see what turns NULL, and propose a rule">
+                        Clean values…
+                      </button>
+                    ) : null}
+                  </span>
+                  <ProposalList
+                    list={proposals.filter((p) => {
+                      const w = winOf(p);
+                      const [a, b] = win ?? [prof.starts[selI], prof.ends[selI]];
+                      return p.table === sel.col.c.table && (!p.columns.length || p.columns.includes(sel.col.c.column)) && !!w && overlaps(w, a, b);
+                    })}
+                  />
+                  <SelectionPanel
+                    table={catalog.tables.find((x) => x.name === sel.col.c.table)!}
+                    win={win ?? [prof.starts[selI], prof.ends[selI]]}
+                    tz={tz}
+                    column={sel.col.c.column}
+                    only
+                    seg={seg}
+                    against={against}
+                    onSeg={(sg) => navigate(shapesHash({ table, column, day, win, seg: sg, split: split && sg && sg.column !== split ? null : undefined }), true)}
+                  />
+                </>
+              ) : (
+                <>
+                  <p className="muted">Click a bar of this column to read that {prof.grain}.</p>
+                  {holdTable}
+                </>
+              )}
               {sel.col.c.shapes.length ? (
               <details>
                 <summary className="small">Shape inventory ({sel.col.c.shapes.length})</summary>
@@ -1294,6 +1384,27 @@ function OddList({ items, prof, sel, win, go }: { items: OddRun[]; prof: ShapePr
         </button>
       ) : null}
     </section>
+  );
+}
+
+function HistTip({ col, h, bands, share, x, y, w, tz }: { col: Col; h: ValueHistogram | null | undefined; bands: Band[]; share: number; x: number; y: number; w: number; tz: string }) {
+  const r = h ? readHistogram(h, bands, share, (b) => (b.win ? `, ${fmtWin(b.win, tz)}` : "") + (b.seg ? `, ${segText(b.seg)}` : "")) : null;
+  if (!r) return null;
+  return (
+    <div className="tip" style={{ left: Math.min(x + 14, w - 300), top: y + 14 }}>
+      <b>{col.c.column} · all values</b>
+      <div className="tip-row">
+        <span className="mono">{r.range}</span>
+        <span>{r.count} rows</span>
+      </div>
+      {r.bands.map((b) => (
+        <div key={b.id} style={b.on ? undefined : { opacity: 0.5 }}>
+          <span className="dot" style={{ background: b.color }} /> {b.text}
+          {b.on ? "" : " (off)"}
+        </div>
+      ))}
+      <div className="muted small">Click to edit the value filter</div>
+    </div>
   );
 }
 
