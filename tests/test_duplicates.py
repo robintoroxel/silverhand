@@ -88,6 +88,27 @@ def test_unique_empty_and_broad_keys(store: Store) -> None:
     assert sum(g["n"] for g in r["sample"]) == 108 and all(len(g["rows"]) == dup.ROWS for g in r["sample"])
 
 
+def test_how_unique_each_column_is_by_itself(store: Store) -> None:
+    got = dup.columns(store, store.table("t"))
+    # sensor and loaded_at mostly repeat, note is always empty: nothing to say about them
+    assert got == {"id": {"repeats": 6, "empty": 2}, "ts": {"repeats": 8, "empty": 0}, "v": {"repeats": 7, "empty": 0}}
+    for c, n in got.items():  # what the page finds when that column is the only one chosen
+        assert look(store, [c])["extra"] == n["repeats"]
+
+
+def test_a_unique_column_with_empty_rows(tmp_path: Path) -> None:
+    (tmp_path / "silver").mkdir()
+    n = 1000
+    half = [i // 2 for i in range(n)]  # every value twice: as many repeats as distinct values, the most that is shown
+    third = [i // 3 for i in range(n)]
+    pd.DataFrame({"ts": pd.date_range("2026-01-01", periods=n, freq="h"), "ref": [None if i < 16 else f"r{i}" for i in range(n)],
+                  "once": [f"o{max(i, 1)}" for i in range(n)], "half": half, "third": third, "one": ["x"] + [None] * (n - 1)}).to_parquet(tmp_path / "silver" / "t.parquet")
+    (tmp_path / "meta.json").write_text(json.dumps({"reporting_tz": "UTC", "tables": {"t": {"x": "ts", "key": ["ref"], "ids": ["ref"], "log": []}}}))
+    s = Store(tmp_path)
+    assert dup.columns(s, s.table("t")) == {"ts": {"repeats": 0, "empty": 0}, "ref": {"repeats": 0, "empty": 16},
+                                            "once": {"repeats": 1, "empty": 0}, "half": {"repeats": 500, "empty": 0}}
+
+
 def test_api_finds_the_planted_triple_load(data_dir: Path, truth: dict) -> None:
     from silverhand_backend import main
 
@@ -104,3 +125,8 @@ def test_api_finds_the_planted_triple_load(data_dir: Path, truth: dict) -> None:
     assert c.get("/api/duplicates/orders", params={"key": '["nope"]'}).status_code == 400
     assert c.get("/api/duplicates/orders", params={"key": "x"}).status_code == 400
     assert c.get("/api/duplicates/nope").status_code == 404
+    # how unique the columns are by themselves, of the table and of the segment
+    u = c.get("/api/duplicates/orders/columns").json()
+    assert u["table"] == "orders" and u["columns"]["order_id"] == {"repeats": r["extra"], "empty": 0} and "source_system" not in u["columns"]
+    assert c.get("/api/duplicates/orders/columns", params={"where": seg}).json()["columns"]["order_id"]["repeats"] == s["extra"]
+    assert c.get("/api/duplicates/nope/columns").status_code == 404

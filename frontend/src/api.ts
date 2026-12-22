@@ -663,10 +663,19 @@ export const api = {
       })}`,
       { signal },
     ).then((r) => json<DuplicateRows>(r)),
+  /** how unique each column is by itself */
+  duplicateColumns: (table: string, where: WhereClause[], signal?: AbortSignal) =>
+    fetch(`/api/duplicates/${encodeURIComponent(table)}/columns${where.length ? `?${new URLSearchParams({ where: JSON.stringify(where) })}` : ""}`, { signal }).then((r) =>
+      json<{ table: string; columns: ColumnRepeats }>(r),
+    ),
   /** what bands of conditions on a number column would set to NULL */
   valuePreview: (body: { table: string; column: string; bands: FilterBand[]; focus: number | null }, signal?: AbortSignal) =>
     fetch("/api/values/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal }).then((r) => json<ValuePreview>(r)),
 };
+
+/** GET /api/duplicates/{table}/columns: rows that repeat a value of the column (0: it is unique) and rows where it is
+ * empty. A column that mostly repeats is left out. */
+export type ColumnRepeats = Record<string, { repeats: number; empty: number }>;
 
 /** Duplicates (GET /api/duplicates/{table}): the rows that share the values of `key`, and what differs among them. */
 export interface DuplicateRows {

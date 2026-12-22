@@ -51,7 +51,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         registry.close()
 
 
-app = FastAPI(title="Silver Hand", version="0.15.0", lifespan=lifespan)
+app = FastAPI(title="Silver Hand", version="0.16.0", lifespan=lifespan)
 registry = Registry(DATA_ROOT, os.environ.get("SILVERHAND_CONTROL"))
 
 
@@ -316,6 +316,13 @@ def duplicates(table: str, key: str | None = None, where: str = "", pattern: str
     out = _cached(("dup", store().generation, t.name, tuple(cols), tz, pattern, on, limit),
                   lambda: {**duplicates_mod.look(store(), t, cols, tz, pattern, on, limit), "table": table})
     return out
+
+
+@app.get("/api/duplicates/{table}/columns")
+def duplicate_columns(table: str, where: str = "") -> Response:
+    """Per column that hardly repeats, the number of rows that repeat a value (0: unique) and of empty ones. `where`: a segment."""
+    t = _segment(table, where)
+    return _cached(("dupcols", store().generation, t.name), lambda: {"table": table, "columns": duplicates_mod.columns(store(), t)})
 
 
 @app.get("/api/segments/{table}")
