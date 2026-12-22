@@ -6,7 +6,7 @@ What each version of Silver Hand changed, newest first. There is no stable versi
 
 Value Shapes has a value filter for number columns: bands of conditions dragged over the column's histogram, like an equalizer's, show what would turn NULL, each band is proposed as a set_null rule, or several together in one issue and one pull request.
 
-- 0.10.0: a value filter on Value Shapes, to set wrong numbers to NULL
+- 0.10.0: a value filter on Value Shapes, to set wrong numbers to NULL (#54)
 
 ## 0.9.0 · 2026-12-21
 
