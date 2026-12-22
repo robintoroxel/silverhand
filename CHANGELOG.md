@@ -6,7 +6,7 @@ What each version of Silver Hand changed, newest first. There is no stable versi
 
 Every diagram page has the same bar under the header: a table picker, the page's own switches, split by and usual is, and a zoom-out where the page zooms. Weekday Patterns and Value Shapes gain the table picker, and Weekday Patterns a zoom-out button and the 0 key.
 
-- 0.11.0: one view bar on every page, with a table picker and a zoom-out (#)
+- 0.11.0: one view bar on every page, with a table picker and a zoom-out (#55)
 
 ## 0.10.0 · 2026-12-22
 
