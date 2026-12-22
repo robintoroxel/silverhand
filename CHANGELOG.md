@@ -8,6 +8,12 @@ On Value Shapes, a click on a number column opens its value filter below. The fi
 
 - 0.17.0: Value Shapes, the filter follows the selected column and keeps its bands (#61)
 
+## 0.16.0 · 2026-12-22
+
+The Duplicates page says under each column name how unique the column is by itself ("unique", "118 repeats"), before you click anything.
+
+- 0.16.0: Duplicates, how unique each column is by itself (#60)
+
 ## 0.15.0 · 2026-12-22
 
 A new page, Duplicates: click the columns that make a row unique, and the table shows the rows that share them, next to each other. What differs among them tells copies from records under a wrong key, and a chart shows on which days they lie. Values that differ have a blue background, and an arrow between two rows gives the time from one to the other. Columns that are unique together click shut in green.
