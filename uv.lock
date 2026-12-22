@@ -1029,7 +1029,7 @@ wheels = [
 
 [[package]]
 name = "silverhand"
-version = "0.11.0"
+version = "0.13.0"
 source = { editable = "lib/silverhand" }
 dependencies = [
     { name = "jsonschema" },
@@ -1050,7 +1050,7 @@ requires-dist = [
 
 [[package]]
 name = "silverhand-backend"
-version = "0.11.0"
+version = "0.13.0"
 source = { editable = "backend" }
 dependencies = [
     { name = "duckdb" },
@@ -1081,7 +1081,7 @@ requires-dist = [
 
 [[package]]
 name = "silverhand-synth"
-version = "0.11.0"
+version = "0.13.0"
 source = { editable = "synth" }
 dependencies = [
     { name = "numpy" },
@@ -1102,7 +1102,7 @@ requires-dist = [
 
 [[package]]
 name = "silverhand-workspace"
-version = "0.11.0"
+version = "0.13.0"
 source = { virtual = "." }
 dependencies = [
     { name = "silverhand" },

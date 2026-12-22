@@ -101,24 +101,6 @@
   font-size: 13px;
   cursor: pointer;
 }
-.map-ctl {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 5px 12px;
-  margin: 0;
-  font-size: 12px;
-}
-.map-ctl dt {
-  color: var(--text);
-  white-space: nowrap;
-}
-.map-ctl dd {
-  margin: 0;
-  color: var(--muted);
-}
-.map-ctl kbd + kbd {
-  margin-left: 2px;
-}
 .map-panel .side-sel {
   border-top-color: rgba(255, 255, 255, 0.12);
 }

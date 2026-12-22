@@ -6,7 +6,7 @@ import { api, type ProposalInfo } from "../api";
 
 export type { ProposalInfo };
 
-/** fired after Propose… files one, so every page fetches the list again */
+/** fired after Flag for review files one, so every page fetches the list again */
 export const PROPOSALS_CHANGED = "silverhand:proposals";
 
 export const STATUS_COLOR: Record<ProposalInfo["status"], string> = {
@@ -18,12 +18,24 @@ export const STATUS_COLOR: Record<ProposalInfo["status"], string> = {
 };
 
 export const STATUS_TEXT: Record<ProposalInfo["status"], string> = {
-  proposed: "proposed",
+  proposed: "flagged",
   "in-review": "rule in review",
   deployed: "rule deployed",
   dismissed: "not an anomaly",
   closed: "closed",
 };
+
+const TRIAGE_TEXT: Record<NonNullable<ProposalInfo["triage"]>, string> = {
+  "needs-triage": "needs triage",
+  confirmed: "confirmed",
+  expected: "expected",
+  duplicate: "duplicate",
+  unclear: "unclear",
+};
+
+/** where it stands, with the verdict while its issue is open: "flagged · needs triage" */
+export const statusText = (p: ProposalInfo) =>
+  p.triage && (p.status === "proposed" || p.status === "in-review") ? `${STATUS_TEXT[p.status]} · ${TRIAGE_TEXT[p.triage]}` : STATUS_TEXT[p.status];
 
 /** the proposals drawn on the diagrams: not the ones judged ordinary or closed without a rule */
 export const shown = (p: ProposalInfo) => p.status === "proposed" || p.status === "in-review" || p.status === "deployed";
@@ -127,4 +139,4 @@ export function hitMark(marks: Mark[], px: number, py: number): Mark | null {
 }
 
 /** The text shown over a mark. */
-export const markTitle = (m: Mark) => m.p.map((p) => `#${p.number} ${p.title} (${STATUS_TEXT[p.status]})`).join("\n") + "\nClick for details";
+export const markTitle = (m: Mark) => m.p.map((p) => `#${p.number} ${p.title} (${statusText(p)})`).join("\n") + "\nClick for details";

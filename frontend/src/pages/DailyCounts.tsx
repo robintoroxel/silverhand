@@ -1,7 +1,7 @@
 // Daily Counts: rows per cell of a zoomable, nested calendar, coloured by how far each cell is from usual
 // (by default the same weekday, and hour, in the 6 weeks before; shared/reference.ts). The levels come from the data: years or months at the
 // top, then days, then, for a table busy enough, hours and finer cells (15, 5 or 1 minute).
-// Click a day to read it, see what is far from usual on it, and propose an anomaly. The panel lists what is odd in view.
+// Click a day to read it, see what is far from usual on it, and flag it for review. The panel lists what is odd in view.
 
 import { startTransition, useEffect, useMemo, useRef, useState } from "react";
 import { api, ROWS_TRACK, type CalendarPlan, type Catalog, type CountEvent, type Counts, type FineCells, type GrainCells } from "../api";
@@ -10,7 +10,8 @@ import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
 import { ProposalList } from "../shared/ProposalList";
 import { MarkCard, type Card } from "../shared/MarkCard";
 import { drawMark, hitMark, markTitle, overlaps, shown as shownProposal, useProposals, winOf, type Mark, type ProposalInfo } from "../shared/proposals";
-import { clampCam, cutText, fit, fly, prepare, useSize, useWheel, zoomAt, type Box, type Camera } from "../shared/canvas";
+import { clampCam, cutText, fit, fly, prepare, useSize, useViewKeys, useWheel, zoomAt, type Box, type Camera } from "../shared/canvas";
+import { Controls, CTL_SELECT } from "../shared/Controls";
 import { countsHash, dayOf, fmtSeg, navigate, sameWin, segText, type SharedProps, type Win } from "../links";
 import { bySpanNoise, fmtWin, segClause, SelectionPanel, selPredicate, SpanTables } from "../shared/SelectionPanel";
 import { laneName, laneOf, lanesOf, laneWhere, useSplits, type Lane } from "../shared/segments";
@@ -1719,8 +1720,11 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
   const onDouble = (e: React.MouseEvent) => {
     if (!cam || !L) return;
     const r = (e.currentTarget as Element).getBoundingClientRect();
-    const n = hitAt(e.clientX - r.left, e.clientY - r.top);
-    if (!n) return;
+    const px = e.clientX - r.left;
+    const py = e.clientY - r.top;
+    const n = hitAt(px, py);
+    // between the cells: three times closer at the pointer, as on the other pages
+    if (!n) return void fly(cam, bound(zoomAt(cam, px, py, 3, size.w, size.h, whole().s, 20000)), setCam, 550);
     // dive one level: to the month, then the day, then the table, then the hour
     const d = n.d;
     const ds = toScreen(d.b);
@@ -1761,25 +1765,14 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
     if (c && L) flyTo({ ...c, s: Math.max(whole().s, Math.min(20000, c.s * f)) });
   };
   const home = () => L && flyTo(whole());
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement;
-      if (el.tagName === "SELECT" || el.tagName === "INPUT" || el.tagName === "TEXTAREA" || proposal || settings) return;
+  useViewKeys({
+    zoom: zoomBy,
+    home,
+    pan: (dx, dy) => {
       const c = camRef.current;
-      if (!c) return;
-      if (e.key === "+" || e.key === "=") zoomBy(1.6);
-      else if (e.key === "-") zoomBy(1 / 1.6);
-      else if (e.key === "0") home();
-      else {
-        const a = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, [number, number]>)[e.key];
-        if (!a) return;
-        e.preventDefault();
-        setCam(bound({ ...c, cx: c.cx + (a[0] * size.w * 0.2) / c.s, cy: c.cy + (a[1] * size.h * 0.2) / c.s }));
-      }
-    };
-    addEventListener("keydown", onKey);
-    return () => removeEventListener("keydown", onKey);
-  }); // eslint-disable-line react-hooks/exhaustive-deps
+      if (c) setCam(bound({ ...c, cx: c.cx + (dx * size.w * 0.2) / c.s, cy: c.cy + (dy * size.h * 0.2) / c.s }));
+    },
+  });
 
   // ---------------------------------------------------------------- panel
   const selDay = day ? dayByKey.get(day) : undefined;
@@ -2045,24 +2038,16 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
           </div>
           <p className="muted small">Each cell is ranked among the cells of its level: a table's days among its days, its hours among its hours. Ordinary cells stay dark; only spikes and gaps are bright. A day holds one cell per table, always in the same place.</p>
           <div className="map-lab">Controls</div>
-          <dl className="map-ctl">
-            <dt>Scroll, drag, <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd></dt>
-            <dd>pan</dd>
-            <dt>Ctrl+scroll, pinch, <kbd>+</kbd><kbd>−</kbd></dt>
-            <dd>zoom</dd>
-            <dt><kbd>0</kbd></dt>
-            <dd>whole span</dd>
-            <dt>Double-click</dt>
-            <dd>dive one level</dd>
-            <dt>Click</dt>
-            <dd>read a day, table or hour; on empty space, clear</dd>
-            <dt>Ctrl+click</dt>
-            <dd>extend the selection to a cell</dd>
-            <dt>Ctrl+drag</dt>
-            <dd>select a span</dd>
-            <dt>Click a GitHub mark</dt>
-            <dd>its proposals</dd>
-          </dl>
+          <Controls
+            items={[
+              [<>Scroll, drag, <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd></>, "pan"],
+              [<>Ctrl+scroll, pinch, <kbd>+</kbd><kbd>−</kbd></>, "zoom"],
+              [<kbd>0</kbd>, "whole span"],
+              ["Double-click", "dive one level"],
+              ["Click", "read a day, table or hour; on empty space, clear"],
+              ...CTL_SELECT,
+            ]}
+          />
           {selDay ? (
             <section className="side-sel" ref={daySection}>
               <h3>{allSpan ? fmtWin(win!, tz) : fmtDay(selDay.key)}</h3>
@@ -2110,8 +2095,8 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
                             )}
                           </td>
                           <td>
-                            <button className="small" onClick={() => propose(t.name)} title={`Propose an anomaly on ${labelOf(t.name)} for this day`}>
-                              Propose…
+                            <button className="small" onClick={() => propose(t.name)} title={`Flag for review: ${labelOf(t.name)} on this day`}>
+                              Flag…
                             </button>
                           </td>
                         </tr>
@@ -2429,7 +2414,7 @@ function DayTable({ t, k, known, dayVal, days, event, onPropose }: { t: string; 
         </p>
       ) : null}
       <button className="primary" onClick={onPropose}>
-        Propose anomaly…
+        Flag for review…
       </button>
     </>
   );

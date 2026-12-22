@@ -17,6 +17,7 @@ from silverhand_backend import issues
 from silverhand_backend.issues import GitHubError, file_proposal
 
 EPOCH = {"table": "orders", "where": [{"column": "order_ts", "op": "eq", "value": "1970-01-01T00:00:00"}]}
+VERDICTS = ["confirmed", "duplicate", "expected", "unclear"]
 W0 = pd.Timestamp("2026-11-18T03:00:00").value / 1e6  # WINDOW, as ms
 W1 = W0 + 3_600_000
 WINDOW = {"table": "orders", "time": {"column": "order_ts", "start": "2026-11-18T03:00:00", "end": "2026-11-18T04:00:00"}}
@@ -95,10 +96,10 @@ def test_issue_and_pull_request_with_the_rule(tmp_path: Path) -> None:
     f = propose(gh, EPOCH, {"kind": "set_null", "params": {"columns": ["order_ts"]}})
     assert (f.issue_number, f.pull_number, f.rule_id) == (7, 8, "orders-7")
     assert f.rule_path == "rules/warehouse/orders/orders-7.yaml"
-    assert f.labels == ["anomaly", "dataset:warehouse", "table:orders", "standing", "has-fix"]
-    assert gh.labels == ["bug", *f.labels]  # missing labels are made once
+    assert f.labels == ["anomaly", "dataset:warehouse", "table:orders", "standing", "needs-triage", "has-fix"]
+    assert gh.labels == ["bug", *f.labels, *VERDICTS]  # missing labels are made once, the verdicts too
     assert gh.paths() == [
-        "GET /labels?per_page=100", *["POST /labels"] * 5, "POST /issues", "PATCH /issues/7",
+        "GET /labels?per_page=100", *["POST /labels"] * 10, "POST /issues", "PATCH /issues/7",
         "GET ", "GET /git/ref/heads/main", "POST /git/refs", "PUT /contents/rules/warehouse/orders/orders-7.yaml", "POST /pulls",
     ]
     pr = gh.calls[-1][2]
@@ -125,12 +126,12 @@ def test_the_pull_requests_rule_fixes_the_rows(data_dir: Path, tmp_path: Path) -
 
 
 def test_without_a_countermeasure_only_the_issue() -> None:
-    gh = FakeGitHub(labels=("anomaly", "dataset:warehouse", "table:orders", "one-off"))
+    gh = FakeGitHub(labels=("anomaly", "dataset:warehouse", "table:orders", "one-off", *issues.TRIAGE))
     f = propose(gh, WINDOW, None)
     assert f.pull_number is None and f.rule_id is None
-    assert f.labels == ["anomaly", "dataset:warehouse", "table:orders", "one-off"]
+    assert f.labels == ["anomaly", "dataset:warehouse", "table:orders", "one-off", "needs-triage"]
     assert gh.paths() == ["GET /labels?per_page=100", "POST /issues"]
-    assert "No countermeasure proposed yet" in gh.issue_body and "start: '2026-11-18T03:00:00'" in gh.issue_body
+    assert "No fix proposed yet" in gh.issue_body and "start: '2026-11-18T03:00:00'" in gh.issue_body
 
 
 def test_an_invalid_rule_sends_nothing() -> None:
@@ -196,8 +197,9 @@ def test_a_shared_repo_keeps_its_own_names(tmp_path: Path) -> None:
     s = issues.Settings(rules_path="silverhand/rules", label_prefix="sh:", branch_prefix="silverhand/rule/")
     gh = FakeGitHub(labels=("anomaly", "bug"), settings=s)  # the repo's own "anomaly" is not ours
     f = propose(gh, EPOCH, {"kind": "set_null", "params": {"columns": ["order_ts"]}})
-    assert f.labels == ["sh:anomaly", "sh:dataset:warehouse", "sh:table:orders", "sh:standing", "sh:has-fix"]
-    assert gh.labels == ["anomaly", "bug", *f.labels]
+    assert f.labels == ["sh:anomaly", "sh:dataset:warehouse", "sh:table:orders", "sh:standing", "sh:needs-triage", "sh:has-fix"]
+    assert gh.labels == ["anomaly", "bug", *f.labels, *(f"sh:{v}" for v in VERDICTS)]
+    assert "`sh:needs-triage`" in gh.issue_body and "- `sh:confirmed`:" in gh.issue_body
     assert f.rule_path == "silverhand/rules/warehouse/orders/orders-7.yaml"
     assert gh.calls[-1][2]["head"] == "silverhand/rule/orders-7"
     assert "`silverhand/rules/warehouse/orders/orders-7.yaml`" in gh.issue_body
@@ -452,3 +454,65 @@ def test_impact_of_rules_together_counts_each_row_once() -> None:
              {"predicate": {"table": "t", "value": {"column": "v", "lo": 3, "hi": 6}}}]
     i = issues.impact(count, "t", ["v"], {"table": "t"}, {"kind": "set_null"}, parts)
     assert (i.matches, i.touched) == (7, 7)
+
+
+# ------------------------------------------------------------------------------------------ flag, then triage
+def test_a_finding_needs_no_cause_or_fix() -> None:
+    gh = FakeGitHub()
+    f = propose(gh, WINDOW, None, symptom="rows-extra", possible_cause="a retry | or\nan import")
+    assert f.pull_number is None and "needs-triage" in f.labels and "has-fix" not in f.labels
+    assert "| Looks like | more rows than usual, or repeated rows |" in gh.issue_body
+    assert "**Possible cause** (a guess, not confirmed): a retry | or\nan import\n\n| | |" in gh.issue_body  # outside the table
+    assert issues.meta_of(gh.issue_body, [], gh.settings)["symptom"] == "rows-extra"
+    propose(gh, WINDOW, None)
+    assert "Looks like" not in gh.issue_body and "Possible cause" not in gh.issue_body and "### Triage" in gh.issue_body
+
+
+def test_an_unknown_symptom_sends_nothing() -> None:
+    gh = FakeGitHub()
+    with pytest.raises(ValueError, match="symptom"):
+        propose(gh, WINDOW, None, symptom="bad")
+    assert gh.calls == []
+
+
+def test_triage_of() -> None:
+    s = issues.Settings()
+    assert issues.triage_of(["anomaly", "standing"], s) is None  # filed before there was triage
+    assert issues.triage_of(["needs-triage"], s) == "needs-triage"
+    assert issues.triage_of(["needs-triage", "unclear"], s) == "unclear"  # nobody removed needs-triage
+    assert issues.triage_of(["expected", "confirmed"], s) == "confirmed"
+    assert issues.triage_of(["duplicate"], issues.Settings(label_prefix="sh:")) is None  # the repo's own label
+    assert issues.triage_of(["sh:duplicate"], issues.Settings(label_prefix="sh:")) == "duplicate"
+
+
+def test_expected_is_ordinary_while_the_issue_is_open() -> None:
+    gh = ListingGitHub([_issue(5, body=_body("orders-5", WINDOW), labels=("needs-triage", "expected")),
+                        _issue(4, body=_body("orders-4", WINDOW), labels=("expected",)),
+                        _issue(3, body=_body(None, WINDOW), labels=("confirmed",)),
+                        _issue(2, body=_body(None, WINDOW), labels=("duplicate",)), _issue(1, body=_body(None, WINDOW))],
+                       [_pull(6, "orders-5"), _pull(7, "orders-4", "closed", merged=True)])
+    ps = issues.proposals(gh, "warehouse")
+    assert [(p["number"], p["status"], p["triage"]) for p in ps] == [
+        (5, "dismissed", "expected"), (4, "deployed", "expected"), (3, "proposed", "confirmed"),
+        (2, "proposed", "duplicate"), (1, "proposed", None)]
+
+
+def test_flag_api(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+
+    from silverhand_backend import main
+
+    client = TestClient(main.app)
+    assert client.get("/api/symptoms").json() == issues.SYMPTOMS
+    body = {"table_name": "orders", "columns": [], "predicate": WINDOW, "title": "many orders", "symptom": "rows-extra",
+            "possible_cause": " an import "}
+    monkeypatch.setattr(issues, "client", lambda: None)  # recorded locally too
+    r = client.post("/api/anomalies", json=body).json()
+    assert r["stats_snapshot"] == {"symptom": "rows-extra", "possible_cause": "an import"} and r["countermeasure"] is None
+    main.control().delete_anomaly(r["anomaly_id"])
+    assert client.post("/api/anomalies", json=body | {"symptom": "bad"}).status_code == 400
+    gh = FakeGitHub()
+    monkeypatch.setattr(issues, "client", lambda: gh)
+    r = client.post("/api/anomalies", json=body).json()
+    assert "needs-triage" in r["github"]["labels"] and "| Looks like |" in gh.issue_body
+    main.control().delete_anomaly(r["anomaly_id"])
