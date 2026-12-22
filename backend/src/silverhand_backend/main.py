@@ -29,6 +29,7 @@ from . import shapes as shapes_mod
 from . import datasets as datasets_mod
 from . import sample as sample_mod
 from . import segments as segments_mod
+from . import valuefilter
 from .datasets import Dataset, Registry
 from .counts import count_cells, fine_cells, grain_cells, holds_until, plan as counts_plan
 from .pages import dumps
@@ -48,7 +49,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         registry.close()
 
 
-app = FastAPI(title="Silver Hand", version="0.9.0", lifespan=lifespan)
+app = FastAPI(title="Silver Hand", version="0.10.0", lifespan=lifespan)
 registry = Registry(DATA_ROOT, os.environ.get("SILVERHAND_CONTROL"))
 
 
@@ -382,6 +383,53 @@ def shapes_table(table: str, where: str = "") -> Response:
     return _cached(("ss", store().generation, t.name, tz), make)
 
 
+@app.get("/api/values/{table}/{column}")
+def value_histogram(table: str, column: str) -> Response:
+    """A number column's values for the value filter: rows per bin of an axis that keeps the usual range readable and
+    the extremes visible, nulls, and the most frequent values."""
+    t = _table(table)
+    tz = reporting_tz()
+    try:
+        valuefilter.number(t, column)
+    except KeyError:
+        raise HTTPException(404, f"unknown column {column!r}")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return _cached(("vh", store().generation, table, column, tz), lambda: valuefilter.histogram(store(), t, column, tz))
+
+
+@app.get("/api/values/{table}/{column}/nearest")
+def value_nearest(table: str, column: str, v: float) -> dict[str, Any]:
+    """The column's value closest to v: where a notch dragged to v lands."""
+    t = _table(table)
+    try:
+        return {"value": valuefilter.nearest(store(), t, column, v)}
+    except KeyError:
+        raise HTTPException(404, f"unknown column {column!r}")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class PreviewReq(BaseModel):
+    table: str
+    column: str
+    bands: list[dict[str, Any]]
+    focus: int | None = None
+
+
+@app.post("/api/values/preview")
+def value_preview(req: PreviewReq) -> dict[str, Any]:
+    """What bands of conditions on a number column would set to NULL, and the rows at the edges of the band in focus.
+    Each band's predicate is the one its rule gets."""
+    t = _table(req.table)
+    try:
+        return valuefilter.preview(store(), t, req.column, req.bands, req.focus, reporting_tz())
+    except KeyError:
+        raise HTTPException(404, f"unknown column {req.column!r}")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 # ------------------------------------------------------------------ analysis
 class ContrastReq(BaseModel):
     predicate: dict[str, Any]
@@ -465,6 +513,8 @@ class AnomalyIn(BaseModel):
     countermeasure: CountermeasureIn | None = None
     scope: str | None = None  # standing | one-off; from the predicate when left out
     page_url: str | None = None  # the page it was proposed from, linked in the issue
+    # several rules proposed together, {"title", "predicate"} each; predicate is then what they share
+    parts: list[dict[str, Any]] | None = None
 
 
 class AnomalyPatch(BaseModel):
@@ -503,6 +553,12 @@ def create_anomaly(body: AnomalyIn) -> dict[str, Any]:
         thumb = base64.b64decode(b64)
     cm = body.countermeasure.model_dump() if body.countermeasure else None
     snapshot = dict(body.stats_snapshot)
+    if body.parts is not None:
+        if len(body.parts) < 2 or cm is None:
+            raise HTTPException(400, "parts: two or more rules, with a countermeasure")
+        if not all(isinstance(x.get("title"), str) and isinstance(x.get("predicate"), dict) for x in body.parts):
+            raise HTTPException(400, "parts: a title and a predicate each")
+        snapshot["rules"] = [{"title": x["title"], "predicate": x["predicate"]} for x in body.parts]
     filed = None
     gh = issues_mod.client()
     if gh is not None:
@@ -514,14 +570,14 @@ def create_anomaly(body: AnomalyIn) -> dict[str, Any]:
         try:
             # what it covers in silver now, counted the way silverhand.apply counts rows touched
             imp = issues_mod.impact(lambda sql: int(store().df(sql).iloc[0, 0]), t.name, [c.name for c in t.columns],
-                                    body.predicate, cm)
+                                    body.predicate, cm, body.parts)
         except duckdb.Error as e:
             raise HTTPException(400, f"the predicate or countermeasure does not fit {t.name}: {e}")
         try:
             filed = issues_mod.file_proposal(
                 gh, dataset=dataset().name, table=body.table_name, title=body.title, description=body.description,
                 columns=body.columns, predicate=body.predicate, scope=scope, snapshot=body.stats_snapshot,
-                page_url=body.page_url, countermeasure=cm, impact=imp,
+                page_url=body.page_url, countermeasure=cm, impact=imp, parts=body.parts,
             ).as_dict()
         except ValueError as e:
             raise HTTPException(400, str(e))

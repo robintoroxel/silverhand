@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import json
 from pathlib import Path
 from typing import Any
 
@@ -410,3 +411,44 @@ def test_a_new_issue_is_listed_before_github_lists_it() -> None:
     gh.issue_list = [_issue(7, body=_body(None, EPOCH)), *gh.issue_list]  # now it has
     assert [p["number"] for p in issues.proposals(gh, "warehouse", fresh=True)] == [7, 2]
     assert gh.calls.count(("GET", "/issues/7", None)) == 1 and issues._recent[(gh.repo, "warehouse")] == set()
+
+
+def test_rules_proposed_together_share_one_issue_and_pull_request() -> None:
+    gh = FakeGitHub()
+    t = {"column": "order_ts", "start": "2026-11-18T00:00:00", "end": "2026-11-19T00:00:00"}
+    parts = [
+        {"title": "amount ≤ -2.49", "predicate": {"table": "orders", "time": t, "value": {"column": "amount", "hi": -2.49}}},
+        {"title": "amount = 5518", "predicate": {"table": "orders", "time": t, "where": [{"column": "amount", "op": "eq", "value": 5518}]}},
+    ]
+    f = propose(gh, {"table": "orders", "time": t}, {"kind": "set_null", "params": {"columns": ["amount"]}}, parts=parts,
+                scope="one-off")
+    assert (f.issue_number, f.pull_number, f.rule_id) == (7, 8, "orders-7")
+    assert f.rule_paths == ["rules/warehouse/orders/orders-7-1.yaml", "rules/warehouse/orders/orders-7-2.yaml"]
+    assert sorted(gh.files) == f.rule_paths
+    for path, part in zip(f.rule_paths, parts):
+        doc = yaml.safe_load(gh.files[path])
+        assert check_rule(doc) == [] and doc["issue"] == 7 and doc["title"] == part["title"]
+        assert doc["predicate"] == {k: v for k, v in part["predicate"].items() if k != "table"}
+    refs = [b for m, p, b in gh.calls if p == "/git/refs"]
+    assert refs == [{"ref": "refs/heads/rule/orders-7", "sha": "abc"}]
+    assert "### Proposed rules (2)" in gh.issue_body and "| Where (1) |" in gh.issue_body and "| Where (2) |" in gh.issue_body
+    # the pages find the pull request by the branch: the issue's rule id names it
+    m = issues.META.search(gh.issue_body)
+    assert m and json.loads(m.group(1))["rule_id"] == "orders-7"
+
+
+def test_rules_proposed_together_need_a_countermeasure() -> None:
+    with pytest.raises(ValueError):
+        propose(FakeGitHub(), EPOCH, None, parts=[{"title": "a", "predicate": EPOCH}, {"title": "b", "predicate": EPOCH}])
+
+
+def test_impact_of_rules_together_counts_each_row_once() -> None:
+    import duckdb
+
+    con = duckdb.connect()
+    con.execute("CREATE TABLE t AS SELECT range AS v FROM range(10)")
+    count = lambda sql: con.execute(sql).fetchone()[0]  # noqa: E731
+    parts = [{"predicate": {"table": "t", "value": {"column": "v", "hi": 4}}},
+             {"predicate": {"table": "t", "value": {"column": "v", "lo": 3, "hi": 6}}}]
+    i = issues.impact(count, "t", ["v"], {"table": "t"}, {"kind": "set_null"}, parts)
+    assert (i.matches, i.touched) == (7, 7)

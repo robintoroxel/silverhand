@@ -190,14 +190,16 @@ def _q(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
-def impact(count: Any, table: str, columns: list[str], predicate: dict[str, Any], cm: dict[str, Any] | None) -> Impact:
+def impact(count: Any, table: str, columns: list[str], predicate: dict[str, Any], cm: dict[str, Any] | None,
+           parts: list[dict[str, Any]] | None = None) -> Impact:
     """Count in SQL (``count(sql) -> int``) the rows the rule would change.
 
     Row removals and most value fixes touch every matching row; ``dedupe`` touches the repeats among them, as
     ``silverhand.apply`` reports them. ``impute`` with ``only_null`` changes only the matching rows that are null
-    (``apply`` reports every matching row for it, since it marks them all as seen).
+    (``apply`` reports every matching row for it, since it marks them all as seen). With ``parts`` (one rule each),
+    the rows any of their predicates picks.
     """
-    cond = to_sql(predicate)
+    cond = " OR ".join(f"({to_sql(x['predicate'])})" for x in parts) if parts else to_sql(predicate)
     t = _q(table)
     rows = count(f"SELECT count(*) FROM {t}")
     matches = count(f"SELECT count(*) FROM {t} WHERE {cond}")
@@ -238,13 +240,19 @@ def meta_comment(*, dataset: str, table: str, columns: list[str], predicate: dic
 def issue_body(
     *, description: str, dataset: str, table: str, columns: list[str], predicate: dict[str, Any], scope: str,
     snapshot: dict[str, Any], page_url: str | None, rule: dict[str, Any] | None, settings: Settings,
-    impact: Impact | None = None,
+    impact: Impact | None = None, rules: list[dict[str, Any]] | None = None, rule_id: str | None = None,
 ) -> str:
+    """With ``rules``, several rules proposed together (one file each, in one pull request); ``rule_id`` names them
+    all, as the pull request's branch does."""
     lines = [description.strip() or "_No description._", ""]
     lines += ["| | |", "|---|---|", f"| Dataset | `{dataset}` |", f"| Table | `{table}` |"]
     if columns:
         lines.append(f"| Columns | {', '.join(f'`{c}`' for c in columns)} |")
-    lines.append(f"| Where | `{describe(predicate)}` |")
+    if rules:
+        for r in rules:
+            lines.append(f"| Where ({r['id'].rsplit('-', 1)[-1]}) | `{describe(r['predicate'])}` |")
+    else:
+        lines.append(f"| Where | `{describe(predicate)}` |")
     if impact is not None:
         lines.append(f"| Covers now | {impact.text()} |")
     lines.append(f"| Scope | {scope} |")
@@ -255,7 +263,13 @@ def issue_body(
         page = f"[{snapshot['source']}]({page_url})" if page_url else snapshot["source"]
         lines.append(f"| Proposed from | {page} |")
     lines.append("")
-    if rule is not None:
+    if rules:
+        lines += [f"### Proposed rules ({len(rules)})", "", "The draft pull request adds one file per rule: drop a file from it "
+                  "to leave that rule out.", ""]
+        for r in rules:
+            lines += [f"`{rule_path(r, settings)}`: {r['title']}", "", "```yaml", to_yaml(r).rstrip(), "```", ""]
+        lines.pop()
+    elif rule is not None:
         lines += ["### Proposed rule", "", f"The draft pull request adds it as `{rule_path(rule, settings)}`.", "",
                   "```yaml", to_yaml(rule).rstrip(), "```"]
     else:
@@ -264,7 +278,7 @@ def issue_body(
                   f"rule file under `{settings.rules_path}/{dataset}/{table}/` with this predicate.", "",
                   "```yaml", to_yaml({"predicate": pred}).rstrip(), "```"]
     lines += ["", meta_comment(dataset=dataset, table=table, columns=columns, predicate=predicate, scope=scope,
-                               rule_id=rule["id"] if rule else None)]
+                               rule_id=rule_id or (rule["id"] if rule else None))]
     return "\n".join(lines) + "\n"
 
 
@@ -274,6 +288,7 @@ class Filed:
     issue_url: str
     rule_id: str | None = None
     rule_path: str | None = None
+    rule_paths: list[str] = field(default_factory=list)
     pull_number: int | None = None
     pull_url: str | None = None
     pull_error: str | None = None
@@ -326,31 +341,45 @@ def open_issues(gh: GitHub, dataset: str, table: str) -> list[dict[str, Any]]:
 def file_proposal(
     gh: GitHub, *, dataset: str, table: str, title: str, description: str, columns: list[str],
     predicate: dict[str, Any], scope: str, snapshot: dict[str, Any], page_url: str | None,
-    countermeasure: dict[str, Any] | None, impact: Impact | None = None,
+    countermeasure: dict[str, Any] | None, impact: Impact | None = None, parts: list[dict[str, Any]] | None = None,
 ) -> Filed:
     """Open the issue and, with a countermeasure, the pull request that adds its rule.
 
     The rule is checked against the schema before anything is sent (``ValueError`` lists the problems). Its id
     is ``<table>-<issue number>``: unique in the repo, and known only once the issue exists, so a placeholder
     issue number is used for the check.
+
+    ``parts`` (``{"title", "predicate"}`` each, with a countermeasure) propose several rules together: one issue,
+    one pull request with a file per part, ids ``<table>-<issue number>-<n>``. ``predicate`` is then what they share
+    (their time window, say), for the marks on the pages.
     """
     s = gh.settings
+    if parts and not countermeasure:
+        raise ValueError("rules proposed together need a countermeasure")
+
+    def make_all(issue: int | None) -> list[dict[str, Any]]:
+        return [rule_doc(rule_id=f"{slug(table)}-{issue or 1}-{k + 1}", title=x["title"], description=description,
+                         issue=issue, dataset=dataset, table=table, scope=scope, predicate=x["predicate"],
+                         countermeasure=countermeasure, page_url=page_url)  # type: ignore[arg-type]
+                for k, x in enumerate(parts or [])]
 
     def make(issue: int | None) -> dict[str, Any] | None:
-        if not countermeasure:
+        if not countermeasure or parts:
             return None
         return rule_doc(rule_id=f"{slug(table)}-{issue or 1}", title=title, description=description, issue=issue,
                         dataset=dataset, table=table, scope=scope, predicate=predicate,
                         countermeasure=countermeasure, page_url=page_url)
 
-    def body(rule: dict[str, Any] | None) -> str:
+    def body(rule: dict[str, Any] | None, issue: int | None = None) -> str:
+        rules = make_all(issue) if parts else None
         return issue_body(description=description, dataset=dataset, table=table, columns=columns,
                           predicate=predicate, scope=scope, snapshot=snapshot, page_url=page_url, rule=rule,
-                          settings=s, impact=impact)
+                          settings=s, impact=impact, rules=rules,
+                          rule_id=f"{slug(table)}-{issue}" if parts and issue else None)
 
     draft = make(1)
-    if draft is not None:
-        problems = check_rule(draft)
+    for d in ([draft] if draft is not None else []) + make_all(1):
+        problems = check_rule(d)
         if problems:
             raise ValueError("the rule would not pass the rules repo's check:\n" + "\n".join(problems))
 
@@ -360,6 +389,20 @@ def file_proposal(
     issue = gh.request("POST", "/issues", {"title": title, "body": body(None if draft is None else draft), "labels": labels})
     filed = Filed(issue_number=issue["number"], issue_url=issue["html_url"], labels=labels,
                   impact=impact.__dict__.copy() if impact else None)
+    if parts:
+        rules = make_all(issue["number"])
+        gh.request("PATCH", f"/issues/{issue['number']}", {"body": body(None, issue["number"])})
+        filed.rule_id = f"{slug(table)}-{issue['number']}"
+        filed.rule_paths = [rule_path(r, s) for r in rules]
+        try:
+            filed.pull_number, filed.pull_url = open_rule_pull(gh, rules, title=title, issue=issue["number"],
+                                                               impact=impact, branch_id=filed.rule_id)
+        except GitHubError as e:
+            filed.pull_error = str(e)
+            gh.request("POST", f"/issues/{issue['number']}/comments",
+                       {"body": f"Could not open the pull request with the rules: {e}. Add "
+                                f"{', '.join(f'`{x}`' for x in filed.rule_paths)} by hand."})
+        return filed
     rule = make(issue["number"])
     if rule is None:
         return filed
@@ -376,22 +419,31 @@ def file_proposal(
     return filed
 
 
-def open_rule_pull(gh: GitHub, rule: dict[str, Any], *, title: str, issue: int, impact: Impact | None = None) -> tuple[int, str]:
+def open_rule_pull(gh: GitHub, rule: dict[str, Any] | list[dict[str, Any]], *, title: str, issue: int,
+                   impact: Impact | None = None, branch_id: str | None = None) -> tuple[int, str]:
+    """A draft pull request that adds the rule file, or several (a branch named after ``branch_id`` then)."""
     s = gh.settings
+    rules = rule if isinstance(rule, list) else [rule]
     info = gh.request("GET", "")
     base = info["default_branch"]
     sha = gh.request("GET", f"/git/ref/heads/{base}")["object"]["sha"]
-    branch = f"{s.branch_prefix}{rule['id']}"
+    branch = f"{s.branch_prefix}{branch_id or rules[0]['id']}"
     gh.request("POST", "/git/refs", {"ref": f"refs/heads/{branch}", "sha": sha})
-    path = rule_path(rule, s)
-    gh.request("PUT", f"/contents/{path}", {
-        "message": f"Rule {rule['id']}: {title}",
-        "content": base64.b64encode(to_yaml(rule).encode()).decode(),
-        "branch": branch,
-    })
-    covers = f"\n\nOn silver as it was when proposed, the rule covers {impact.text()}." if impact else ""
-    pr = {"title": f"Rule: {title}", "head": branch, "base": base,
-          "body": f"Closes #{issue}.\n\nAdds `{path}`. Merging it deploys the rule: the next silver ETL run applies it.{covers}\n"}
+    paths = []
+    for r in rules:
+        path = rule_path(r, s)
+        paths.append(path)
+        gh.request("PUT", f"/contents/{path}", {
+            "message": f"Rule {r['id']}: {r['title'] if len(rules) > 1 else title}",
+            "content": base64.b64encode(to_yaml(r).encode()).decode(),
+            "branch": branch,
+        })
+    one = len(rules) == 1
+    covers = f"\n\nOn silver as it was when proposed, the rule{'' if one else 's'} cover{'s' if one else ''} {impact.text()}." if impact else ""
+    adds = f"`{paths[0]}`" if one else ", ".join(f"`{x}`" for x in paths) + " (drop a file to leave that rule out)"
+    pr = {"title": f"Rule{'' if one else 's'}: {title}", "head": branch, "base": base,
+          "body": f"Closes #{issue}.\n\nAdds {adds}. Merging it deploys the rule{'' if one else 's'}: the next silver ETL run "
+                  f"applies {'it' if one else 'them'}.{covers}\n"}
     try:
         p = gh.request("POST", "/pulls", {**pr, "draft": True})
     except GitHubError as e:
