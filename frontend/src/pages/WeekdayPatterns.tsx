@@ -931,7 +931,11 @@ export function WeekdayPatterns({ catalog, table, day, hour, win, seg, split, ag
     if (hot) return hot.act();
     if (cam && clockFits(cam) && notchAt(e.clientX - r.left, e.clientY - r.top)) return setClockLabels(!clockLabels);
     const h = hit(e.clientX - r.left, e.clientY - r.top);
-    if (!h) return navigate(loomHash({}), true);
+    if (!h) {
+      // empty space clears the selection but keeps the table, its segment and split, and the view
+      shown.current = `${table}.null.null`;
+      return navigate(loomHash({ table }), true);
+    }
     navigate(loomHash({ table: h.t.table, seg: h.t.seg ?? undefined, day: dayKeyOf(Math.floor(h.k / SL)), hour: SL === 24 ? h.k % SL : null }), true);
   };
   const onWheel = (to: (c: Camera) => Camera) => {

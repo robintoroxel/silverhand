@@ -693,7 +693,11 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
       return setOpened(next);
     }
     const h = hit(e.clientX - r.left, e.clientY - r.top);
-    if (!h) return navigate(shapesHash({}), true);
+    if (!h) {
+      // empty space clears the selection but keeps the table, its segment and split, and the view
+      shown.current = `${table}.null.null`;
+      return navigate(shapesHash({ table }), true);
+    }
     // the period that holds the day of the link keeps that day: another page goes back to it
     // a week or month is selected as its window, so that other pages keep all of it
     const to = shapesHash({ table: h.col.c.table, column: h.col.c.column, day: h.i === dayAt && day ? day : prof.labels[h.i], win: prof.grain === "day" ? null : [prof.starts[h.i], prof.ends[h.i]] });
