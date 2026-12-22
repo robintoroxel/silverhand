@@ -17,8 +17,9 @@ import { Scrollbar } from "../shared/Scrollbar";
 import { countColor, countCss } from "../shared/countScale";
 import { countsHash, dayWin, fmtSeg, hourWin, loomHash, navigate, segText, type Segment, type SharedProps, type Win } from "../links";
 import { fmtRef, refShort, refText, usualSeries, type Ref } from "../shared/reference";
-import { laneName, laneOf, lanesOf, laneWhere, SegmentControl, useSplits, type Lane } from "../shared/segments";
-import { bySpanNoise, fmtWin, RefPicker, SelectionPanel, selPredicate, SpanTables } from "../shared/SelectionPanel";
+import { laneName, laneOf, lanesOf, laneWhere, useSplits, type Lane } from "../shared/segments";
+import { ViewBar } from "../shared/ViewBar";
+import { bySpanNoise, fmtWin, SelectionPanel, selPredicate, SpanTables } from "../shared/SelectionPanel";
 import { fmtNum, isoNoZ } from "../format";
 import { clockChange, clockShort, clockText, fmtDay, fmtMult, localToUtc, MONTHS, pad2, parseDay, tzOffset, WEEKDAYS, type ClockChange } from "./time";
 import { LoadingNote } from "../shared/LoadingNote";
@@ -451,6 +452,23 @@ export function WeekdayPatterns({ catalog, table, day, hour, win, seg, split, ag
     flight.current?.();
     landsAt.current = 0;
   };
+  /** The zoom-out button and the 0 key: every week in view again, on the same tables. */
+  const zoomOut = () => {
+    if (!cam || cam.s <= homeS * 1.001) return;
+    stopFlight();
+    flight.current = fly(cam, bound({ s: homeS, cx: 0, cy: cam.cy }), setCam, 450);
+  };
+  const zoomOutRef = useRef(zoomOut);
+  zoomOutRef.current = zoomOut;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (e.key !== "0" || e.metaKey || e.ctrlKey || e.altKey || el.tagName === "SELECT" || el.tagName === "INPUT" || el.tagName === "TEXTAREA" || document.querySelector(".modal-back")) return;
+      zoomOutRef.current();
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, []);
   // a resize, another reference or the fold move the tables: keep the same rows in view (the
   // selected table's if there is one, else the top if it was there), and all weeks if they were
   const laidOut = useRef({ RH, homeS, h: size.h, ys: new Map<string, number>() });
@@ -1011,23 +1029,33 @@ export function WeekdayPatterns({ catalog, table, day, hour, win, seg, split, ag
 
   return (
     <>
-      <div className="view-bar">
-        <div className="view-ctl">
-          <span className="seg">
-            <button className={mode === "ratio" ? "active" : ""} onClick={() => setMode("ratio")} title={`Each slot against usual: ${refText(against, tz)}`}>
-              vs {refShort(against)}
-            </button>
-            <button className={mode === "rows" ? "active" : ""} onClick={() => setMode("rows")} title="Rows per slot: each table's rhythm">
-              rows per {loom?.grain ?? "hour"}
-            </button>
-          </span>
-        </div>
-        {table && loom ? (
-          <SegmentControl table={table} splits={splits} split={split} seg={seg} canSplit onChange={(sp, sg) => navigate(loomHash({ table, day, hour, win, seg: sg, split: sp }), true)} />
-        ) : null}
-        {!table ? <span className="muted small">Select a table to split it or keep to a segment.</span> : null}
-        {loom ? <RefPicker against={against} tz={tz} selWin={sel ? selWin : allSpan ? win : null} onChange={(r) => navigate(loomHash({ table, day, hour, win, against: r }), true)} /> : null}
-      </div>
+      <ViewBar
+        tables={catalog.tables}
+        table={table}
+        allTables="All tables"
+        onTable={(t) => navigate(loomHash({ table: t, day }), true)}
+        segTable={table}
+        splits={splits}
+        split={split}
+        seg={seg}
+        canSplit
+        onSeg={(sp, sg) => navigate(loomHash({ table, day, hour, win, seg: sg, split: sp }), true)}
+        against={against}
+        tz={tz}
+        selWin={sel ? selWin : allSpan ? win : null}
+        onRef={loom ? (r) => navigate(loomHash({ table, day, hour, win, against: r }), true) : null}
+        onHome={zoomOut}
+        homeOff={!cam || cam.s <= homeS * 1.001}
+      >
+        <span className="seg">
+          <button className={mode === "ratio" ? "active" : ""} onClick={() => setMode("ratio")} title={`Each slot against usual: ${refText(against, tz)}`}>
+            vs {refShort(against)}
+          </button>
+          <button className={mode === "rows" ? "active" : ""} onClick={() => setMode("rows")} title="Rows per slot: each table's rhythm">
+            rows per {loom?.grain ?? "hour"}
+          </button>
+        </span>
+      </ViewBar>
       <div className="page-canvas">
         <div className="canvas-wrap" ref={setWrap}>
           <canvas ref={cv} style={overHot ? { cursor: "pointer" } : undefined} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => (setHover(null), setOverClock(null))} />
