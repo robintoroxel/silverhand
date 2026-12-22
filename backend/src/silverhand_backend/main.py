@@ -51,7 +51,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         registry.close()
 
 
-app = FastAPI(title="Silver Hand", version="0.16.0", lifespan=lifespan)
+app = FastAPI(title="Silver Hand", version="0.17.0", lifespan=lifespan)
 registry = Registry(DATA_ROOT, os.environ.get("SILVERHAND_CONTROL"))
 
 

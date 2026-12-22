@@ -2,6 +2,12 @@
 
 What each version of Silver Hand changed, newest first. There is no stable version yet: expect breaking changes. The app shows this file when you click the version in its header.
 
+## 0.17.0 · 2026-12-22
+
+On Value Shapes, a click on a number column opens its value filter below. The filter shows the day or span selected on the river, and its bands are kept when it is closed; a column with bands shows them on a small histogram above its river. The side panel keeps to the selected column.
+
+- 0.17.0: Value Shapes, the filter follows the selected column and keeps its bands (#61)
+
 ## 0.16.0 · 2026-12-22
 
 The Duplicates page says under each column name how unique the column is by itself ("unique", "118 repeats"), before you click anything.
