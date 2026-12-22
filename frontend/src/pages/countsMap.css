@@ -31,10 +31,10 @@
 .map-panel {
   --glass: rgba(12, 14, 22, 0.82);
   position: absolute;
-  top: 16px;
+  top: 38px; /* under the top ruler */
   left: 16px;
   width: 340px;
-  max-height: calc(100% - 32px);
+  max-height: calc(100% - 54px);
   background: var(--glass);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
@@ -128,8 +128,8 @@
 
 .map-crumb {
   position: absolute;
-  top: 16px;
-  right: 16px;
+  top: 38px; /* under the top ruler (RULE_T) */
+  right: 38px; /* and clear of the right one (RULE_R) */
   background: rgba(12, 14, 22, 0.82);
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 999px;

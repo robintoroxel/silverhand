@@ -10,7 +10,7 @@ import { parseRef } from "./shared/reference";
 import { LoadingNote } from "./shared/LoadingNote";
 import { ChangelogDialog } from "./shared/ChangelogDialog";
 
-const VERSION = "0.8.0";
+const VERSION = "0.9.0";
 
 function useHash() {
   const [hash, setHash] = useState(window.location.hash || "#/counts");

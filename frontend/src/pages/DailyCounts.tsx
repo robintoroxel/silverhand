@@ -42,6 +42,9 @@ const FINE_MIN = 64; // px an hour cell needs before it shows finer cells
 const BREAK = 18; // world units between the tiles of suspicious dates (placeholder timestamps) and the calendar, with a line across
 const TILE_READ = 110; // px a suspicious date's tile needs to be read without zooming in
 const FINE_GRID: Record<number, [number, number]> = { 15: [2, 2], 5: [4, 3], 1: [10, 6] };
+const PLATE = 6; // world units of plate around the calendar
+const RULE_T = 22; // px: the ruler along the top of the canvas (weekdays)
+const RULE_R = 22; // px: the ruler down its right (years), clear of the panel
 
 
 // ------------------------------------------------------------------ the map look
@@ -50,6 +53,7 @@ const FINE_GRID: Record<number, [number, number]> = { 15: [2, 2], 5: [4, 3], 1: 
 // block of the levels over it, never across the cells. Cells far from usual leave the ramp: SPIKE or GAP, at the deepest level drawn, and the boxes around
 // them (day, table, hour) each have a rim in that colour.
 const MAP_BG = "#07080c";
+const MAP_PLATE = "#0b0d13"; // the surface the calendar lies on: between the page and a day outside the data
 const MAP_NONE = "#191b25"; // a cell with no data
 const MAP_OUT = "#0e1016"; // a day outside the data
 const DISPLAY = `"Red Hat Display", system-ui, sans-serif`;
@@ -689,11 +693,11 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
   const PAD = 16;
   // the floating panel covers the left of the canvas: the calendar fits into the rest
   const padL = !panelMin && size.w > 900 ? 372 : 0;
-  const bound = (c: Camera): Camera => (L && size.w ? clampCam(c, L.bounds, { x: PAD + padL, y: PAD, w: size.w - 2 * PAD - padL, h: size.h - 2 * PAD }, size.w, size.h) : c);
-  /** the whole span, in the part of the canvas the panel leaves free */
+  const bound = (c: Camera): Camera => (L && size.w ? clampCam(c, L.bounds, { x: PAD + padL, y: PAD + RULE_T, w: size.w - 2 * PAD - padL - RULE_R, h: size.h - 2 * PAD - RULE_T }, size.w, size.h) : c);
+  /** the whole span, in the part of the canvas the panel and the rulers leave free */
   const whole = (): Camera => {
-    const c = fit(L!.bounds, size.w - padL, size.h);
-    return { ...c, cx: c.cx - padL / 2 / c.s };
+    const c = fit(L!.bounds, size.w - padL - RULE_R, size.h - RULE_T);
+    return { ...c, cx: c.cx - (padL - RULE_R) / 2 / c.s, cy: c.cy - RULE_T / 2 / c.s };
   };
   /** the view was moved by hand: a span asked for by a link no longer applies */
   const touched = useRef(false);
@@ -1074,8 +1078,9 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
     const heading = (text: string, rest: string, pinnedRest: string, s: Box, room: number, lift: number, most: number) => {
       const px = Math.min(most, (room - lift) * 0.8);
       if (px < 9) return false;
-      const pinned = s.y - lift - px < PAD;
-      captions.push({ text, rest: pinned ? pinnedRest : rest, s, bottom: pinned ? Math.min(PAD + px, s.y + s.h - 6) : s.y - lift, px, pinned, left: PAD + padL });
+      const top = PAD + RULE_T; // pinned under the top ruler
+      const pinned = s.y - lift - px < top;
+      captions.push({ text, rest: pinned ? pinnedRest : rest, s, bottom: pinned ? Math.min(top + px, s.y + s.h - 6) : s.y - lift, px, pinned, left: PAD + padL });
       return true;
     };
     const dayPx = cam.s * D;
@@ -1093,7 +1098,7 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
       const s = toScreen({ x: y.x, y: y.top + YHEAD, w: 4 * MW + 3 * MGAP, h: 3 * (MH + HEAD) + 2 * MGAP });
       const room = (YHEAD + YGAP / 3) * cam.s;
       // one name at the top of the view is enough: the months carry the year there
-      if (onScreen({ ...s, y: s.y - room, h: s.h + room }) && !(monthsNamed && s.y - 24 < PAD)) heading(String(y.y), "", "", s, room, 4, 20);
+      if (onScreen({ ...s, y: s.y - room, h: s.h + room }) && !(monthsNamed && s.y - 24 < PAD + RULE_T)) heading(String(y.y), "", "", s, room, 4, 20);
     }
     /** a cell in one colour */
     const flat = (n: Node): string => {
@@ -1304,6 +1309,130 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
     return picked;
   };
 
+  // ---------------------------------------------------------------- ground and rulers
+  /**
+   * What the calendar lies on: a dot grid at the days' pitch that moves with the view (coarser as it zooms out),
+   * and a plate under the calendar, so that it rests on a surface rather than floating.
+   */
+  const drawGround = (ctx: CanvasRenderingContext2D) => {
+    if (!L || !cam) return;
+    let step = D + G; // world units: one day, doubled until the dots are far enough apart
+    while (step * cam.s < 18) step *= 2;
+    const px = step * cam.s;
+    const o = toScreen({ x: L.bounds.x, y: L.bounds.y, w: 0, h: 0 });
+    const x0 = o.x - Math.ceil(o.x / px) * px;
+    const y0 = o.y - Math.ceil(o.y / px) * px;
+    ctx.fillStyle = "rgba(255,255,255,0.075)";
+    for (let x = x0; x < size.w; x += px) for (let y = y0; y < size.h; y += px) ctx.fillRect(Math.round(x) - 0.75, Math.round(y) - 0.75, 1.5, 1.5);
+    const b = L.bounds;
+    const s = toScreen({ x: b.x - PLATE, y: b.y - PLATE, w: b.w + 2 * PLATE, h: b.h + 2 * PLATE });
+    const r = Math.min(18, 2.5 * cam.s);
+    ctx.save();
+    ctx.shadowColor = "rgba(0,0,0,0.7)";
+    ctx.shadowBlur = 36;
+    ctx.shadowOffsetY = 8;
+    ctx.fillStyle = MAP_PLATE;
+    ctx.beginPath();
+    ctx.roundRect(s.x, s.y, s.w, s.h, r);
+    ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = "rgba(255,255,255,0.07)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(s.x + 0.5, s.y + 0.5, s.w - 1, s.h - 1, r);
+    ctx.stroke();
+  };
+  /**
+   * Rulers pinned to the canvas's edges that move with the view: along the top, a bracket over each column of months
+   * and, once days can hold them, the weekdays over their columns; down the right, a bracket beside each row of months
+   * with its year. The top one runs under the panel too, so that the calendar's edge is the canvas's.
+   */
+  const drawRulers = (ctx: CanvasRenderingContext2D) => {
+    if (!L || !cam || !L.months.length) return;
+    const right = size.w - RULE_R; // where the right ruler starts
+    const band = "rgba(9,10,15,0.94)";
+    const line = "rgba(255,255,255,0.10)";
+    const tick = "rgba(255,255,255,0.22)";
+    const text = "#8d93a3";
+    ctx.save();
+    // top
+    ctx.fillStyle = band;
+    ctx.fillRect(0, 0, size.w, RULE_T);
+    ctx.fillStyle = line;
+    ctx.fillRect(0, RULE_T - 1, size.w, 1);
+    ctx.beginPath();
+    ctx.rect(0, 0, right, RULE_T);
+    ctx.clip();
+    const pitch = (D + G) * cam.s;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (const x of [...new Set(L.months.map((m) => m.x))]) {
+      const s = toScreen({ x, y: 0, w: MW, h: 0 });
+      if (s.x > right || s.x + s.w < 0) continue;
+      ctx.fillStyle = tick;
+      ctx.fillRect(Math.round(s.x), RULE_T - 7, 1, 6);
+      ctx.fillRect(Math.round(s.x + s.w) - 1, RULE_T - 7, 1, 6);
+      ctx.fillRect(s.x, RULE_T - 2, s.w, 1);
+      if (pitch >= 14) {
+        const short = pitch < 30;
+        ctx.font = `600 ${Math.min(11, pitch * 0.55)}px "Red Hat Text", system-ui, sans-serif`;
+        for (let c = 0; c < 7; c++) {
+          const cx = s.x + c * pitch + (D * cam.s) / 2;
+          if (cx < 0 || cx > right) continue;
+          ctx.fillStyle = c >= 5 ? "#6b7080" : text;
+          ctx.fillText(short ? WEEKDAYS[c][0] : WEEKDAYS[c], cx, RULE_T / 2 - 1);
+          if (c) {
+            ctx.fillStyle = tick;
+            ctx.fillRect(Math.round(s.x + c * pitch - (G * cam.s) / 2), RULE_T - 4, 1, 3);
+          }
+        }
+      }
+    }
+    ctx.restore();
+    // right
+    ctx.save();
+    ctx.fillStyle = band;
+    ctx.fillRect(right, 0, RULE_R, size.h);
+    ctx.fillStyle = line;
+    ctx.fillRect(right, 0, 1, size.h);
+    ctx.beginPath();
+    ctx.rect(right, RULE_T, RULE_R, size.h - RULE_T);
+    ctx.clip();
+    const rows = new Map<number, number[]>(); // a row of months (its top) → the years in it
+    for (const m of L.months) rows.set(m.top, [...(rows.get(m.top) ?? []), m.y]);
+    ctx.font = `600 11px "Red Hat Text", system-ui, sans-serif`;
+    ctx.textBaseline = "middle";
+    for (const [top, ys] of rows) {
+      const s = toScreen({ x: 0, y: top, w: 0, h: MH });
+      if (s.y > size.h || s.y + s.h < RULE_T) continue;
+      const x = right + 2;
+      ctx.fillStyle = tick;
+      ctx.fillRect(x, Math.round(s.y), 6, 1);
+      ctx.fillRect(x, Math.round(s.y + s.h) - 1, 6, 1);
+      ctx.fillRect(x, s.y, 1, s.h);
+      const lo = Math.min(...ys);
+      const hi = Math.max(...ys);
+      const label = lo === hi ? String(lo) : `${lo}–${String(hi).slice(2)}`;
+      const w = ctx.measureText(label).width;
+      if (s.h < w + 8) continue;
+      // in the part of the row that is in view, so it stays readable zoomed in
+      const a = Math.max(s.y, RULE_T) + w / 2 + 4;
+      const b = Math.min(s.y + s.h, size.h) - w / 2 - 4;
+      if (a > b) continue;
+      ctx.save();
+      ctx.translate(right + RULE_R / 2 + 2, (a + b) / 2);
+      ctx.rotate(Math.PI / 2);
+      ctx.textAlign = "center";
+      ctx.fillStyle = text;
+      ctx.fillText(label, 0, 0);
+      ctx.restore();
+    }
+    ctx.restore();
+    // the corner where they meet
+    ctx.fillStyle = band;
+    ctx.fillRect(right, 0, RULE_R, RULE_T);
+  };
+
   // ---------------------------------------------------------------- draw
   useEffect(() => {
     const c = cv.current;
@@ -1312,6 +1441,7 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
     if (!ctx) return;
     ctx.fillStyle = MAP_BG;
     ctx.fillRect(0, 0, size.w, size.h);
+    drawGround(ctx);
     ctx.textBaseline = "middle";
     // the line between the suspicious dates and the calendar
     for (const br of L.breaks) {
@@ -1353,6 +1483,7 @@ export function DailyCounts({ catalog: cat, table: tableUrl, day, pick: pickUrl,
       } else if (picked) selBox(ctx, picked);
       else selBox(ctx, toScreen(dayBox(sel)));
     }
+    drawRulers(ctx);
     // fetch what the view needs (a few at a time)
     for (const t of need.hours) {
       if (hours.current.has(t)) continue;

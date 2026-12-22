@@ -2,6 +2,12 @@
 
 What each version of Silver Hand changed, newest first. There is no stable version yet: expect breaking changes. The app shows this file when you click the version in its header.
 
+## 0.9.0 · 2026-12-21
+
+The Daily Counts calendar lies on a plate over a dot grid that moves with the view, with rulers on the edges of the canvas: the weekdays along the top, the years down the right.
+
+- 0.9.0: Daily Counts lies on a plate, with rulers on the canvas's edges (#53)
+
 ## 0.8.0 · 2026-12-21
 
 The version in the header opens this changelog.
