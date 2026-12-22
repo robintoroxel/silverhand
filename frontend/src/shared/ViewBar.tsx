@@ -1,5 +1,5 @@
 // The bar under the header, the same on every page: which table, the page's own switches, the segment the table is
-// kept to, what usual is, and a zoom-out where the page zooms. Each page fills it with its own state and links.
+// kept to, what usual is, and a zoom-out back to the whole span. Each page fills it with its own state and links.
 import type { ReactNode } from "react";
 import type { SplitColumn, TableInfo } from "../api";
 import type { Segment, Win } from "../links";

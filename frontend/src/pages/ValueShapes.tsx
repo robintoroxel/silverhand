@@ -707,6 +707,20 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
     return { x0: a, x1: a + ww };
   };
   const clampY = (y: number) => Math.max(0, Math.min(Math.max(0, rows.h - size.h), y));
+  /** The zoom-out button and the 0 key: the whole span in view again, on the same columns. */
+  const zoomedIn = !!view && view.x1 - view.x0 < n - 1e-6;
+  const zoomOut = () => view && zoomedIn && flyTo(view, { x0: 0, x1: n, y: view.y });
+  const zoomOutRef = useRef(zoomOut);
+  zoomOutRef.current = zoomOut;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (e.key !== "0" || e.metaKey || e.ctrlKey || e.altKey || el.tagName === "SELECT" || el.tagName === "INPUT" || el.tagName === "TEXTAREA" || document.querySelector(".modal-back")) return;
+      zoomOutRef.current();
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, []);
   const onWheel = (to: (v: NonNullable<typeof view>) => NonNullable<typeof view>) => {
     stopFlight();
     setHover(null); // another cell is under the pointer now
@@ -792,6 +806,8 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
         tz={tz}
         selWin={prof ? (sel && selI !== null ? (win ?? [prof.starts[selI], prof.ends[selI]]) : tableDay ? (win ?? [prof.starts[tableDay.i], prof.ends[tableDay.i]]) : null) : null}
         onRef={prof ? (r) => navigate(shapesHash({ table, column, day, win, against: r }), true) : null}
+        onHome={zoomOut}
+        homeOff={!zoomedIn}
       >
         <label className="check" title="Draw the usual shapes in lighter tones, to tell them apart">
           <input type="checkbox" checked={bright} onChange={(e) => setBright(e.target.checked)} /> bright rivers
