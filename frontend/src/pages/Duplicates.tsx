@@ -1,11 +1,11 @@
 // Duplicates: click the columns that make a row unique, and the table shows the rows that share them, next to each
-// other. Orange columns must match, blue cells differ between the copies, grey ones are the same as the row above.
+// other, with the time that lies between them. Orange columns must match, cells on blue hold a value of their own.
 // When nothing repeats, the chosen columns click shut in green. What differs tells the kinds of duplicates apart
 // (copies, the same record loaded again, other records under a wrong key), so they can be looked at one kind at a time.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, currentDataset, type Catalog, type DuplicateRows, type TableInfo } from "../api";
-import { dateFormat, isoNoZ } from "../format";
+import { dateFormat, fmtDuration, isoNoZ } from "../format";
 import { dupesHash, navigate, type Segment } from "../links";
 import { LoadingNote } from "../shared/LoadingNote";
 import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
@@ -37,6 +37,36 @@ function Names({ cols, cls, many }: { cols: string[]; cls: string; many: string 
         </span>
       ))}
     </>
+  );
+}
+
+const span = (ms: number) => (ms > 0 && ms < 1000 ? "under 1 s" : fmtDuration(ms).replace(".0 ", " "));
+
+/** Per column, the rows of a group whose value differs: from the most frequent one, or all of them where none is more frequent than the others. */
+function odd(g: DuplicateRows["sample"][number], cols: string[]): (Set<number> | null)[] {
+  return cols.map((c, i) => {
+    if (!g.differs.includes(c)) return null;
+    const n = new Map<unknown, number>();
+    for (const row of g.rows) n.set(row[i], (n.get(row[i]) ?? 0) + 1);
+    if (n.size < 2) return null; // it differs in a row that is not shown
+    const top = Math.max(...n.values());
+    const usual = [...n].filter(([, k]) => k === top);
+    return new Set(g.rows.flatMap((row, j) => (usual.length === 1 && row[i] === usual[0][0] ? [] : [j])));
+  });
+}
+
+/** Between two rows of a group: an arrow, the time from one to the other, and the median of all groups that differ in the same columns. */
+function Gap({ ms, by, median, span: width }: { ms: number | null; by: string; median: number | null; span: number }) {
+  return (
+    <tr className="gap">
+      <td colSpan={width}>
+        <span title={median === null ? undefined : `Measured in ${by}. The median is over all groups of this table that differ in the same columns.`}>
+          <i aria-hidden="true">↓</i>
+          {ms === null ? `no ${by} to compare` : ms === 0 ? `same ${by}` : <><b>{span(ms)}</b> later in {by}</>}
+          {median !== null && (median || ms) ? ` (median ${span(median)})` : ""}
+        </span>
+      </td>
+    </tr>
   );
 }
 
@@ -179,6 +209,7 @@ export function Duplicates({ catalog, table, keyCols, pattern, on, seg }: {
     });
   };
 
+  const groups = useMemo(() => (r ? r.sample.map((g) => ({ g, marks: odd(g, r.columns) })) : []), [r]);
   const differs = r?.shown?.differs ?? {};
   const G = r?.shown?.groups ?? 0;
   const hint = (c: string) => {
@@ -333,17 +364,20 @@ export function Duplicates({ catalog, table, keyCols, pattern, on, seg }: {
                   </tr>
                 </tbody>
               ) : null}
-              {r.sample.map((g, gi) => (
+              {groups.map(({ g, marks }, gi) => (
                 <tbody key={gi} className="g">
                   {g.rows.map((row, j) => (
-                    <tr key={j}>
-                      <td className="n">{j ? "" : `${num(g.n)}×`}</td>
-                      {row.map((v, i) => (
-                        <td key={cols[i]} data-c={cols[i]} className={key.includes(cols[i]) ? "on" : g.differs.includes(cols[i]) ? "d" : j ? "same" : ""} title={v === null ? undefined : String(v)} onClick={() => choose(cols[i])}>
-                          {cell(v)}
-                        </td>
-                      ))}
-                    </tr>
+                    <Fragment key={j}>
+                      {j && g.by ? <Gap ms={g.gaps[j - 1] ?? null} by={g.by} median={g.median} span={cols.length + 1} /> : null}
+                      <tr>
+                        <td className="n">{j ? "" : `${num(g.n)}×`}</td>
+                        {row.map((v, i) => (
+                          <td key={cols[i]} data-c={cols[i]} className={key.includes(cols[i]) ? "on" : marks[i]?.has(j) ? "d" : j && v === g.rows[j - 1][i] ? "same" : ""} title={v === null ? undefined : String(v)} onClick={() => choose(cols[i])}>
+                            {cell(v)}
+                          </td>
+                        ))}
+                      </tr>
+                    </Fragment>
                   ))}
                   {g.n > g.rows.length ? (
                     <tr>

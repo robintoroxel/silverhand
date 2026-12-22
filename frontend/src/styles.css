@@ -2268,9 +2268,36 @@ td.seg-pick:hover {
   color: #ffd79a;
 }
 .dup-body td.d {
-  background: #1c2b3d;
-  color: var(--blue);
+  background: #24507f;
+  color: #fff;
   font-weight: 600;
+}
+/* more space between two groups than between the rows of one */
+.dup-body tbody.g tr:last-child td {
+  border-bottom: 12px solid var(--bg2);
+}
+/* between two rows of a group: the time from one to the other. It stays in view when the table scrolls sideways */
+.dup-body tr.gap td {
+  max-width: none;
+  padding: 3px 0;
+  overflow: visible;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: default;
+}
+.dup-body tr.gap span {
+  position: sticky;
+  left: 16px;
+  display: inline-block;
+}
+.dup-body tr.gap i {
+  margin-right: 8px;
+  color: var(--text);
+  font-style: normal;
+  font-size: 15px;
+}
+.dup-body tr.gap b {
+  color: var(--text);
 }
 .dup-body td.same {
   color: #7d8390;
@@ -2282,7 +2309,7 @@ td.seg-pick:hover {
   background: #43351f;
 }
 .dup-body td.d.over {
-  background: #24384f;
+  background: #2e6299;
 }
 .dup-body th.on.over {
   background: #ffbe5c;

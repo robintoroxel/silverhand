@@ -15,6 +15,7 @@ a row where every chosen column is empty. Empty values in other columns are valu
 
 from __future__ import annotations
 
+import re
 from collections import OrderedDict
 from dataclasses import dataclass
 from threading import Lock
@@ -35,6 +36,7 @@ MAX_GROUPS = 600
 ROWS = 5  # rows shown of a group
 DAYS_MAX = 400  # more days than this are drawn as weeks
 KEPT = 8  # results kept in memory
+LOAD = re.compile(r"^(ingested|uploaded|loaded|landed|imported)_at$")  # columns that say when a row was loaded
 
 
 @dataclass
@@ -46,7 +48,9 @@ class Found:
     broad: bool
     names: list[str]  # the columns not in the key: a pattern has one 0 or 1 for each
     g: pd.DataFrame  # per group, the largest first: gid, n, pat
-    r: pd.DataFrame  # per row of a group, by group and time: gid, rid, x, bucket, extra
+    r: pd.DataFrame  # per row of a group, by group and time: gid, rid, x, bucket, extra, gap (ms since the row before)
+    by: dict[str, str]  # per pattern, the time column its gaps are measured in
+    median: dict[str, float]  # per pattern, the median gap in ms
     grain: str
     buckets: list[str]  # the start days of the chart's bars
     counts: list[int]  # rows per bar
@@ -94,9 +98,9 @@ def _find(store: Store, t: TableInfo, key: list[str], tz: str) -> Found:
         counts = [int(n.get(b, 0)) for b in buckets]
 
     none_g = pd.DataFrame({"gid": pd.Series(dtype="int64"), "n": pd.Series(dtype="int64"), "pat": pd.Series(dtype=str)})
-    none_r = pd.DataFrame({"gid": pd.Series(dtype="int64"), "rid": pd.Series(dtype="int64"), "x": pd.Series(dtype=float), "bucket": pd.Series(dtype=object), "extra": pd.Series(dtype=bool)})
+    none_r = pd.DataFrame({"gid": pd.Series(dtype="int64"), "rid": pd.Series(dtype="int64"), "x": pd.Series(dtype=float), "bucket": pd.Series(dtype=object), "extra": pd.Series(dtype=bool), "gap": pd.Series(dtype=float)})
     if not key:
-        return Found(t.rows, 0, 0, 0, False, names, none_g, none_r, grain, buckets, counts)
+        return Found(t.rows, 0, 0, 0, False, names, none_g, none_r, {}, {}, grain, buckets, counts)
 
     cols = ", ".join(q(c) for c in key)
     h, ok = f"hash({cols})", _present(t, key)
@@ -107,7 +111,7 @@ def _find(store: Store, t: TableInfo, key: list[str], tz: str) -> Found:
         groups, inside = cur.execute("SELECT count(*), coalesce(sum(n), 0) FROM twice").fetchone()
         empty = cur.execute(f"SELECT count(*) FROM {q(t.name)} WHERE NOT ({ok})").fetchone()[0]
         if not groups:
-            return Found(t.rows, int(empty), 0, 0, False, names, none_g, none_r, grain, buckets, counts)
+            return Found(t.rows, int(empty), 0, 0, False, names, none_g, none_r, {}, {}, grain, buckets, counts)
         broad = inside > BROAD * t.rows or inside > MAX_COMPARE
         if broad:  # the first rows of the largest groups; min(…, n) keeps n rows per group while it scans, a window would sort them all
             pick = f"(SELECT h FROM twice ORDER BY n DESC, h LIMIT {GROUPS})"
@@ -123,14 +127,34 @@ def _find(store: Store, t: TableInfo, key: list[str], tz: str) -> Found:
         # of a broad key's groups only a few rows are here: their size comes from the first step
         size, source = ("any_value(k)", f"(SELECT d.*, twice.n k FROM d JOIN twice ON twice.h = {h})") if broad else ("count(*)", "d")
         g = cur.execute(f"SELECT gid, {size} n, {pat} pat, min(_rid) r0 FROM {source} GROUP BY gid HAVING count(*) > 1 ORDER BY 2 DESC, r0").df()
-        r = cur.execute(f"SELECT gid, _rid rid, _x x, {bucket} bucket FROM d ORDER BY gid, _x, _rid").df()
+        times = _times(t)
+        at = ", ".join(f"epoch_us({q(c)}::TIMESTAMP) / 1000.0 t{i}" for i, c in enumerate(times))
+        r = cur.execute(f"SELECT gid, _rid rid, _x x, {bucket} bucket, {at} FROM d").df()
     finally:
         cur.close()
-    r = r[r["gid"].isin(g["gid"])].reset_index(drop=True)
+    r = r[r["gid"].isin(g["gid"])]
+    # the time between the rows of a group: by the first time column that differs in its pattern (the table's own time,
+    # else when they were loaded), so that all groups of a pattern are measured alike. Where none differs it is 0
+    at_of = {p: next((i for i, c in enumerate(times) if c in names and p[names.index(c)] == "1"), 0) for p in g["pat"].unique()}
+    pat_of = r["gid"].map(g.set_index("gid")["pat"])
+    r["t"] = r[[f"t{i}" for i in range(len(times))]].to_numpy(dtype=float)[np.arange(len(r)), pat_of.map(at_of).to_numpy(dtype=int)]
+    r = r.assign(pat=pat_of).sort_values(["gid", "t", "rid"], ignore_index=True)
     r["extra"] = r["gid"].duplicated()
+    r["gap"] = r.groupby("gid")["t"].diff()
+    by, median = {}, {}
+    if not broad:  # of a broad key only some rows are here: the time between them says nothing
+        by = {p: times[i] for p, i in at_of.items()}
+        median = {p: float(m) for p, m in r.groupby("pat")["gap"].median().dropna().items()}
+    r = r[["gid", "rid", "x", "bucket", "extra", "gap"]]
     if not broad:
         groups, inside = len(g), len(r)
-    return Found(t.rows, int(empty), int(groups), int(inside), bool(broad), names, g[["gid", "n", "pat"]], r, grain, buckets, counts)
+    return Found(t.rows, int(empty), int(groups), int(inside), bool(broad), names, g[["gid", "n", "pat"]], r, by, median, grain, buckets, counts)
+
+
+def _times(t: TableInfo) -> list[str]:
+    """The table's time columns: its own time first, then when a row was loaded, then the others."""
+    others = [c.name for c in t.columns if c.kind == "timestamp" and c.name != t.x]
+    return [t.x, *sorted(others, key=lambda c: not LOAD.search(c))]
 
 
 def _value(v: Any) -> Any:
@@ -189,7 +213,12 @@ def look(store: Store, t: TableInfo, key: list[str], tz: str, pattern: str | Non
         rows = store.df(f"SELECT _rid, {', '.join(q(c) for c in cols)} FROM {q(t.name)} WHERE _rid IN ({rids})").set_index("_rid")
         cells = {int(i): [_value(v) for v in row] for i, row in zip(rows.index, rows.itertuples(index=False))}
         mine = r.groupby("gid")["rid"].apply(list)
-        out["sample"] = [{"n": int(n), "differs": _named(f, p), "rows": [cells[int(i)] for i in mine[gid]]} for gid, n, p in g.itertuples(index=False)]
+        gaps = r.groupby("gid")["gap"].apply(lambda s: [None if pd.isna(v) else float(v) for v in s.iloc[1:]])
+        out["sample"] = [
+            {"n": int(n), "differs": _named(f, p), "rows": [cells[int(i)] for i in mine[gid]],
+             "by": f.by.get(p), "gaps": gaps[gid] if p in f.by else [], "median": f.median.get(p)}
+            for gid, n, p in g.itertuples(index=False)
+        ]
     return out
 
 

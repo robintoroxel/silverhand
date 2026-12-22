@@ -692,7 +692,8 @@ export interface DuplicateRows {
   dupes: number[];
   /** what the picked pattern and bar keep to; from/to in ms */
   shown: { groups: number; extra: number; from: number | null; to: number | null; undated: number; differs: Record<string, number> } | null;
-  sample: { n: number; differs: string[]; rows: (string | number | boolean | null)[][] }[];
+  /** gaps: ms from each row to the next, by the time column `by`; median: of all groups with the same pattern */
+  sample: { n: number; differs: string[]; rows: (string | number | boolean | null)[][]; by: string | null; gaps: (number | null)[]; median: number | null }[];
   /** any row, where nothing repeats */
   example: (string | number | boolean | null)[] | null;
 }
