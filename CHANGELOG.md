@@ -6,7 +6,7 @@ What each version of Silver Hand changed, newest first. There is no stable versi
 
 A new page, Duplicates: click the columns that make a row unique, and the table shows the rows that share them, next to each other. What differs among them tells copies from records under a wrong key, and a chart shows on which days they lie. Values that differ have a blue background, and an arrow between two rows gives the time from one to the other. Columns that are unique together click shut in green.
 
-- 0.15.0: Duplicates, a table to choose a key and see what repeats
+- 0.15.0: Duplicates, a table to choose a key and see what repeats (#59)
 
 ## 0.14.0 · 2026-12-22
 
