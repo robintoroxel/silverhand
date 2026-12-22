@@ -70,6 +70,14 @@ CREATE TABLE IF NOT EXISTS apply_log (
   rows_touched      INTEGER NOT NULL,
   applied_at        TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS learned_rule (
+  kind        TEXT NOT NULL,          -- what was learned: reference
+  subject     TEXT NOT NULL,          -- table.column
+  target      TEXT NOT NULL,          -- table.column
+  verdict     TEXT NOT NULL,          -- confirmed | rejected
+  changed_at  TEXT NOT NULL,
+  PRIMARY KEY (kind, subject, target)
+);
 """
 
 
@@ -294,6 +302,22 @@ class Control:
         )
 
     # ---------------------------------------------------------------- apply log
+    # ------------------------------------------------------- learned rules
+    def learned_rules(self, kind: str) -> list[dict[str, Any]]:
+        """What people said about the rules of a kind that were learned from the data."""
+        with self._conn() as c:
+            return [dict(r) for r in c.execute("SELECT subject, target, verdict FROM learned_rule WHERE kind = ? ORDER BY subject, target", (kind,))]
+
+    def judge_rule(self, kind: str, subject: str, target: str, verdict: str | None) -> None:
+        """Confirm or reject a learned rule; None takes the verdict back."""
+        if verdict not in ("confirmed", "rejected", None):
+            raise ValueError(f"unknown verdict {verdict!r}")
+        with self._conn() as c:
+            if verdict is None:
+                c.execute("DELETE FROM learned_rule WHERE kind = ? AND subject = ? AND target = ?", (kind, subject, target))
+            else:
+                c.execute("INSERT OR REPLACE INTO learned_rule VALUES (?, ?, ?, ?, ?)", (kind, subject, target, verdict, _now()))
+
     def log_report(self, report: Report) -> str:
         run_id = "run_" + uuid.uuid4().hex[:10]
         now = _now()

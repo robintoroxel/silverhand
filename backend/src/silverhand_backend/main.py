@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from functools import lru_cache
 from urllib.parse import parse_qs
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import duckdb
 import pandas as pd
@@ -24,6 +24,7 @@ from silverhand.predicate import OPS
 from . import classify as classify_mod
 from . import issues as issues_mod
 from . import stats
+from . import keys as keys_mod
 from . import loom as loom_mod
 from . import shapes as shapes_mod
 from . import datasets as datasets_mod
@@ -49,7 +50,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         registry.close()
 
 
-app = FastAPI(title="Silver Hand", version="0.13.0", lifespan=lifespan)
+app = FastAPI(title="Silver Hand", version="0.14.0", lifespan=lifespan)
 registry = Registry(DATA_ROOT, os.environ.get("SILVERHAND_CONTROL"))
 
 
@@ -171,6 +172,11 @@ def _shapes(d: Dataset) -> bytes:
     return d.page("shapes", lambda s: (dumps(shapes_mod.profile(s, tz)), None))
 
 
+def _keys(d: Dataset) -> bytes:
+    tz = d.reporting_tz()
+    return d.page("keys", lambda s: (dumps(keys_mod.profile(s, tz)), None))
+
+
 def prepare(d: Dataset, wanted: Callable[[], bool]) -> None:
     """Everything the pages load first, in the order they are likely to be opened, then the tables themselves
     (details, proposals and the finest cells read them). Stops between two results when no longer wanted."""
@@ -181,7 +187,7 @@ def prepare(d: Dataset, wanted: Callable[[], bool]) -> None:
     jobs += [lambda n=n: _counts(d, n, "hour") for n in tables if steps.get(n)]  # others stop at days
     # the two grains the map look offers: the finest cells, and one level coarser
     jobs += [lambda n=n, s=s: _grain(d, n, s) for n in tables for s in steps.get(n, [])[-2:]]
-    jobs += [lambda: _shapes(d), lambda: d.store]
+    jobs += [lambda: _shapes(d), lambda: _keys(d), lambda: d.store]
     for job in jobs:
         if not wanted():
             return
@@ -345,6 +351,30 @@ def counts_grain(table: str, step: int = 60, where: str = "") -> Response:
 def shapes() -> Response:
     """Value shapes per period for every column whose shape means something (Value Shapes page)."""
     return _json(_shapes(dataset()))
+
+
+@app.get("/api/keys")
+def keys() -> Response:
+    """Every key column over time: rows and rows that break its rule per cell, its ranges, and how it is numbered (Keys page)."""
+    return _json(_keys(dataset()))
+
+
+class VerdictIn(BaseModel):
+    subject: str  # table.column
+    target: str  # the table.column it was found to refer to
+    verdict: Literal["confirmed", "rejected"] | None  # null takes it back
+
+
+@app.get("/api/keys/verdicts")
+def key_verdicts() -> list[dict[str, Any]]:
+    """What people said about the learned references. Kept apart from GET /api/keys, which depends on the data alone."""
+    return control().learned_rules("reference")
+
+
+@app.post("/api/keys/verdicts")
+def set_key_verdict(body: VerdictIn) -> list[dict[str, Any]]:
+    control().judge_rule("reference", body.subject, body.target, body.verdict)
+    return control().learned_rules("reference")
 
 
 @app.get("/api/loom")

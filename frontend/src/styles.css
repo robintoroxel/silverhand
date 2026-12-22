@@ -1959,3 +1959,93 @@ td.seg-pick:hover {
   margin-top: 10px;
   font-size: inherit;
 }
+
+/* Keys: a grid of panels that scrolls as a page, on one time axis */
+.keys-main {
+  position: relative;
+  overflow-y: auto;
+  padding: 14px 18px 60px;
+}
+.key-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+  gap: 22px 24px;
+}
+.key-group + .key-group {
+  margin-top: 26px;
+}
+.key-group h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.key-panel {
+  min-width: 0;
+  border-top: 2px solid var(--line);
+  padding-top: 6px;
+}
+.key-panel.picked {
+  border-top-color: var(--text);
+}
+.key-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+.key-head h3 {
+  margin: 0;
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.key-head b {
+  white-space: nowrap;
+}
+.key-red {
+  color: #ff8a70;
+}
+.key-note {
+  color: var(--accent);
+}
+.key-about {
+  margin: 2px 0 4px;
+}
+.key-plot {
+  position: relative;
+}
+.key-plot canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  touch-action: pan-y;
+}
+.key-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 3px;
+  padding-left: 78px;
+  font-size: 11px;
+}
+.key-ref {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.key-found {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+}
+.key-found a {
+  display: block;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+  color: inherit;
+  text-decoration: none;
+}
+.key-found a:hover {
+  background: var(--bg3);
+}

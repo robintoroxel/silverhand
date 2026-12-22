@@ -2,6 +2,12 @@
 
 What each version of Silver Hand changed, newest first. There is no stable version yet: expect breaking changes. The app shows this file when you click the version in its header.
 
+## 0.14.0 · 2026-12-22
+
+A new page, Keys: one panel per key column, the time across and the key's value up. Red cells hold numbers used twice or found nowhere in the table they refer to; numbers that start again and ranges far from the others are marked, with or without red rows. What a column refers to is learned from its values, and can be confirmed or rejected.
+
+- 0.14.0: Keys, a picture of how each key column is numbered, and when that changes
+
 ## 0.13.0 · 2026-12-22
 
 Anyone can flag what looks different, without knowing its cause or a fix; someone who knows the data triages it with a label on the GitHub issue.

@@ -1191,7 +1191,7 @@ function TableDayPanel({ prof, cols, i, day }: { prof: ShapeProfile; cols: Col[]
 }
 
 /** The period that holds a day (YYYY-MM-DD), or -1 outside the profile. */
-function periodOfDay(p: ShapeProfile, day: string): number {
+export function periodOfDay(p: Pick<ShapeProfile, "labels" | "ends" | "tz">, day: string): number {
   let i = -1;
   while (i + 1 < p.labels.length && p.labels[i + 1] <= day) i++;
   if (i < 0) return -1;
@@ -1199,7 +1199,7 @@ function periodOfDay(p: ShapeProfile, day: string): number {
   return day < next ? i : -1;
 }
 
-function periodOf(p: ShapeProfile, ms: number): number {
+export function periodOf(p: Pick<ShapeProfile, "starts">, ms: number): number {
   let lo = 0;
   let hi = p.starts.length - 1;
   if (ms < p.starts[0]) return 0;

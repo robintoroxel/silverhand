@@ -7,7 +7,7 @@ import type { Ref } from "./reference";
 import { RefPicker } from "./SelectionPanel";
 import { SegmentControl } from "./segments";
 
-export function ViewBar({ tables, table, allTables, onTable, children, segTable, splits, split, seg, canSplit, onSeg, against, tz, selWin, onRef, onHome, homeOff }: {
+export function ViewBar({ tables, table, allTables, onTable, children, segTable, splits, split, seg, canSplit, onSeg, segments = true, against, tz, selWin, onRef, onHome, homeOff }: {
   tables: TableInfo[];
   /** the table chosen in the bar, null for all of them */
   table: string | null;
@@ -23,6 +23,8 @@ export function ViewBar({ tables, table, allTables, onTable, children, segTable,
   seg: Segment | null;
   canSplit: boolean;
   onSeg: (split: string | null, seg: Segment | null) => void;
+  /** false on a page whose diagram has no segments */
+  segments?: boolean;
   against: Ref;
   tz: string;
   selWin: Win | null;
@@ -46,7 +48,7 @@ export function ViewBar({ tables, table, allTables, onTable, children, segTable,
         </select>
       </label>
       {children ? <div className="view-ctl">{children}</div> : null}
-      {segTable ? (
+      {!segments ? null : segTable ? (
         <SegmentControl table={segTable} splits={splits} split={split} seg={seg} canSplit={canSplit} onChange={onSeg} />
       ) : (
         <span className="muted small">Select a table to split it or keep to a segment.</span>

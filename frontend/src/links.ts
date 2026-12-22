@@ -134,7 +134,12 @@ export function loomHash(o: { table?: string | null; day?: string | null; hour?:
   return `#/weekdays${p.size ? `?${p}` : ""}`;
 }
 
-export type ViewPage = "counts" | "loom" | "shapes";
+/** A key column's day on Keys. */
+export function keysHash(o: { table?: string | null; column?: string | null; day?: string | null } & Shared): string {
+  return shapesHash(o).replace("#/shapes", "#/keys");
+}
+
+export type ViewPage = "counts" | "loom" | "shapes" | "keys";
 
 /** The local hour (0–23) of a time in the reporting time zone. */
 export const hourOf = (ms: number, tz: string) => Number(dateFormat("en-GB", { timeZone: tz, hour: "2-digit", hourCycle: "h23" }).format(new Date(ms)));

@@ -1,4 +1,4 @@
-// Where you are, carried across pages: the header links of Daily Counts, Weekday Patterns and Value Shapes open
+// Where you are, carried across pages: the header links of Daily Counts, Weekday Patterns, Value Shapes and Keys open
 // the table, day, window, segment, time in view and reference you were looking at. Each page shows some of these (they are in its URL, present or
 // cleared) and carries the rest along: the hour of Weekday Patterns and the column of Value Shapes come back on
 // their page as long as the table is the same (the hour only while the day is too). The window is
@@ -14,6 +14,7 @@ import {
   dayWin,
   hourOf,
   hourWin,
+  keysHash,
   loomHash,
   parseSeg,
   parseWin,
@@ -56,6 +57,7 @@ const SHOWS: Record<Route, (keyof Place)[]> = {
   counts: ["table", "day", "win", "seg", "split", "against"],
   loom: ["table", "day", "hour", "win", "seg", "split", "against"],
   shapes: ["table", "day", "column", "win", "seg", "against"],
+  keys: ["table", "day", "column", "win", "seg", "against"],
 };
 
 const isDay = (d: string | null, ctx: PlaceContext): d is string =>
@@ -118,5 +120,5 @@ export function pageLink(page: ViewPage, p: Place, ctx: PlaceContext): string {
   // `pick`, never `table`: switching pages never turns on Daily Counts' single-table filter
   if (page === "counts") return countsHash({ day: p.day, pick: day ? table : null, ...shared });
   if (page === "loom") return loomHash({ table, day, hour, ...shared });
-  return shapesHash({ table, column: table ? p.column : null, day, ...shared });
+  return (page === "keys" ? keysHash : shapesHash)({ table, column: table ? p.column : null, day, ...shared });
 }
