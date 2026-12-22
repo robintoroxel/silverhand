@@ -36,6 +36,8 @@ MAX_GROUPS = 600
 ROWS = 5  # rows shown of a group
 DAYS_MAX = 400  # more days than this are drawn as weeks
 KEPT = 8  # results kept in memory
+MOSTLY = 0.5  # a column that repeats more than this share of its values (a status, a country) is nobody's idea of a key
+MARGIN = 0.15  # approximate counts are off by less than this: the columns near MOSTLY are counted exactly as well
 LOAD = re.compile(r"^(ingested|uploaded|loaded|landed|imported)_at$")  # columns that say when a row was loaded
 
 
@@ -149,6 +151,31 @@ def _find(store: Store, t: TableInfo, key: list[str], tz: str) -> Found:
     if not broad:
         groups, inside = len(g), len(r)
     return Found(t.rows, int(empty), int(groups), int(inside), bool(broad), names, g[["gid", "n", "pat"]], r, by, median, grain, buckets, counts)
+
+
+def columns(store: Store, t: TableInfo) -> dict[str, dict[str, int]]:
+    """What GET /api/duplicates/{table}/columns gives: for each column that repeats few of its values or none, how many
+    rows repeat the value of another one (`repeats`, the duplicates that column alone would find) and how many are empty.
+
+    An approximate count of all columns in one scan leaves out those that mostly repeat; the others are counted exactly,
+    since one repeated value is what tells a unique column from another."""
+    with store.lock:
+        cur = store.cursor()
+    try:
+        names = [c.name for c in t.columns]
+        each = ", ".join(f"count({q(c)}), approx_count_distinct({q(c)})" for c in names)
+        rows, *n = cur.execute(f"SELECT count(*), {each} FROM {q(t.name)}").fetchone()
+        filled = dict(zip(names, n[::2]))
+        # of fewer than two values none can repeat: that says nothing
+        few = [c for c, d in zip(names, n[1::2]) if filled[c] > 1 and d >= (1 - MOSTLY - MARGIN) * filled[c]]
+        out = {}
+        for c in few:  # one at a time: each holds all values of its column in memory
+            repeats = filled[c] - cur.execute(f"SELECT count(DISTINCT {q(c)}) FROM {q(t.name)}").fetchone()[0]
+            if repeats <= MOSTLY * filled[c]:
+                out[c] = {"repeats": int(repeats), "empty": int(rows - filled[c])}
+        return out
+    finally:
+        cur.close()
 
 
 def _times(t: TableInfo) -> list[str]:

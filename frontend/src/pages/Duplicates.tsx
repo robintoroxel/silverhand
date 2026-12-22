@@ -1,10 +1,11 @@
 // Duplicates: click the columns that make a row unique, and the table shows the rows that share them, next to each
 // other, with the time that lies between them. Orange columns must match, cells on blue hold a value of their own.
+// Under each name stands how unique the column is by itself, whatever is chosen.
 // When nothing repeats, the chosen columns click shut in green. What differs tells the kinds of duplicates apart
 // (copies, the same record loaded again, other records under a wrong key), so they can be looked at one kind at a time.
 
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api, currentDataset, type Catalog, type DuplicateRows, type TableInfo } from "../api";
+import { api, currentDataset, type Catalog, type ColumnRepeats, type DuplicateRows, type TableInfo } from "../api";
 import { dateFormat, fmtDuration, isoNoZ } from "../format";
 import { dupesHash, navigate, type Segment } from "../links";
 import { LoadingNote } from "../shared/LoadingNote";
@@ -74,6 +75,14 @@ function Gap({ ms, by, median, span: width }: { ms: number | null; by: string; m
   );
 }
 
+/** How unique a column is by itself: a short label, and the sentence behind it. Null: it mostly repeats, or is not counted yet. */
+function alone(c: ColumnRepeats[string] | undefined): { label: string; title: string } | null {
+  if (!c) return null;
+  const empty = c.empty ? `, ${num(c.empty)} empty` : "";
+  if (c.repeats) return { label: count(c.repeats, "repeat"), title: `By itself: ${count(c.repeats, "row repeats", "rows repeat")} the value of another row${empty}` };
+  return { label: `unique${empty}`, title: `By itself: no value occurs twice${empty}. That alone does not make it the key` };
+}
+
 /** The key picked last for a table, in this browser. */
 const memory = (table: string) => `sh.key.${currentDataset ?? ""}.${table}`;
 function recall(t: TableInfo): string[] | null {
@@ -125,8 +134,10 @@ export function Duplicates({ catalog, table, keyCols, pattern, on, seg }: {
   const splits = useSplits(t.name);
 
   const asked = JSON.stringify([catalog.generation, t.name, key, where]); // what the numbers are about; the rest only narrows them
+  const scope = JSON.stringify([catalog.generation, t.name, where]); // the rows looked at, whatever the key
   const [limit, setLimit] = useState(FIRST);
-  const [got, setGot] = useState<{ asked: string; r: DuplicateRows } | null>(null);
+  const [facts, setFacts] = useState<{ scope: string; columns: ColumnRepeats } | null>(null);
+  const [got, setGot] = useState<{ asked: string; scope: string; r: DuplicateRows } | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [snap, setSnap] = useState(false);
@@ -145,7 +156,7 @@ export function Duplicates({ catalog, table, keyCols, pattern, on, seg }: {
         // the click: only when a choice of columns has just become unique, not when the page opens on one
         setSnap(unique && last.current?.table === t.name && !last.current.unique);
         last.current = { table: t.name, unique };
-        setGot({ asked, r });
+        setGot({ asked, scope, r });
         setErr(null);
         setBusy(false);
       },
@@ -160,6 +171,15 @@ export function Duplicates({ catalog, table, keyCols, pattern, on, seg }: {
   useLayoutEffect(() => {
     if (body.current) body.current.scrollTop = 0;
   }, [asked, pattern, on]);
+
+  // how unique each column is by itself: after the first answer about these rows, so that it does not wait for this
+  const ready = got?.scope === scope;
+  useEffect(() => {
+    if (!ready) return;
+    const stop = new AbortController();
+    api.duplicateColumns(t.name, where, stop.signal).then((x) => setFacts({ scope, columns: x.columns }), () => undefined); // the page works without
+    return () => stop.abort();
+  }, [ready, scope]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const fresh = got?.asked === asked; // else the numbers are still those of the columns before
   const r = got && got.r.table === t.name ? got.r : null;
@@ -217,7 +237,7 @@ export function Duplicates({ catalog, table, keyCols, pattern, on, seg }: {
   const differs = r?.shown?.differs ?? {};
   const G = r?.shown?.groups ?? 0;
   const hint = (c: string) => {
-    if (key.includes(c)) return unique ? (key.length > 1 ? "✓ unique together" : "✓ unique") : "✓ must match";
+    if (key.includes(c)) return unique ? (key.length > 1 ? "✓ unique together" : "✓ chosen") : "✓ must match";
     if (!key.length) return "click to match";
     if (!r || !fresh) return "…";
     if (!r.groups) return "ignored";
@@ -347,14 +367,18 @@ export function Duplicates({ catalog, table, keyCols, pattern, on, seg }: {
               <thead className={snap && unique ? "snap" : ""}>
                 <tr>
                   <th className="n" />
-                  {cols.map((c) => (
-                    <th key={c} data-c={c} className={key.includes(c) ? "on" : ""}>
-                      <button aria-pressed={key.includes(c)} onClick={() => toggle(c)}>
-                        {c}
-                        <small className={!key.includes(c) && fresh && differs[c] ? "d" : ""}>{hint(c)}</small>
-                      </button>
-                    </th>
-                  ))}
+                  {cols.map((c) => {
+                    const a = facts?.scope === scope ? alone(facts.columns[c]) : null;
+                    return (
+                      <th key={c} data-c={c} className={key.includes(c) ? "on" : ""}>
+                        <button aria-pressed={key.includes(c)} onClick={() => toggle(c)}>
+                          {c}
+                          <small title={a?.title}>{a?.label}</small>
+                          <small className={!key.includes(c) && fresh && differs[c] ? "d" : ""}>{hint(c)}</small>
+                        </button>
+                      </th>
+                    );
+                  })}
                 </tr>
               </thead>
               {r.example ? (
