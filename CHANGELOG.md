@@ -6,7 +6,7 @@ What each version of Silver Hand changed, newest first. There is no stable versi
 
 The Duplicates page says under each column name how unique the column is by itself ("unique", "118 repeats"), before you click anything.
 
-- 0.16.0: Duplicates, how unique each column is by itself (#NN)
+- 0.16.0: Duplicates, how unique each column is by itself (#60)
 
 ## 0.15.0 · 2026-12-22
 
