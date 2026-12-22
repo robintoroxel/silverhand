@@ -2,6 +2,12 @@
 
 What each version of Silver Hand changed, newest first. There is no stable version yet: expect breaking changes. The app shows this file when you click the version in its header.
 
+## 0.12.0 · 2026-12-22
+
+The mouse and the keys do the same on every diagram page. Double-click zooms in everywhere, also between the cells of Daily Counts. A click on Weekday Patterns selects without flying the view to the week. + − 0 and the arrows zoom and pan on Weekday Patterns and Value Shapes too. Every side panel lists its page's controls.
+
+- 0.12.0: the same mouse and keys on every page (#)
+
 ## 0.11.0 · 2026-12-22
 
 Every diagram page has the same bar under the header: a table picker, the page's own switches, split by and usual is, and a zoom-out. Weekday Patterns and Value Shapes gain the table picker, a zoom-out button and the 0 key. On those two pages, a click on empty space clears the selection but keeps the table, its segment and split.
