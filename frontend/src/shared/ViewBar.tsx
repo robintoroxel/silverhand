@@ -11,8 +11,8 @@ export function ViewBar({ tables, table, allTables, onTable, children, segTable,
   tables: TableInfo[];
   /** the table chosen in the bar, null for all of them */
   table: string | null;
-  /** what the bar's "no table" choice says the page shows */
-  allTables: string;
+  /** what the bar's "no table" choice says the page shows; null: the page always shows one table */
+  allTables: string | null;
   onTable: (table: string | null) => void;
   /** the page's own switches */
   children?: ReactNode;
@@ -39,7 +39,7 @@ export function ViewBar({ tables, table, allTables, onTable, children, segTable,
       <label className="view-ctl small">
         <span className="muted small">Table</span>
         <select value={table ?? ""} onChange={(e) => onTable(e.target.value || null)}>
-          <option value="">{allTables}</option>
+          {allTables !== null ? <option value="">{allTables}</option> : null}
           {[...tables].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((t) => (
             <option key={t.name} value={t.name}>
               {t.database}.{t.schema}.{t.name}

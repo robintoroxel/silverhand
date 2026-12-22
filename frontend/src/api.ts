@@ -651,10 +651,52 @@ export const api = {
   /** the column's value closest to v: where a dragged notch lands */
   valueNearest: (table: string, column: string, v: number) =>
     fetch(`/api/values/${encodeURIComponent(table)}/${encodeURIComponent(column)}/nearest?v=${v}`).then((r) => json<{ value: number | null }>(r)),
+  /** the rows that share the values of the key columns (null: the table's recorded key) */
+  duplicates: (table: string, o: { key: string[] | null; where?: WhereClause[]; pattern?: string | null; on?: string | null; limit?: number }, signal?: AbortSignal) =>
+    fetch(
+      `/api/duplicates/${encodeURIComponent(table)}?${new URLSearchParams({
+        ...(o.key ? { key: JSON.stringify(o.key) } : {}),
+        ...(o.where?.length ? { where: JSON.stringify(o.where) } : {}),
+        ...(o.pattern != null ? { pattern: o.pattern } : {}),
+        ...(o.on ? { on: o.on } : {}),
+        ...(o.limit ? { limit: String(o.limit) } : {}),
+      })}`,
+      { signal },
+    ).then((r) => json<DuplicateRows>(r)),
   /** what bands of conditions on a number column would set to NULL */
   valuePreview: (body: { table: string; column: string; bands: FilterBand[]; focus: number | null }, signal?: AbortSignal) =>
     fetch("/api/values/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal }).then((r) => json<ValuePreview>(r)),
 };
+
+/** Duplicates (GET /api/duplicates/{table}): the rows that share the values of `key`, and what differs among them. */
+export interface DuplicateRows {
+  table: string;
+  key: string[];
+  columns: string[];
+  rows: number;
+  /** rows left out: their key is empty */
+  empty: number;
+  /** keys that occur more than once, the rows that have one, and those beyond the first of each */
+  groups: number;
+  inside: number;
+  extra: number;
+  /** so many rows share theirs that the key does not make a row unique: nothing below is compared */
+  broad: boolean;
+  /** duplicates by the columns that differ, the most frequent first; `rest` have another pattern */
+  patterns: { id: string; columns: string[]; extra: number; by: string | null; median: number | null }[];
+  rest: number;
+  /** the chart: the first day of each bar, its rows, and its duplicates */
+  grain: "day" | "week";
+  buckets: string[];
+  counts: number[];
+  dupes: number[];
+  /** what the picked pattern and bar keep to; from/to in ms */
+  shown: { groups: number; extra: number; from: number | null; to: number | null; undated: number; differs: Record<string, number> } | null;
+  /** gaps: ms from each row to the next, by the time column `by`; median: of all groups with the same pattern */
+  sample: { n: number; differs: string[]; rows: (string | number | boolean | null)[][]; by: string | null; gaps: (number | null)[]; median: number | null }[];
+  /** any row, where nothing repeats */
+  example: (string | number | boolean | null)[] | null;
+}
 
 /** The value filter's axis: [lo, hi] (the usual range) in the middle, linear or log, and a log tail on each side up to
  * min and max, taking tl and tr of the width (0 where nothing lies beyond the range). */

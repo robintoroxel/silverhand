@@ -2049,3 +2049,325 @@ td.seg-pick:hover {
 .key-found a:hover {
   background: var(--bg3);
 }
+
+/* Duplicates: the table is the page; its columns are the switches */
+.dup {
+  --key: var(--accent);
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+}
+.dup.unique {
+  --key: var(--green);
+}
+.dup b.k {
+  color: var(--key);
+  font-weight: 600;
+}
+.dup b.d {
+  color: var(--blue);
+  font-weight: 600;
+}
+.dup-top {
+  flex: none;
+  padding: 12px 16px 0;
+}
+.dup-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.dup-line h1 {
+  flex: 1 1 300px;
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.dup-line h1 b {
+  color: var(--key);
+  font-weight: 600;
+}
+.dup-top p {
+  margin: 4px 0 6px;
+  min-height: 20px;
+  color: var(--muted);
+}
+.dup-err {
+  color: var(--red);
+}
+/* rows of a fixed height: the column just clicked must not move away from under the pointer */
+.dup-pats {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.dup-pats button {
+  flex: none;
+}
+.dup-pats button.on {
+  background: #20344b;
+  border-color: var(--blue);
+}
+.dup-chart {
+  position: relative;
+  margin-top: 8px;
+}
+.dup-cap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  color: var(--muted);
+}
+.dup-cap > b {
+  color: var(--text);
+}
+.dup-tip {
+  position: relative;
+  height: 24px;
+  white-space: nowrap;
+}
+.dup-tip span {
+  position: absolute;
+  bottom: 4px;
+}
+.dup-tip i {
+  position: absolute;
+  bottom: 0;
+  width: 1px;
+  height: 5px;
+  background: var(--text);
+}
+.dup-bars {
+  display: flex;
+  height: 56px;
+  border-bottom: 1px solid #5a6070;
+}
+.dup-bars i {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  border-right: 1px solid var(--bg);
+}
+.dup-bars i:hover {
+  background: var(--bg3);
+}
+.dup-bars i.has {
+  cursor: pointer;
+}
+.dup-bars i.sel {
+  background: #4a5060;
+}
+.dup-bars u {
+  background: #77657a;
+}
+.dup-bars s {
+  flex: none;
+  min-height: 4px;
+  background: var(--accent);
+}
+.dup-months {
+  position: relative;
+  height: 20px;
+  color: var(--muted);
+}
+.dup-months span {
+  position: absolute;
+  padding-left: 3px;
+  border-left: 1px solid #5a6070;
+  line-height: 19px;
+}
+.dup-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg2);
+  border-top: 1px solid var(--line);
+}
+.dup-body table {
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+.dup.stale .dup-body tbody,
+.dup.stale .dup-chart {
+  opacity: 0.45;
+}
+.dup-body th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 0;
+  background: var(--bg3);
+  border-bottom: 2px solid var(--line);
+  text-align: left;
+}
+.dup-body th button {
+  display: block;
+  width: 100%;
+  min-height: 50px;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.dup-body th button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+.dup-body th small {
+  display: block;
+  min-height: 18px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.dup-body th small.d {
+  color: var(--blue);
+}
+.dup-body th.on {
+  background: var(--key);
+  border-color: var(--key);
+}
+.dup-body th.on button,
+.dup-body th.on small {
+  color: #14110a;
+}
+.dup-body td {
+  max-width: 320px;
+  padding: 4px 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dup-body .n {
+  width: 1%;
+  padding: 4px 12px;
+  color: var(--muted);
+  cursor: default;
+}
+.dup-body tbody.g tr:first-child td {
+  border-top: 1px solid #4a4f5c;
+}
+.dup-body td.on {
+  background: #33291b;
+  color: #ffd79a;
+}
+.dup-body td.d {
+  background: #24507f;
+  color: #fff;
+  font-weight: 600;
+}
+/* more space between two groups than between the rows of one */
+.dup-body tbody.g tr:last-child td {
+  border-bottom: 12px solid var(--bg2);
+}
+/* between two rows of a group: the time from one to the other. It stays in view when the table scrolls sideways */
+.dup-body tr.gap td {
+  max-width: none;
+  padding: 3px 0;
+  overflow: visible;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: default;
+}
+.dup-body tr.gap span {
+  position: sticky;
+  left: 16px;
+  display: inline-block;
+}
+.dup-body tr.gap i {
+  margin-right: 8px;
+  color: var(--text);
+  font-style: normal;
+  font-size: 15px;
+}
+.dup-body tr.gap b {
+  color: var(--text);
+}
+.dup-body tr.gap em {
+  font-style: normal;
+}
+.dup-body tr.gap.far span,
+.dup-body tr.gap.far b,
+.dup-body tr.gap.far i {
+  color: var(--key);
+}
+.dup-body td.same {
+  color: #7d8390;
+}
+.dup-body .over {
+  background: #2f343e;
+}
+.dup-body td.on.over {
+  background: #43351f;
+}
+.dup-body td.d.over {
+  background: #2e6299;
+}
+.dup-body th.on.over {
+  background: #ffbe5c;
+}
+.dup-body tbody.ex td {
+  color: var(--muted);
+  font-style: italic;
+  border-bottom: 1px solid var(--line);
+}
+.dup-more {
+  position: sticky;
+  left: 0;
+  width: max-content;
+  padding: 12px 16px;
+}
+/* a unique key: the chosen columns lock, all at once, and turn green */
+.dup.unique .dup-body th.on.over {
+  background: #62d394;
+}
+.dup.unique .dup-body td.on {
+  background: #17291f;
+  color: #9be3b9;
+}
+.dup .snap th.on {
+  animation: dup-lock 0.34s ease-out;
+}
+.dup .snap th.on button {
+  animation: dup-press 0.34s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+@keyframes dup-lock {
+  0% {
+    background: var(--accent);
+  }
+  35% {
+    background: #c9ffdf;
+    box-shadow: 0 0 0 3px var(--green);
+  }
+  100% {
+    background: var(--green);
+    box-shadow: 0 0 0 0 var(--green);
+  }
+}
+@keyframes dup-press {
+  35% {
+    transform: translateY(4px) scale(0.95);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dup .snap th.on,
+  .dup .snap th.on button {
+    animation: none;
+  }
+}

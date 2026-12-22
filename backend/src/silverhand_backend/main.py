@@ -30,6 +30,7 @@ from . import shapes as shapes_mod
 from . import datasets as datasets_mod
 from . import sample as sample_mod
 from . import segments as segments_mod
+from . import duplicates as duplicates_mod
 from . import valuefilter
 from .datasets import Dataset, Registry
 from .counts import count_cells, fine_cells, grain_cells, holds_until, plan as counts_plan
@@ -50,7 +51,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         registry.close()
 
 
-app = FastAPI(title="Silver Hand", version="0.14.0", lifespan=lifespan)
+app = FastAPI(title="Silver Hand", version="0.15.0", lifespan=lifespan)
 registry = Registry(DATA_ROOT, os.environ.get("SILVERHAND_CONTROL"))
 
 
@@ -295,6 +296,26 @@ def _cached(key: tuple, make: Callable[[], Any]) -> Response:
             raise HTTPException(400, str(e))
         cache.put(key, data)
     return _json(data)
+
+
+@app.get("/api/duplicates/{table}")
+def duplicates(table: str, key: str | None = None, where: str = "", pattern: str | None = Query(None, pattern="^([01]*|rest)$"),
+               on: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"), limit: int = Query(duplicates_mod.GROUPS, ge=1, le=duplicates_mod.MAX_GROUPS)) -> Response:
+    """The rows that share the values of the `key` columns (a JSON list; left out: the table's recorded key), sorted by
+    which other columns differ among them. `pattern` and `on` (a bar's first day) keep to some of them; `where`: a segment."""
+    t = _segment(table, where)
+    names = [c.name for c in t.columns]
+    try:
+        cols = list(t.key) if key is None else json.loads(key)
+    except ValueError as e:
+        raise HTTPException(400, f"key: {e}") from e
+    if not isinstance(cols, list) or any(c not in names for c in cols):
+        raise HTTPException(400, "key: a list of the table's columns")
+    cols = [c for c in names if c in cols]  # the order they are picked in makes no difference
+    tz = reporting_tz()
+    out = _cached(("dup", store().generation, t.name, tuple(cols), tz, pattern, on, limit),
+                  lambda: {**duplicates_mod.look(store(), t, cols, tz, pattern, on, limit), "table": table})
+    return out
 
 
 @app.get("/api/segments/{table}")
