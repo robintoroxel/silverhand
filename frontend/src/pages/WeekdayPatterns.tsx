@@ -12,7 +12,8 @@ import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
 import { ProposalList } from "../shared/ProposalList";
 import { MarkCard, type Card } from "../shared/MarkCard";
 import { drawMark, hitMark, markTitle, overlaps, shown as shownProposal, useProposals, winOf, type Mark, type ProposalInfo } from "../shared/proposals";
-import { clampCam, cutText, fit, fly, prepare, useSize, useWheel, zoomAt, type Camera } from "../shared/canvas";
+import { clampCam, cutText, fit, fly, prepare, useSize, useViewKeys, useWheel, zoomAt, type Camera } from "../shared/canvas";
+import { Controls, CTL_SELECT } from "../shared/Controls";
 import { Scrollbar } from "../shared/Scrollbar";
 import { countColor, countCss } from "../shared/countScale";
 import { countsHash, dayWin, fmtSeg, hourWin, loomHash, navigate, segText, type Segment, type SharedProps, type Win } from "../links";
@@ -44,6 +45,7 @@ const PAD = 2; // above the first table and below the last
 const ROW_GAP = 0.12;
 const WEEKEND_GAP = 0.45; // extra, between Friday and Saturday: the rows read as 5 + 2
 const HEAD = 1.2; // a table's header
+const MAX_S = 200; // the closest zoom
 const BLOCK = HEAD + 7 * (1 + ROW_GAP) + WEEKEND_GAP + 0.4; // a whole table
 const FOLD = 1.2; // the line that stands for the quiet tables
 const FOLD_PX = 24; // its height on screen at most
@@ -458,17 +460,20 @@ export function WeekdayPatterns({ catalog, table, day, hour, win, seg, split, ag
     stopFlight();
     flight.current = fly(cam, bound({ s: homeS, cx: 0, cy: cam.cy }), setCam, 450);
   };
-  const zoomOutRef = useRef(zoomOut);
-  zoomOutRef.current = zoomOut;
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement;
-      if (e.key !== "0" || e.metaKey || e.ctrlKey || e.altKey || el.tagName === "SELECT" || el.tagName === "INPUT" || el.tagName === "TEXTAREA" || document.querySelector(".modal-back")) return;
-      zoomOutRef.current();
-    };
-    addEventListener("keydown", onKey);
-    return () => removeEventListener("keydown", onKey);
-  }, []);
+  /** Fly to a zoom f times closer (or farther), at a point of the canvas: the middle of the weeks by default. */
+  const zoomTo = (f: number, px = LABEL_W + viewW / 2, py = TOP + viewH / 2) => {
+    if (!cam) return;
+    stopFlight();
+    flight.current = fly(cam, bound(zoomAt(cam, px, py, f, size.w, size.h, homeS, MAX_S)), setCam, 450);
+  };
+  useViewKeys({
+    zoom: (f) => zoomTo(f),
+    home: zoomOut,
+    pan: (dx, dy) => {
+      stopFlight();
+      setCam((c) => c && bound({ ...c, cx: c.cx + (dx * viewW * 0.2) / c.s, cy: c.cy + (dy * viewH * 0.2) / c.s }));
+    },
+  });
   // a resize, another reference or the fold move the tables: keep the same rows in view (the
   // selected table's if there is one, else the top if it was there), and all weeks if they were
   const laidOut = useRef({ RH, homeS, h: size.h, ys: new Map<string, number>() });
@@ -918,6 +923,8 @@ export function WeekdayPatterns({ catalog, table, day, hour, win, seg, split, ag
       // one cell is a click; more is a window, read from the day it starts on
       const st = tables.find((x) => x.name === sweep.t);
       if (!st) return;
+      // what is clicked is in view already: the view stays
+      shown.current = `${st.table}.${dayKeyOf(g0)}.${a === b && SL === 24 ? a % SL : null}`;
       if (a === b) return navigate(loomHash({ table: st.table, seg: st.seg ?? undefined, day: dayKeyOf(g0), hour: SL === 24 ? a % SL : null }), true);
       return navigate(loomHash({ table: st.table, seg: st.seg ?? undefined, day: dayKeyOf(g0), win: [cellStart(a), cellStart(b + 1)] }), true);
     }
@@ -936,7 +943,16 @@ export function WeekdayPatterns({ catalog, table, day, hour, win, seg, split, ag
       shown.current = `${table}.null.null`;
       return navigate(loomHash({ table }), true);
     }
+    shown.current = `${h.t.table}.${dayKeyOf(Math.floor(h.k / SL))}.${SL === 24 ? h.k % SL : null}`; // in view already: the view stays
     navigate(loomHash({ table: h.t.table, seg: h.t.seg ?? undefined, day: dayKeyOf(Math.floor(h.k / SL)), hour: SL === 24 ? h.k % SL : null }), true);
+  };
+  /** Double-click: three times closer, at the pointer (not on a header's link, a mark or a clock change). */
+  const onDouble = (e: React.MouseEvent) => {
+    const r = (e.currentTarget as Element).getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    if (!cam || hitMark(marks.current, x, y) || hotAt(x, y) || (clockFits(cam) && notchAt(x, y))) return;
+    zoomTo(3, x, y);
   };
   const onWheel = (to: (c: Camera) => Camera) => {
     stopFlight();
@@ -946,7 +962,7 @@ export function WeekdayPatterns({ catalog, table, day, hour, win, seg, split, ag
   };
   useWheel(
     cv,
-    (f, px, py) => onWheel((c) => zoomAt(c, px, py, f, size.w, size.h, homeS, 200)),
+    (f, px, py) => onWheel((c) => zoomAt(c, px, py, f, size.w, size.h, homeS, MAX_S)),
     (dx, dy) => onWheel((c) => ({ ...c, cx: c.cx + dx / c.s, cy: c.cy + dy / c.s })),
   );
 
@@ -1062,7 +1078,7 @@ export function WeekdayPatterns({ catalog, table, day, hour, win, seg, split, ag
       </ViewBar>
       <div className="page-canvas">
         <div className="canvas-wrap" ref={setWrap}>
-          <canvas ref={cv} style={overHot ? { cursor: "pointer" } : undefined} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => (setHover(null), setOverClock(null))} />
+          <canvas ref={cv} style={overHot ? { cursor: "pointer" } : undefined} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => (setHover(null), setOverClock(null))} onDoubleClick={onDouble} />
           {card ? <MarkCard card={card} tz={tz} onClose={() => setCard(null)} /> : null}
           <canvas ref={over} className="over" />
           {loom && cam ? (
@@ -1104,7 +1120,19 @@ export function WeekdayPatterns({ catalog, table, day, hour, win, seg, split, ag
             <p>
               A white notch with +1 h or −1 h (click it to hide or show the text) marks a clock change: that {SL === 24 ? "hour is skipped or counted twice" : "day is an hour shorter or longer"}. Tables with a day, or hours, at least {FAR}× off come first, the farthest at the top; the other tables are folded into one line: click it to show them. <b>Odd in view</b> lists those days and hours in the weeks in view, farthest first.
             </p>
-            <p>Click what a header says to go there. Point at a row to light up its weekday. Scroll for more tables, Ctrl+scroll or pinch to zoom, drag to pan; zoomed in, hours turn into bars with the baseline as a yellow tick.</p>
+            <p>Point at a row to light up its weekday. Zoomed in, hours turn into bars with the baseline as a yellow tick.</p>
+            <Controls
+              items={[
+                [<>Scroll, drag, <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd></>, "pan, and more tables"],
+                [<>Ctrl+scroll, pinch, <kbd>+</kbd><kbd>−</kbd></>, "zoom"],
+                [<kbd>0</kbd>, "every week"],
+                ["Double-click", "zoom in there"],
+                ["Click", `read ${SL === 24 ? "an hour" : "a day"} of a table; on empty space, clear`],
+                ["Click a header", "go to what it says"],
+                ["Click a clock change", "hide or show its text"],
+                ...CTL_SELECT,
+              ]}
+            />
           </details>
           {table && lanes.length > 1 && !sel && day ? <p className="muted small">Click a cell of one part to read it.</p> : null}
           {sel && loom ? (

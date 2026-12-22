@@ -10,7 +10,8 @@ import { ProposeDialog, type Proposal } from "../shared/ProposeDialog";
 import { ProposalList } from "../shared/ProposalList";
 import { MarkCard, type Card } from "../shared/MarkCard";
 import { drawMark, hitMark, markTitle, overlaps, shown as shownProposal, useProposals, winOf, type Mark, type ProposalInfo } from "../shared/proposals";
-import { cutText, prepare, useSize, useWheel } from "../shared/canvas";
+import { cutText, prepare, useSize, useViewKeys, useWheel } from "../shared/canvas";
+import { Controls, CTL_SELECT } from "../shared/Controls";
 import { Scrollbar } from "../shared/Scrollbar";
 import { countsHash, dayOf, fmtSeg, navigate, segText, shapesHash, type SharedProps, type Win } from "../links";
 import { fmtWin, SelectionPanel, selPredicate } from "../shared/SelectionPanel";
@@ -24,6 +25,7 @@ import { ValueFilter, type BandKind } from "./ValueFilter";
 
 const LW = 200; // label column, px
 const AXIS = 16; // the dates along the top, px
+const MIN_PERIODS = 6; // the closest zoom: periods in view
 const PIN = 26; // the name of the table at the top, once its own header is scrolled away
 const TH = 32; // table header row
 /** Periods in view after a link flies in: six weeks of days, half a year of weeks, a year of months. */
@@ -714,17 +716,28 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
   /** The zoom-out button and the 0 key: the whole span in view again, on the same columns. */
   const zoomedIn = !!view && view.x1 - view.x0 < n - 1e-6;
   const zoomOut = () => view && zoomedIn && flyTo(view, { x0: 0, x1: n, y: view.y });
-  const zoomOutRef = useRef(zoomOut);
-  zoomOutRef.current = zoomOut;
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement;
-      if (e.key !== "0" || e.metaKey || e.ctrlKey || e.altKey || el.tagName === "SELECT" || el.tagName === "INPUT" || el.tagName === "TEXTAREA" || document.querySelector(".modal-back")) return;
-      zoomOutRef.current();
-    };
-    addEventListener("keydown", onKey);
-    return () => removeEventListener("keydown", onKey);
-  }, []);
+  /** Fly to a time span f times narrower (or wider), around a share of the plot's width: its middle by default. */
+  const zoomTo = (f: number, share = 0.5) => {
+    if (!view) return;
+    const w = Math.min(n, Math.max(MIN_PERIODS, (view.x1 - view.x0) / f));
+    flyTo(view, { ...clampX(view.x0 + share * (view.x1 - view.x0) - share * w, w), y: view.y });
+  };
+  useViewKeys({
+    zoom: (f) => zoomTo(f),
+    home: zoomOut,
+    pan: (dx, dy) => {
+      stopFlight();
+      setHover(null);
+      setView((v) => v && (dx ? { ...v, ...clampX(v.x0 + dx * 0.2 * (v.x1 - v.x0), v.x1 - v.x0) } : { ...v, y: clampY(v.y + dy * 0.2 * size.h) }));
+    },
+  });
+  /** Double-click: three times closer in time, at the pointer (not on the names, a fold or a mark). */
+  const onDouble = (e: React.MouseEvent) => {
+    const r = (e.currentTarget as Element).getBoundingClientRect();
+    const x = e.clientX - r.left;
+    if (x < LW || foldAt(e.clientY - r.top) || hitMark(marks.current, x, e.clientY - r.top)) return;
+    zoomTo(3, (x - LW) / plotW);
+  };
   const onWheel = (to: (v: NonNullable<typeof view>) => NonNullable<typeof view>) => {
     stopFlight();
     setHover(null); // another cell is under the pointer now
@@ -736,7 +749,7 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
     (f, px) =>
       onWheel((v) => {
         const share = (px - LW) / plotW;
-        const w = Math.min(n, Math.max(6, (v.x1 - v.x0) / f));
+        const w = Math.min(n, Math.max(MIN_PERIODS, (v.x1 - v.x0) / f));
         return { ...v, ...clampX(v.x0 + share * (v.x1 - v.x0) - share * w, w) };
       }),
     // one way at a time, so that scrolling through the columns doesn't drift in time
@@ -823,7 +836,7 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
       <div className="page-canvas">
         <div className="page-main">
           <div className="canvas-wrap" ref={setWrap}>
-            <canvas ref={cv} style={overFold || overMark ? { cursor: "pointer" } : undefined} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => (setHover(null), setOverFold(null))} />
+            <canvas ref={cv} style={overFold || overMark ? { cursor: "pointer" } : undefined} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => (setHover(null), setOverFold(null))} onDoubleClick={onDouble} />
             {card ? <MarkCard card={card} tz={tz} onClose={() => setCard(null)} /> : null}
             {prof && view ? (
               <Scrollbar
@@ -862,10 +875,10 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
         <aside className="side">
           {segLoading ? <p className="muted small">Reading {table}'s columns for {segText(seg!)} only…</p> : null}
           <p className="muted small">
-            Every column over time, one bar per {prof?.grain ?? "day"}. Hover to read it, click to select it. Scroll for more columns, Ctrl+scroll or pinch to zoom time, drag to pan.
+            Every column over time, one bar per {prof?.grain ?? "day"}. Hover to read it, click to select it.
           </p>
-          <details className="muted small">
-            <summary>How to read it</summary>
+          <details className="side-more muted small">
+            <summary>How to read this</summary>
             <p>
               <b>Text</b> is reduced to its shape: <b>A</b> for a run of capitals, <b>a</b> for lower case, <b>9</b> for digits. Usual shapes (≥ {fmtPct(prof?.usual_share ?? 0.05)} of the values, or seen on at least half of the days) are{" "}
               <span className="dot" style={{ background: (bright ? SLATE : QUIET)[0] }} /> slate, nulls dark gaps. Rare shapes stand in the lane above in hot colours <span className="dot" style={{ background: HOT[0] }} />
@@ -890,6 +903,18 @@ export function ValueShapes({ catalog, table, column, day, win, seg, split, agai
             <p>
               <span className="hold-chip">placeholder?</span> names values that probably stand for a missing one (-999999, N/A, 1900-01-01), with a light cap on the periods that have them. <b>Odd in view</b> lists the runs of periods in view with something odd, per column, the largest share of odd values first. Ids, flags and text with nothing odd are folded into one line per table: click it to show them.
             </p>
+            <Controls
+              items={[
+                [<>Scroll, <kbd>↑</kbd><kbd>↓</kbd></>, "more columns"],
+                [<>Shift+scroll, drag, <kbd>←</kbd><kbd>→</kbd></>, "pan in time"],
+                [<>Ctrl+scroll, pinch, <kbd>+</kbd><kbd>−</kbd></>, "zoom in time"],
+                [<kbd>0</kbd>, "whole span"],
+                ["Double-click", "zoom in there"],
+                ["Click", `read a ${prof?.grain ?? "day"} of a column; on empty space, clear`],
+                ["Click a folded line", "show its columns"],
+                ...CTL_SELECT,
+              ]}
+            />
           </details>
           {sel && prof ? (
             <section className="side-sel">

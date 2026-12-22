@@ -1,6 +1,6 @@
 // Small helpers for the zoomable canvas pages: size tracking with device pixels, the wheel, and a 2D camera.
 
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 
 /** The CSS size of an element, kept current. */
 export function useSize(el: HTMLElement | null): { w: number; h: number } {
@@ -36,6 +36,33 @@ export function useWheel(cv: RefObject<HTMLCanvasElement | null>, zoom: (f: numb
     c.addEventListener("wheel", onWheel, { passive: false });
     return () => c.removeEventListener("wheel", onWheel);
   }); // every render: the callbacks close over the page's current state
+}
+
+/**
+ * The keys, the same on every canvas page: + and − zoom, 0 shows everything, the arrows pan. `pan` gets the direction
+ * (−1, 0 or 1 on each axis). Not while typing in a field, nor while a dialog is open.
+ */
+export function useViewKeys(keys: { zoom: (f: number) => void; home: () => void; pan: (dx: number, dy: number) => void }) {
+  const ref = useRef(keys);
+  ref.current = keys;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (e.metaKey || e.ctrlKey || e.altKey || el.closest?.("input, select, textarea, [contenteditable]") || document.querySelector(".modal-back")) return;
+      const k = ref.current;
+      if (e.key === "+" || e.key === "=") k.zoom(1.6);
+      else if (e.key === "-") k.zoom(1 / 1.6);
+      else if (e.key === "0") k.home();
+      else {
+        const a = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, [number, number]>)[e.key];
+        if (!a) return;
+        e.preventDefault();
+        k.pan(a[0], a[1]);
+      }
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, []);
 }
 
 /** Size a canvas for the device's pixel ratio and return its 2D context, scaled so that 1 unit = 1 CSS px. */
