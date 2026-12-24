@@ -6,7 +6,7 @@ What each version of Silver Hand changed, newest first. There is no stable versi
 
 A new page, Relations: rules between two columns that nearly every row follows, found from the data (a time that is never after another, a code that has exactly one name). It shows one rule at a time with the rows that break it, when most of them happened, and which other fields set them apart. Flag for review records them.
 
-- 0.18.0: Relations, rules between two columns and the rows that break them (#NN)
+- 0.18.0: Relations, rules between two columns and the rows that break them (#62)
 
 ## 0.17.0 · 2026-12-22
 
