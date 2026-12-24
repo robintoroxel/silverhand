@@ -1,4 +1,4 @@
-// Where you are, carried across pages: the header links of Daily Counts, Weekday Patterns, Value Shapes, Keys and Duplicates open
+// Where you are, carried across pages: the header links of Daily Counts, Weekday Patterns, Value Shapes, Keys, Duplicates and Relations open
 // the table, day, window, segment, time in view and reference you were looking at. Each page shows some of these (they are in its URL, present or
 // cleared) and carries the rest along: the hour of Weekday Patterns and the column of Value Shapes come back on
 // their page as long as the table is the same (the hour only while the day is too). The window is
@@ -19,6 +19,7 @@ import {
   loomHash,
   parseSeg,
   parseWin,
+  relationsHash,
   sameWin,
   shapesHash,
   type Segment,
@@ -60,6 +61,7 @@ const SHOWS: Record<Route, (keyof Place)[]> = {
   shapes: ["table", "day", "column", "win", "seg", "against"],
   keys: ["table", "day", "column", "win", "seg", "against"],
   dupes: ["table", "seg", "against"],
+  relations: ["table"],
 };
 
 const isDay = (d: string | null, ctx: PlaceContext): d is string =>
@@ -73,7 +75,9 @@ function read(route: Route, params: URLSearchParams, ctx: PlaceContext): Partial
   const day = isDay(raw, ctx) ? raw : null;
   const hour = h != null && h !== "" && Number.isFinite(Number(h)) ? Number(h) : null;
   // Daily Counts: a table picked inside the day, or the one filling every day
-  const table = route === "counts" ? (params.get("pick") ?? params.get("table")) : params.get("table");
+  // Relations: the table of the rule shown (its id starts with it), or the one it keeps to
+  const table =
+    route === "counts" ? (params.get("pick") ?? params.get("table")) : route === "relations" ? (params.get("rel")?.split("~")[0] ?? params.get("table")) : params.get("table");
   return {
     table,
     day,
@@ -103,9 +107,10 @@ export function remember(mem: Place, route: Route, params: URLSearchParams, ctx:
   const sameDay = sameTable && out.day === mem.day;
   if (!sameTable && !shows.includes("column")) out.column = null;
   if (!sameTable && !shows.includes("split")) out.split = null;
+  if (!sameTable && !shows.includes("seg")) out.seg = null;
   if (!sameDay && !shows.includes("hour")) out.hour = null;
-  // a bar picked on Duplicates is the day the other pages open; without one, theirs stays
-  const on = route === "dupes" ? params.get("on") : null;
+  // a bar picked on Duplicates or Relations is the day the other pages open; without one, theirs stays
+  const on = route === "dupes" || route === "relations" ? params.get("on") : null;
   if (isDay(on, ctx)) Object.assign(out, { day: on, win: dayWin(on, ctx.tz), hour: null });
   // an hour picked on another page is the hour of Weekday Patterns
   if (!shows.includes("hour") && hourIn(out.win, ctx) != null && dayOf(out.win![0], ctx.tz) === out.day) out.hour = hourIn(out.win, ctx);
@@ -125,6 +130,7 @@ export function pageLink(page: ViewPage, p: Place, ctx: PlaceContext): string {
   // `pick`, never `table`: switching pages never turns on Daily Counts' single-table filter
   if (page === "counts") return countsHash({ day: p.day, pick: day ? table : null, ...shared });
   if (page === "loom") return loomHash({ table, day, hour, ...shared });
+  if (page === "relations") return relationsHash({ table });
   if (page === "dupes") return dupesHash({ table, seg: shared.seg, split: shared.split, against: p.against });
   return (page === "keys" ? keysHash : shapesHash)({ table, column: table ? p.column : null, day, ...shared });
 }

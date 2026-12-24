@@ -20,6 +20,8 @@ export interface Proposal {
   snapshot: Record<string, unknown>;
   /** standing (every load) or one-off (this incident); by default one-off when the predicate has a time window */
   scope?: "standing" | "one-off";
+  /** what it looks like, where the page knows (a key of GET /api/symptoms) */
+  symptom?: string;
   /** the countermeasure to start with (the value filter's set_null) */
   countermeasure?: { kind: string; params: Record<string, unknown> };
   /** several rules proposed together, one per part, in one issue and one pull request; predicate is what they share */
@@ -56,7 +58,7 @@ export function ProposeDialog({ p, table, onDone, onCancel }: { p: Proposal; tab
   const [params, setParams] = useState(p.countermeasure ? JSON.stringify(p.countermeasure.params, null, 2) : "{}");
   const [scope, setScope] = useState<"standing" | "one-off">(p.scope ?? (p.predicate.time?.start || p.predicate.time?.end ? "one-off" : "standing"));
   const [symptoms, setSymptoms] = useState<Record<string, string>>({});
-  const [symptom, setSymptom] = useState("");
+  const [symptom, setSymptom] = useState(p.symptom ?? "");
   const [cause, setCause] = useState("");
   const [fixOpen, setFixOpen] = useState(!!p.countermeasure);
   const [err, setErr] = useState<string | null>(null);
