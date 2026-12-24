@@ -150,7 +150,16 @@ export function dupesHash(o: { table?: string | null; key?: string[] | null; pat
   return `#/duplicates${p.size ? `?${p}` : ""}`;
 }
 
-export type ViewPage = "counts" | "loom" | "shapes" | "keys" | "dupes";
+/** A rule between two columns on Relations: `table` keeps to one table's rules, `rel` picks one, `on` a bar of its time. */
+export function relationsHash(o: { table?: string | null; rel?: string | null; on?: string | null }): string {
+  const p = new URLSearchParams();
+  if (o.table) p.set("table", o.table);
+  if (o.rel) p.set("rel", o.rel);
+  if (o.on) p.set("on", o.on);
+  return `#/relations${p.size ? `?${p}` : ""}`;
+}
+
+export type ViewPage = "counts" | "loom" | "shapes" | "keys" | "dupes" | "relations";
 
 /** The local hour (0–23) of a time in the reporting time zone. */
 export const hourOf = (ms: number, tz: string) => Number(dateFormat("en-GB", { timeZone: tz, hour: "2-digit", hourCycle: "h23" }).format(new Date(ms)));

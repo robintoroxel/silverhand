@@ -664,6 +664,10 @@ export const api = {
       { signal },
     ).then((r) => json<DuplicateRows>(r)),
   /** how unique each column is by itself */
+  relations: () => fetch("/api/relations").then((r) => json<{ tz: string; relations: Relation[] }>(r)),
+  /** example rows of one bar for a rule of relations() */
+  relationRows: (r: Relation, on: string, signal?: AbortSignal) =>
+    fetch(`/api/relations/${encodeURIComponent(r.table)}/rows?${new URLSearchParams({ kind: r.kind, a: r.a, b: r.b, by_day: String(r.by_day), on })}`, { signal }).then((x) => json<RelationRows>(x)),
   duplicateColumns: (table: string, where: WhereClause[], signal?: AbortSignal) =>
     fetch(`/api/duplicates/${encodeURIComponent(table)}/columns${where.length ? `?${new URLSearchParams({ where: JSON.stringify(where) })}` : ""}`, { signal }).then((r) =>
       json<{ table: string; columns: ColumnRepeats }>(r),
@@ -672,6 +676,51 @@ export const api = {
   valuePreview: (body: { table: string; column: string; bands: FilterBand[]; focus: number | null }, signal?: AbortSignal) =>
     fetch("/api/values/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal }).then((r) => json<ValuePreview>(r)),
 };
+
+/** A field whose value sets the rows that break a rule apart: the share of them that holds it, and of the others at the same time. */
+export interface RelationField {
+  column: string;
+  /** midnight: a time cut to its day */
+  op: "in" | "is_null" | "midnight";
+  value: string | number | boolean | null;
+  bad: number;
+  others: number;
+}
+
+/** A rule between two columns that nearly every row follows (GET /api/relations). */
+export interface Relation {
+  id: string;
+  table: string;
+  /** order: `a` is never after `b`; lookup: each `a` has exactly one `b` */
+  kind: "order" | "lookup";
+  a: string;
+  b: string;
+  /** an order of times where one holds days only: compared by the day */
+  by_day: boolean;
+  /** rows with both values, and those that break the rule */
+  rows: number;
+  broken: number;
+  grain: "day" | "week";
+  buckets: string[];
+  counts: number[];
+  breaks: number[];
+  /** the shortest time that holds most breaking rows, where that is a short part of the whole; the first and last bar */
+  window: { from: string; to: string; share: number } | null;
+  fields: RelationField[];
+  /** how far off they are: ms too early, or the values mixed up */
+  off: { median: number; max: number; always: number[] | null } | { kinds: number; top: { a: string; b: string; usual: string; share: number } } | null;
+  /** the last bar with breaking rows */
+  last: string | null;
+  /** what a finding is filed with; from/to in ms, `rows` it covers and `broken` among them */
+  scope: { from: number; to: number; where: WhereClause[]; rows: number; broken: number } | null;
+}
+
+export interface RelationRows {
+  table: string;
+  on: string;
+  columns: string[];
+  rows: { bad: boolean; /** of a lookup: what `b` usually is for this `a` */ usual: unknown; cells: unknown[] }[];
+}
 
 /** GET /api/duplicates/{table}/columns: rows that repeat a value of the column (0: it is unique) and rows where it is
  * empty. A column that mostly repeats is left out. */

@@ -2,6 +2,12 @@
 
 What each version of Silver Hand changed, newest first. There is no stable version yet: expect breaking changes. The app shows this file when you click the version in its header.
 
+## 0.18.0 · 2026-12-24
+
+A new page, Relations: rules between two columns that nearly every row follows, found from the data (a time that is never after another, a code that has exactly one name). It shows one rule at a time with the rows that break it, when most of them happened, and which other fields set them apart. Flag for review records them.
+
+- 0.18.0: Relations, rules between two columns and the rows that break them (#62)
+
 ## 0.17.0 · 2026-12-22
 
 On Value Shapes, a click on a number column opens its value filter below. The filter shows the day or span selected on the river, and its bands are kept when it is closed; a column with bands shows them on a small histogram above its river. The side panel keeps to the selected column.
