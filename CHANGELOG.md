@@ -6,7 +6,7 @@ What each version of Silver Hand changed, newest first. There is no stable versi
 
 The Duplicates page draws what differs between the copies beside the table: one line per kind, all at one scale. Where one kind dwarfs the others it coils into a spiral, so the small ones stay visible. Click a line to see only its rows.
 
-- 0.19.0: Duplicates, what differs as a spiral (#NN)
+- 0.19.0: Duplicates, what differs as a spiral (#63)
 
 ## 0.17.0 · 2026-12-22
 
