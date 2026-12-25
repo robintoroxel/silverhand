@@ -2,6 +2,12 @@
 
 What each version of Silver Hand changed, newest first. There is no stable version yet: expect breaking changes. The app shows this file when you click the version in its header.
 
+## 0.19.0 · 2026-12-25
+
+The Duplicates page draws what differs between the copies beside the table: one line per kind, all at one scale. Where one kind dwarfs the others it coils into a spiral, so the small ones stay visible. Click a line to see only its rows.
+
+- 0.19.0: Duplicates, what differs as a spiral (#NN)
+
 ## 0.17.0 · 2026-12-22
 
 On Value Shapes, a click on a number column opens its value filter below. The filter shows the day or span selected on the river, and its bands are kept when it is closed; a column with bands shows them on a small histogram above its river. The side panel keeps to the selected column.

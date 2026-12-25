@@ -2,7 +2,8 @@
 // other, with the time that lies between them. Orange columns must match, cells on blue hold a value of their own.
 // Under each name stands how unique the column is by itself, whatever is chosen.
 // When nothing repeats, the chosen columns click shut in green. What differs tells the kinds of duplicates apart
-// (copies, the same record loaded again, other records under a wrong key), so they can be looked at one kind at a time.
+// (copies, the same record loaded again, other records under a wrong key), so they can be looked at one kind at a time:
+// beside the table as lines at one scale (KindsSpiral.tsx), or as a row of buttons where the window is narrow.
 
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, currentDataset, type Catalog, type ColumnRepeats, type DuplicateRows, type TableInfo } from "../api";
@@ -14,6 +15,7 @@ import { EARLIER } from "../shared/reference";
 import { useSplits } from "../shared/segments";
 import { segClause } from "../shared/SelectionPanel";
 import { ViewBar } from "../shared/ViewBar";
+import { KindsSpiral, type Kind } from "./KindsSpiral";
 
 const MORE = 180; // groups added by "show more"
 const FIRST = 60;
@@ -236,6 +238,11 @@ export function Duplicates({ catalog, table, keyCols, pattern, on, seg }: {
   const groups = useMemo(() => (r ? r.sample.map((g) => ({ g, marks: odd(g, r.columns) })) : []), [r]);
   const differs = r?.shown?.differs ?? {};
   const G = r?.shown?.groups ?? 0;
+  const kinds = useMemo<Kind[]>(
+    () => (r && !r.broad ? [...r.patterns.map((p) => ({ id: p.id, n: p.extra, columns: p.columns })), ...(r.rest ? [{ id: "rest", n: r.rest, columns: null }] : [])] : []),
+    [r],
+  );
+  const apart = kinds.length === 1 ? r?.patterns[0] : r?.patterns.find((p) => p.id === pattern);
   const hint = (c: string) => {
     if (key.includes(c)) return unique ? (key.length > 1 ? "✓ unique together" : "✓ chosen") : "✓ must match";
     if (!key.length) return "click to match";
@@ -351,11 +358,6 @@ export function Duplicates({ catalog, table, keyCols, pattern, on, seg }: {
                     <b>{num(r.rest)}</b> differ in other ways
                   </button>
                 ) : null}
-                {on ? (
-                  <button className="on" onClick={() => narrow({ on: null })} title="Show every day again">
-                    {day(on, { day: "numeric", month: "short", year: "numeric" })} ×
-                  </button>
-                ) : null}
               </>
             ) : null}
           </div>
@@ -433,6 +435,21 @@ export function Duplicates({ catalog, table, keyCols, pattern, on, seg }: {
             </div>
           ) : null}
         </div>
+        {/* always there, also when empty: a column just clicked must not move away from under the pointer */}
+        <aside className="dup-side">
+          <h2>What differs between the copies</h2>
+          {kinds.length ? (
+            <>
+              <KindsSpiral kinds={kinds} picked={pattern} onPick={(p) => narrow({ pattern: p, on: null })} />
+              <p>
+                {kinds.length > 1 ? (pattern === null ? "Click a line to see only those rows. " : "Click it again to see all. ") : null}
+                {apart?.median ? <span title={`The median time from one row to the next, in ${apart.by}`}>Typically {span(apart.median)} apart.</span> : null}
+              </p>
+            </>
+          ) : (
+            <p>{!key.length || !r ? "The kinds of duplicates show up here." : r.broad ? "Too many rows repeat to compare them." : "No duplicates."}</p>
+          )}
+        </aside>
       </div>
       {proposal ? <ProposeDialog p={proposal} table={t} onCancel={() => setProposal(null)} onDone={() => setProposal(null)} /> : null}
     </>
@@ -471,6 +488,11 @@ function Bars({ r, on, onPick }: { r: DuplicateRows; on: string | null; onPick: 
         <span>
           One bar is one {r.grain}. {r.dupes[most] ? <><b className="k">Orange</b> is duplicates; click it to see only that {r.grain}.</> : r.broad ? null : "Duplicates would show in orange."}
         </span>
+        {on ? (
+          <button className="on" onClick={() => onPick(on)} title={`Show every ${r.grain} again`}>
+            {day(on, { day: "numeric", month: "short", year: "numeric" })} ×
+          </button>
+        ) : null}
       </div>
       <div className="dup-tip">
         {i !== null ? (
